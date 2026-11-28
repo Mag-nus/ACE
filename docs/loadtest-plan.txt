@@ -110,8 +110,8 @@ measured window.
   29  28th 08:01      nx-q5pacs-dungeons-2      q5pacs   dungeons  done
   30  28th 09:04      nx-q5pa-dungeons-2        q5pa     dungeons  done
   31  28th 10:06      nx-lbphase-off-1          lbphase  outdoor   done
-  32  28th 11:09      nx-lbphase-on-1           lbphase  outdoor   running
-  33  28th ~12:15     nx-lbphase-on-2           lbphase  outdoor   queued
+  32  28th 11:09      nx-lbphase-on-1           lbphase  outdoor   done
+  33  28th 12:11      nx-lbphase-on-2           lbphase  outdoor   running
   34  28th ~13:18     nx-lbphase-off-2          lbphase  outdoor   queued
   35  28th ~14:21     nx-lbphase-on-dungeons    lbphase  dungeons  queued
   36  28th ~15:25     diag-q5pacsm2-dungeons    q5pacsm2 dungeons  queued
@@ -223,6 +223,10 @@ WORK BETWEEN RUNS
           while the world thread is still unloading dormant ones, so some
           are queued twice (bugs-managers.txt M.17). Two pass 1 surface
           runs (pg1r2, base with DATAS off) logged 1 and 277 at shutdown
+  12:15   done: run 32, in run 33's warm-up (C.5). With the phases on, the
+          world update is 45% shorter and 76% more frequent, with no
+          cross-thread error. Waits on ObjectMaint's static lock (perf-
+          physics.txt F.1) rise from 0.4% to 6.2% of the tick's samples
 
 
 ================================================================================
@@ -312,6 +316,28 @@ C.5  Colour-phase landblock ticking (runs 31-35)
      landblock-tick samples, the pool threads 16%: one group still ticks
      on one thread. 3 blocking compactions (3.66-3.74 s), 113 s of GC pause
      in all, peak RSS 12.5 GB, lowest MemAvailable 1.56 GB.
+     RUN 32 (on): 6,452 landblocks (4% fewer than run 31) and 63,500
+     creatures. World update 20.3 ms against 36.9, 47.4 updates a second
+     against 26.9; multi-threaded tick 10.2 against 22.2 ms, physics tick
+     3.8 against 5.8, single-threaded work 6.1 against 8.6. Fitted within
+     each run, 16.8 against 33.2 ms at 6,000 landblocks and 19.2 against
+     39.3 at 7,000, about half. Cores 2.14 against 1.56 (+37%) for 76% more
+     updates, so 22% less CPU per update: heartbeats and other timed work
+     are spread over more updates. The pool threads now hold 51% of the
+     landblock-tick samples (16% in run 31); the world thread waits for
+     phases in 10%. Lock waits: ObjectMaint's static lock (perf-physics.txt
+     F.1) 6.2% of samples against 0.4%, two thirds of it reads
+     (VisibleTargetsContainsKey 2.9%, GetKnownPlayersValuesAsPlayer 1.4%);
+     Monitor waits 7.1% against 8.7%, most in SequenceManager.GetSequence
+     in both. Logs: 5 portal spawn failures, as in base surface runs; no
+     cross-thread error (Landblock.AddWorldObjectInternal and
+     RemoveWorldObjectInternal log one when called, during the parallel
+     tick, for a landblock of another group). Still short of 60 Hz: 20.3
+     ms is over the 16.7 ms budget. GC: 5 intervals with over 1 s of pause
+     (2.43-3.30 s), 85 s in all, peak RSS 12.4 GB, lowest MemAvailable
+     1.53 GB. It held the full gen0 budget (about 520 MB per GC) all
+     window, run 31 the trimmed one (160 MB) most of it, so its GC count is
+     1,449 against 3,745 (D.12).
 
 C.6  The physics fixes and the CellStruct cache on the surface (runs 17-22)
      QUESTION: does q5pa's dungeon result hold at 50,000-80,000 creatures?
@@ -688,6 +714,8 @@ D.15 The VM swaps a little when memory load peaks. Per 45 min window, from
           dungeons)         probe loop 67-78 ms
          run 31 (lbphase    437 MB out, 87 MB in, the most so far; 3
           off)              compactions; probe loop 66-89 ms
+         run 32 (lbphase    16 MB out, 2.2 MB in; probe loop 67-124 ms,
+          on)               slower while the server used more cores
      It is small next to a 12 GB heap, but a compaction that touches
      swapped-out pages has to wait for them. Run 20's compactions (2.3-3.6 s)
      were no longer than the others. Each run's swap is checked from here on.
@@ -712,6 +740,7 @@ lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
   2026-11-27/28, overnight queue (plan-next.txt), 45 min windows
+  nx-lbphase-on-1             2.138  20.30     9.22    281    32.2   58.5  3,575  6,452
   nx-lbphase-off-1            1.562  36.93    11.21    268    83.2   30.2  4,233  6,719
   nx-q5pa-dungeons-2          1.469   5.82    14.04    167    25.1   38.0    115
   nx-q5pacs-dungeons-2        1.411   5.57    13.56    167    25.3   37.2     92

@@ -399,6 +399,14 @@ F.1  ObjectMaint.rwLock is STATIC - one global lock for the entire server
      NOT a low-risk change and it is not "the single best change in this
      document". Treat P.1 (the landblock lock) as the safer headline.
 
+     MEASURED (loadtest-plan.txt C.5, runs 31-32, surface load, no players):
+     with today's ticking, where one landblock group holds most of the
+     surface, waits on this lock are 0.4% of the landblock tick's CPU
+     samples. With the landblocks ticked in parallel colour phases they are
+     6.2%, two thirds of it reads (VisibleTargetsContainsKey 2.9%,
+     GetKnownPlayersValuesAsPlayer 1.4%). So it matters once the surface
+     ticks in parallel, and option 1 covers most of it.
+
 F.2  Visibility accessors allocate a LINQ chain plus a List per call, on the
      broadcast path
      Common/ObjectMaint.cs:709, 722, 735, 875, 888, 901 (also 168, 181, 287,
