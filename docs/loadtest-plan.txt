@@ -108,8 +108,8 @@ measured window.
   27  28th 05:56      nx-q5par2-dungeons-2      q5par2   dungeons  done
   28  28th 06:58      nx-q5pacsm2-dungeons-2    q5pacsm2 dungeons  done
   29  28th 08:01      nx-q5pacs-dungeons-2      q5pacs   dungeons  done
-  30  28th 09:04      nx-q5pa-dungeons-2        q5pa     dungeons  running
-  31  28th ~10:09     nx-lbphase-off-1          lbphase  outdoor   queued
+  30  28th 09:04      nx-q5pa-dungeons-2        q5pa     dungeons  done
+  31  28th 10:06      nx-lbphase-off-1          lbphase  outdoor   running
   32  28th ~11:12     nx-lbphase-on-1           lbphase  outdoor   queued
   33  28th ~12:15     nx-lbphase-on-2           lbphase  outdoor   queued
   34  28th ~13:18     nx-lbphase-off-2          lbphase  outdoor   queued
@@ -215,6 +215,9 @@ WORK BETWEEN RUNS
           that worktree's index. It was rebuilt from the saved diff, the
           commits checked against the build diffs, and both worktrees
           removed
+  10:08   done: run 30, in run 31's warm-up. C.7 is complete: in both
+          halves the geometry cache takes 4% of the cores, the second
+          memory set 2-3% more, R.2 3% (D.16)
 
 
 ================================================================================
@@ -440,6 +443,32 @@ C.7  The memory fixes and R.2 on the dungeon load (runs 23-30)
      2.98-3.09 GB (run 24: 2.97-3.10), peak RSS 6.43 GB (run 24: 6.54),
      memory load 46-53%. Shadow-list teardown is 10.2% of the landblock
      tick, as before. Errors: the same 11 lines; 5 stuck corpses.
+     RUN 30 (q5pa again): 1.469 cores, 2.4% more than run 23; the pair
+     averages 1.452. Seven background gen2s left 5.70-5.82 GB (run 23:
+     5.68-5.78), peak RSS 10.48 GB, memory load 68-79%. Swap 2.7 MB out.
+     Errors: the same lines plus one console serverstatus that hit the
+     landblock tick at the window's end (bugs-command.txt X.14); the
+     45 min timers were written just before it. 3 stuck corpses.
+     RESULT (runs 23-30). Cores, the mean of each pair, and the change
+     against q5pa in each half of the ABCDDCBA:
+                    cores   first half  second half  world update  WO physics
+         q5pa       1.452                            5.73 ms       2.50 ms
+         q5pacs     1.391   -4.5%       -3.9%        5.50 (-4.1%)  2.21 (-12%)
+         q5pacsm2   1.355   -6.6%       -6.7%        5.39 (-6.0%)  2.18 (-13%)
+         q5par2     1.406   -2.8%       -3.6%        5.60 (-2.3%)  2.31 (-8%)
+     Every build beats the ~1% noise in both halves. The second memory set
+     takes 2.3% and 2.9% off q5pacs. R.2 takes 3.2% off q5pa, as it took
+     3.4% off PG.1 alone in pass 1. Allocation (165-168 MB/s), collection
+     count (1,122-1,141) and young-GC pause (36.5-38.0 ms) are the same in
+     all eight runs, so the CPU saving of the memory fixes is not fewer
+     collections. WorldObject physics, which walks the shared geometry,
+     falls the most (12-13%). Live heap: 5.68-5.82 GB (q5pa), 2.97-3.10
+     (q5pacs), 2.48-2.57 (q5pacsm2), each repeated within 0.05 GB.
+     DRIFT: every build ran 1.5-2.9% higher in the second half (runs 1 h
+     apart: 1.5%; 3 h: 2.2%; 5 h: 2.9%; 7 h: 2.4%), more a shift between
+     the halves than a steady drift. Each pair has one run in each half,
+     so the pair means cancel it. C.9's drift check and ABCCBA order allow
+     for the same.
 
 C.8  Next memory work
      QUEUED: run 36, a diag.sh run of q5pacsm2 (q5pacs + the second memory
@@ -641,9 +670,16 @@ D.15 The VM swaps a little when memory load peaks. Per 45 min window, from
           dungeons)
          run 29 (q5pacs,    nothing out, 0.1 MB in; probe loop 67-74 ms
           dungeons)
+         run 30 (q5pa,      2.7 MB out, 0.5 MB in, spread over the window;
+          dungeons)         probe loop 67-78 ms
      It is small next to a 12 GB heap, but a compaction that touches
      swapped-out pages has to wait for them. Run 20's compactions (2.3-3.6 s)
      were no longer than the others. Each run's swap is checked from here on.
+D.16 On the dungeon load, on top of q5pa (C.7, runs 23-30, the mean of two
+     runs each, both halves agreeing): sharing the cell geometry uses 4.2%
+     fewer cores and leaves 2.7 GB less live heap (5.7 -> 3.0 GB); the
+     second memory set another 2.6% and 0.5 GB (2.5 GB); R.2 3.2% fewer
+     cores on its own. Peak RSS 10.4 -> 6.5 -> 5.0 GB.
 
 
 ================================================================================
@@ -660,6 +696,7 @@ lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
   2026-11-27/28, overnight queue (plan-next.txt), 45 min windows
+  nx-q5pa-dungeons-2          1.469   5.82    14.04    167    25.1   38.0    115
   nx-q5pacs-dungeons-2        1.411   5.57    13.56    167    25.3   37.2     92
   nx-q5pacsm2-dungeons-2      1.370   5.48    13.06    166    25.1   37.4    105
   nx-q5par2-dungeons-2        1.416   5.65    13.41    167    25.2   37.7     92

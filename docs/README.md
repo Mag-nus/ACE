@@ -104,7 +104,7 @@ FrostfACE (~300 players online) are in `perf-managers.txt` Section G (P.14) and
   dictionaries (0.4 GB), a GUID recycle queue that grows for 6 hours, and 12 eager cache
   dictionaries on every WorldObject (S.7). In test runs a shared-geometry cache took
   2.7 GB off the live heap, and the other three fixes another 0.5 GB: 5.7 to 2.5 GB live,
-  10.4 to 5.0 GB peak RSS.
+  10.4 to 5.0 GB peak RSS, and 6.7% fewer cores (two runs of each build, in both halves).
 
 Bugs seen in those runs: `bugs-command.txt` X.14, `bugs-managers.txt` M.16 and
 `bugs-physics.txt` Q.5. The run plan, what each run tests and the results log are in
