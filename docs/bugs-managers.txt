@@ -342,6 +342,27 @@ M.16 Landblock-group log lines print every landblock's type name instead of
      FIX: pass landblockGroups[i].ToString() (and split.ToString()), or add a
      Landblock.ToString and keep the enumeration.
 
+M.17 Shutdown can queue a landblock for unloading twice  [OBSERVED]
+     ServerManager.cs:185; LandblockManager.cs:681-683, 691-758, 778-789;
+     Landblock.cs:549-550
+
+     Shutdown calls AddAllActiveLandblocksToDestructionQueue on the shutdown
+     thread while the world thread keeps ticking. The destruction queue is a
+     ConcurrentBag with no check for a landblock already in it, so a
+     landblock is queued twice if, at that moment, its own heartbeat has
+     already queued it in this tick (dormant past UnloadInterval), or
+     UnloadLandblocks has taken it and is inside its Unload(), which runs
+     before the write lock and before it leaves loadedLandblocks. Its second
+     pass runs Unload() again (SaveDB, LScape.unload_landblock), then
+     loadedLandblocks.Remove fails and logs "failed to unload".
+     FAILURE: seen at shutdown only, on the surface load test, where
+     thousands of dormant landblocks reach UnloadInterval: 13 lines of 6,912
+     landblocks in one run (loadtest-plan.txt run 31), 1 and 277 in two
+     others. Each doubled landblock is saved and unloaded twice.
+     FIX: mark a landblock when it is first queued (an Interlocked flag on
+     Landblock, checked in AddToDestructionQueue), or skip one that is no
+     longer in loadedLandblocks before calling Unload().
+
 
 SECTION D - INVESTIGATED, NOT A BUG
 ================================================================================

@@ -109,8 +109,8 @@ measured window.
   28  28th 06:58      nx-q5pacsm2-dungeons-2    q5pacsm2 dungeons  done
   29  28th 08:01      nx-q5pacs-dungeons-2      q5pacs   dungeons  done
   30  28th 09:04      nx-q5pa-dungeons-2        q5pa     dungeons  done
-  31  28th 10:06      nx-lbphase-off-1          lbphase  outdoor   running
-  32  28th ~11:12     nx-lbphase-on-1           lbphase  outdoor   queued
+  31  28th 10:06      nx-lbphase-off-1          lbphase  outdoor   done
+  32  28th 11:09      nx-lbphase-on-1           lbphase  outdoor   running
   33  28th ~12:15     nx-lbphase-on-2           lbphase  outdoor   queued
   34  28th ~13:18     nx-lbphase-off-2          lbphase  outdoor   queued
   35  28th ~14:21     nx-lbphase-on-dungeons    lbphase  dungeons  queued
@@ -218,6 +218,11 @@ WORK BETWEEN RUNS
   10:08   done: run 30, in run 31's warm-up. C.7 is complete: in both
           halves the geometry cache takes 4% of the cores, the second
           memory set 2-3% more, R.2 3% (D.16)
+  11:13   done: run 31, in run 32's warm-up (C.5). Its 13 error lines all
+          came at shutdown: shutdown queues every landblock for unloading
+          while the world thread is still unloading dormant ones, so some
+          are queued twice (bugs-managers.txt M.17). Two pass 1 surface
+          runs (pg1r2, base with DATAS off) logged 1 and 277 at shutdown
 
 
 ================================================================================
@@ -299,6 +304,14 @@ C.5  Colour-phase landblock ticking (runs 31-35)
      second on the surface, with no cross-thread errors in the logs.
      Since more updates per second is more work per second, compare time per
      update and updates per second, not cores.
+     RUN 31 (off): 6,719 landblocks and 64,900 creatures on average; world
+     update 36.9 ms, 26.9 updates a second, multi-threaded tick 22.2 ms, on
+     1.562 cores. Base at its load: run 17 had 42.8 ms at 6,944 landblocks,
+     run 13 27.0 ms at 6,378. Fitted within the run, 27.2 / 33.2 / 39.3 ms
+     at 5,000 / 6,000 / 7,000 landblocks. The world thread holds 84% of the
+     landblock-tick samples, the pool threads 16%: one group still ticks
+     on one thread. 3 blocking compactions (3.66-3.74 s), 113 s of GC pause
+     in all, peak RSS 12.5 GB, lowest MemAvailable 1.56 GB.
 
 C.6  The physics fixes and the CellStruct cache on the surface (runs 17-22)
      QUESTION: does q5pa's dungeon result hold at 50,000-80,000 creatures?
@@ -554,7 +567,8 @@ D.8  The physics fixes on the whole server (runs 1-8, ABBA, dungeon load;
      the single-object harness showed 200-300 B per update.
 D.9  Bugs seen in the run logs: bugs-command.txt X.14 (console serverstatus
      races the landblock tick), bugs-managers.txt M.16 (landblock-group log
-     lines broken by the ILogger conversion), bugs-physics.txt Q.5 (corpses
+     lines broken by the ILogger conversion) and M.17 (shutdown queues some
+     landblocks for unloading twice), bugs-physics.txt Q.5 (corpses
      retrying a failing fall about 23 times a second for 5 minutes).
 D.10 DATAS runs fewer GC heaps when allocation falls: 8 on base, 7-8 on q5
      and q5p, 6 on q5pa. Each heap keeps a gen0 budget of about 70 MB, so
@@ -672,6 +686,8 @@ D.15 The VM swaps a little when memory load peaks. Per 45 min window, from
           dungeons)
          run 30 (q5pa,      2.7 MB out, 0.5 MB in, spread over the window;
           dungeons)         probe loop 67-78 ms
+         run 31 (lbphase    437 MB out, 87 MB in, the most so far; 3
+          off)              compactions; probe loop 66-89 ms
      It is small next to a 12 GB heap, but a compaction that touches
      swapped-out pages has to wait for them. Run 20's compactions (2.3-3.6 s)
      were no longer than the others. Each run's swap is checked from here on.
@@ -696,6 +712,7 @@ lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
   2026-11-27/28, overnight queue (plan-next.txt), 45 min windows
+  nx-lbphase-off-1            1.562  36.93    11.21    268    83.2   30.2  4,233  6,719
   nx-q5pa-dungeons-2          1.469   5.82    14.04    167    25.1   38.0    115
   nx-q5pacs-dungeons-2        1.411   5.57    13.56    167    25.3   37.2     92
   nx-q5pacsm2-dungeons-2      1.370   5.48    13.06    166    25.1   37.4    105
