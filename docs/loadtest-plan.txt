@@ -209,6 +209,12 @@ WORK BETWEEN RUNS
           pass); PR B 16 / 4
   09:05   done: run 29, in run 30's warm-up (C.7). Each repeat so far runs
           1.5-2.9% above its first run
+  09:56   committed the two PR branches (C.9). Worktrees under /mnt/hgfs
+          get pruned by git on the Windows host, which cannot see that
+          path: a host checkout of memory-cellstruct-cache at 09:39 removed
+          that worktree's index. It was rebuilt from the saved diff, the
+          commits checked against the build diffs, and both worktrees
+          removed
 
 
 ================================================================================
@@ -464,7 +470,9 @@ C.9  Drift check and the A/B of the two PRs (runs 37-44)
      prphys, prphys, prmem, base. Both PR builds are the load-test tree
      plus the PR diff (prmem df559192, prphys 9571b11d); the harness
      touches none of the PR's code. The branches: memory-cellstruct-cache
-     and physics-allocations, off master 65aed571c, in .worktrees/.
+     (4c96e10f7) and physics-allocations (5b9f4646f), one commit each on
+     master 65aed571c; each commit's diff is the one its build was made
+     from, byte for byte.
      MEASURES: as C.7; the live heap from what survives each background
      gen2. The results go into the PR docs (PR-*.md in the repo root).
 
