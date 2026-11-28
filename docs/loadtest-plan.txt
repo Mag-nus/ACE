@@ -107,8 +107,8 @@ measured window.
   26  28th 04:53      nx-q5par2-dungeons-1      q5par2   dungeons  done
   27  28th 05:56      nx-q5par2-dungeons-2      q5par2   dungeons  done
   28  28th 06:58      nx-q5pacsm2-dungeons-2    q5pacsm2 dungeons  done
-  29  28th 08:01      nx-q5pacs-dungeons-2      q5pacs   dungeons  running
-  30  28th ~09:06     nx-q5pa-dungeons-2        q5pa     dungeons  queued
+  29  28th 08:01      nx-q5pacs-dungeons-2      q5pacs   dungeons  done
+  30  28th 09:04      nx-q5pa-dungeons-2        q5pa     dungeons  running
   31  28th ~10:09     nx-lbphase-off-1          lbphase  outdoor   queued
   32  28th ~11:12     nx-lbphase-on-1           lbphase  outdoor   queued
   33  28th ~12:15     nx-lbphase-on-2           lbphase  outdoor   queued
@@ -207,6 +207,8 @@ WORK BETWEEN RUNS
           passed, 4 failed (the known Config.js.example / starterGear.json
           path failures); PR A 19 / 4 (its three VisibleCellMap tests
           pass); PR B 16 / 4
+  09:05   done: run 29, in run 30's warm-up (C.7). Each repeat so far runs
+          1.5-2.9% above its first run
 
 
 ================================================================================
@@ -427,6 +429,11 @@ C.7  The memory fixes and R.2 on the dungeon load (runs 23-30)
      was 1.5% over run 26 and run 28 2.2% over run 25, so the pairs, not
      single runs, carry the comparison. Errors: the same 10 lines; 7
      stuck corpses.
+     RUN 29 (q5pacs again): 1.411 cores, 2.9% more than run 24; the pair
+     averages 1.391. Memory repeats: twelve background gen2s left
+     2.98-3.09 GB (run 24: 2.97-3.10), peak RSS 6.43 GB (run 24: 6.54),
+     memory load 46-53%. Shadow-list teardown is 10.2% of the landblock
+     tick, as before. Errors: the same 11 lines; 5 stuck corpses.
 
 C.8  Next memory work
      QUEUED: run 36, a diag.sh run of q5pacsm2 (q5pacs + the second memory
@@ -624,6 +631,8 @@ D.15 The VM swaps a little when memory load peaks. Per 45 min window, from
                             shell; probe loop 67-75 ms
          run 28 (q5pacsm2,  nothing out, 0.6 MB in; probe loop 67-75 ms
           dungeons)
+         run 29 (q5pacs,    nothing out, 0.1 MB in; probe loop 67-74 ms
+          dungeons)
      It is small next to a 12 GB heap, but a compaction that touches
      swapped-out pages has to wait for them. Run 20's compactions (2.3-3.6 s)
      were no longer than the others. Each run's swap is checked from here on.
@@ -643,6 +652,7 @@ lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
   2026-11-27/28, overnight queue (plan-next.txt), 45 min windows
+  nx-q5pacs-dungeons-2        1.411   5.57    13.56    167    25.3   37.2     92
   nx-q5pacsm2-dungeons-2      1.370   5.48    13.06    166    25.1   37.4    105
   nx-q5par2-dungeons-2        1.416   5.65    13.41    167    25.2   37.7     92
   nx-q5par2-dungeons-1        1.395   5.56    13.14    168    25.4   37.1     95
