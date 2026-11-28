@@ -82,7 +82,9 @@ FrostfACE (~300 players online) are in `perf-managers.txt` Section G (P.14) and
 (no players, 8 vCPU Linux VM) are in `perf-physics.txt` Section S:
 - On a populated surface nearly every landblock ends up in one landblock group, so the
   "multi-threaded" tick runs on about one thread and the server manages 39 updates a
-  second on 1.45 of 8 cores (S.1).
+  second on 1.45 of 8 cores (S.1). A test build that ticks landblocks in 4 x 4 colour
+  phases cut the world update by 42% (18.8 against 32.1 ms, 50 updates a second), with
+  no cross-thread errors, in a load test without players.
 - When memory gets tight, the GC stops the world for 1.3-4.3 s, and for up to 8 s when
   the compactions chain; one surface run had a 10.9 s world update (S.2).
 - Gen2 carries 1-5.7 GB of free space on top of 6.5-7.5 GB of live objects (S.3).
