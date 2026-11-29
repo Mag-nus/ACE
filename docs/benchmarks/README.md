@@ -30,8 +30,9 @@ To point a project at another build, pass `-p:AceBin=/path/to/bin`.
 
 The source tree was `Claude1` @ `867315772` / `0dfa403e0`, the state of upstream
 master through #4553, while it still used log4net. Some harnesses
-reference `log4net.dll` or the log4net bridge. After the Serilog switch (#4558)
-those references, and NT.12's logging measurement, need updating.
+reference `log4net.dll` or the log4net bridge. The Serilog switch (#4558) was
+merged on 2026-11-29, so those references, and NT.12's logging measurement, now
+need updating.
 
 ## Reading the results
 

@@ -650,8 +650,9 @@ NT.12 [LOW] Logging checks and log-flood vectors
      - The spoofable per-datagram branches at NetworkManager.cs:158/162/167
        ("Unsolicited Packet", IP mismatch) are a cheap log-flood vector, not a
        steady-state cost.
-     Measured against the log4net bridge on Claude1; re-measure after the
-     Serilog switch (PR #4558). Confidence: VERIFIED.
+     Measured against the log4net bridge, which #4558 (merged 2026-11-29)
+     replaced with Serilog; re-measure on master. Confidence: VERIFIED for
+     the log4net bridge.
 
 
 --- G.2 MESSAGE CONSTRUCTION AND FAN-OUT --------------------------------------

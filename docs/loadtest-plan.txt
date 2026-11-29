@@ -62,6 +62,10 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
            write. Diff on top of q5pacs: scripts/variants/m2.diff
   lbphase  base + colour-phase landblock ticking, switched on per run by
            ACE_LB_PHASES=1 (off = base). Diff: scripts/variants/lbphase.diff
+  lbphase2 lbphase, with each phase's landblocks handed out heaviest first.
+           Diff: scripts/variants/lbphase2.diff
+  prmem    base + PR 4560 (memory-cellstruct-cache), "PR A" in the work list
+  prphys   base + PR 4561 (physics-allocations), "PR B" in the work list
 
 
 ================================================================================
@@ -128,13 +132,12 @@ measured window.
   45  29th 03:32      nx-lbphase2-on-dungeons   lbphase2 dungeons  done
   46  29th 04:39      nx-lbphase-on-dungeons-2  lbphase  dungeons  done
   47  29th 05:47      nx-lbphase2-on-1          lbphase2 outdoor   done
-  48  29th 06:54      nx-lbphase2-on-2          lbphase2 outdoor   running
+  48  29th 06:54      nx-lbphase2-on-2          lbphase2 outdoor   done
   --- queue7: plan-rerun.txt, after queue6b, editable while it runs --------
-  49  29th ~08:02     dr-base-dungeons-1-r      base     dungeons  queued
-                      Runs 37 on wait for a quiet VM before they start
+  49  29th 08:04      dr-base-dungeons-1-r      base     dungeons  done
+                      Runs 37 on waited for a quiet VM before they started
                       (C.9): run 38 waited 18:43-19:37, until the Claude
-                      desktop app on the VM was closed. The times assume
-                      no further wait.
+                      desktop app on the VM was closed.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -289,6 +292,14 @@ WORK BETWEEN RUNS
           world update 8.03 ms, clean window
   06:56   done: run 47 (C.5): lbphase2 on the surface, world update 18.25
           ms over 6,297 landblocks, clean window, no cross-thread error
+  07:58   done: run 48 (C.5): lbphase2 on the surface, 19.63 ms over 6,170
+          landblocks, clean window. Between runs 48 and 49: a build and
+          test check of master's retarget to net10.0 (#4562), which delays
+          run 49 by ~10 min
+  09:10   done: run 49 (C.9): the base rerun is not comparable. The host
+          stalled the VM for 52 s at 08:47 (worst world update 11.1 s),
+          and outside RAM was over the limit for 19 min. Not rerun; the
+          queue is empty
 
 
 ================================================================================
@@ -519,6 +530,24 @@ C.5  Colour-phase landblock ticking (runs 31-35)
      out, 115 MB in. Logs: 1 error, the console serverstatus
      IndexOutOfRangeException (bugs-command.txt X.14); no cross-thread
      error. Clean window: outside CPU 0.00, outside RAM at most 1,650 MiB.
+     RUN 48 (lbphase2, surface): world update 19.63 ms over 6,170
+     landblocks, 48.0 updates a second, multi-threaded tick 9.68 ms, on
+     2.069 cores. 5 min averages 14, 74, 27, 23 and 40 ms over 5,056-7,402
+     landblocks, so no fit. The world thread waits for the phases in 6.1%
+     of the samples and the pool threads hold 61%; RWLock waits 17.8% (run
+     47 7.8%). GC: seven 5 s windows with over 1 s of pause (1.26-3.40 s,
+     07:36-07:52), 18.2 s of them and 86.3 s in all; lowest MemAvailable
+     1.46 GB, peak RSS 12,218 MiB. The phase runs are all near D.2's
+     limit: 1-7 such windows each (runs 32-33: 5 and 1; off runs 31, 34:
+     3 each). Swap 18 MB out, 19 MB in. Logs: 1 error (a portal spawn
+     failure), no cross-thread error. Clean window: outside CPU 0.01,
+     outside RAM at most 1,927 MiB.
+     SURFACE RESULT (runs 47-48 against 32-33): lbphase2 18.94 ms over
+     6,233 landblocks on average, 49.6 updates a second, 2.054 cores;
+     lbphase 18.76 ms over 6,165, 50.3 a second, 2.109 cores. Heaviest
+     first keeps the surface gain (phases off: 27.3-36.9 ms) on 2.6% fewer
+     cores, and the world thread waits for the phases 6.0-6.4% of the time
+     against 10.4-10.9%. Neither logged a cross-thread error.
 
 C.6  The physics fixes and the CellStruct cache on the surface (runs 17-22)
      QUESTION: does q5pa's dungeon result hold at 50,000-80,000 creatures?
@@ -869,6 +898,26 @@ C.9  Drift check and the A/B of the two PRs (runs 37-44)
      [PHYSICS] warnings 33 s after start, before the window, and one
      serverstatus NullReferenceException in run 42 (bugs-command.txt
      X.14, a race on master).
+     RUN 49 (dr-base-dungeons-1-r, base, run 37 again): not comparable.
+     It started on a quiet VM, but at 08:47:09-08:48:01 the VM stalled.
+     Gen0 and gen1 collections (no gen2) took 1.7-4.4 s per 5 s, 24 s of
+     pause in 52 s, while the server ran at a fifth to a half of its
+     usual CPU, and one world update took 11.1 s (base 97-279 ms). At
+     08:47:10-08:47:39 the kernel logged five warnings of its own work
+     items (block I/O, network watchdog) holding a CPU for over 10 ms,
+     its only such warnings since boot apart from single ones at three
+     run starts. That points to the host holding the VM's CPUs, not to
+     the GC itself; what ran on the host is unknown. On the VM, another
+     Claude Code session started at 08:41, and git and the share's file
+     system (vmhgfs-fuse) ran at 08:45-08:48 (load average 9.7, 38 MB
+     swapped in at 08:45). Outside RAM rose from ~1,860 to 2,275 MiB and
+     stayed over 2,100 for 19 min, so windowload calls the window
+     uncertain anyway. MemAvailable at least 2,482 MiB and 524-535 MB per
+     collection, so no gen0 trim. The stall cost ~3,140 of ~160,900
+     world updates and is in every per-tick time: world update 6.61 ms,
+     1.607 cores, 39.1 ms mean pause, 83.7 s total pause. Not rerun:
+     runs 38, 39 and 44 (1.611-1.629 cores, all clean) already show that
+     master has not drifted, which is what run 37 was for.
 
 
 ================================================================================
@@ -1073,6 +1122,11 @@ D.15 The VM swaps a little when memory load peaks. Per 45 min window, from
           dungeons)
          run 47 (lbphase2,  272 MB out, 115 MB in; lowest MemAvailable
           surface)          1.55 GB; probe loop 66-93 ms
+         run 48 (lbphase2,  18 MB out, 19 MB in; lowest MemAvailable 1.46
+          surface)          GB; probe loop 66-95 ms
+         run 49 (base,      0.5 MB out, 64 MB in, 38 MB of it at 08:45
+          dungeons)         while git ran on the share; probe loop 66-86
+                            ms
      It is small next to a 12 GB heap, but a compaction that touches
      swapped-out pages has to wait for them. Run 20's compactions (2.3-3.6 s)
      were no longer than the others. Each run's swap is checked from here on.
@@ -1089,9 +1143,13 @@ D.17 Ticking the surface's landblocks in 4 x 4 colour phases (C.5, runs
      groups form: 16-38% of the samples on pool threads, against 51% with
      the phases. So the off runs' 5 min averages range 16-63 ms, the on
      runs' 12-21. Still over the 16.7 ms budget. On the dungeon load the
-     same build was slower, 9.0 against 6.15 ms (run 35): its phases hand
-     out landblocks in arbitrary order, where base orders its groups
-     heaviest first. lbphase2 (queue6) orders each phase heaviest first.
+     same build is slower: 8.0 against 6.1 ms on a quiet VM (run 46),
+     because its phases hand out landblocks in arbitrary order where base
+     orders its groups heaviest first. lbphase2 orders each phase heaviest
+     first: dungeons 6.7 ms (+9%, run 45), surface 18.9 against 18.8 ms on
+     2.6% fewer cores (runs 47-48), the world thread waiting for the
+     phases 6% of the time against 10-11%. One of its 5 min surface
+     averages reached 74 ms (run 48).
      Load test only: no players, and the changes
      (scripts/variants/lbphase.diff, lbphase2.diff) are on no branch.
 D.18 Where the landblock tick's threads wait, on q5pacsm2 (run 28's 60 s
@@ -1134,7 +1192,12 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-11-29, rerun (plan-rerun.txt), dungeon load, 45 min
+  dr-base-dungeons-1-r        1.607   6.61    16.34    443    50.0   39.1 11,088
+                              not comparable: the host stalled the VM
+                              for 52 s at 08:47 (C.9)
   2026-11-29, landblock phases, heaviest first (plan-lb2.txt), 45 min
+  nx-lbphase2-on-2            2.069  19.63     9.01    262    29.9   64.1  3,726  6,170
   nx-lbphase2-on-1            2.038  18.25     8.43    255    29.9   52.6  3,692  6,297
   nx-lbphase-on-dungeons-2    1.520   8.03    13.37    447    50.4   25.5    157
   nx-lbphase2-on-dungeons     1.590   6.68    14.78    448    50.4   25.9    276

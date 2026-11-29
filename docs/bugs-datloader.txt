@@ -122,7 +122,7 @@ A.2  Unbounded loop plus null poisoning in animation hooks
 
      FAILURE: an Animation (0x03) with numHooks = 0xFFFFFFFF and one bogus hook
      dword spins 4 billion iterations at a fixed stream position, appending
-     null to a List (~32 GB) and emitting 4 billion log4net warnings. Hang plus
+     null to a List (~32 GB) and emitting 4 billion logged warnings. Hang plus
      OOM plus log flood. The nulls also silently poison Hooks, consumed by
      MotionTable.GetAttackFrames and PhysicsScriptData.Unpack:57.
 
