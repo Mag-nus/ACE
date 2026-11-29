@@ -66,6 +66,16 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
            Diff: scripts/variants/lbphase2.diff
   prmem    base + PR 4560 (memory-cellstruct-cache), "PR A" in the work list
   prphys   base + PR 4561 (physics-allocations), "PR B" in the work list
+  nb       the 2026-11-29 baseline (C.10): Claude1 (master 055a66c6a) + the
+           four pending PR branches, merged as baseline-pending-prs
+           (2938676ea), + LoadTest a651d60ad + the harness. The first build
+           with Serilog (#4558). Built by scripts/build-nb.sh from the
+           scratch clone /home/user/ace-nb, not from src/
+  nbr2     nb + R.2 (branch cand-r2 of the scratch clone)
+  nbp4     nb + P.4, shadows left alone when the cells are unchanged
+           (cand-p4)
+  nbd18    nb + D.18, a pooled transition's grown cell dictionary is
+           replaced (cand-d18)
 
 
 ================================================================================
@@ -138,6 +148,18 @@ measured window.
                       Runs 37 on waited for a quiet VM before they started
                       (C.9): run 38 waited 18:43-19:37, until the Claude
                       desktop app on the VM was closed.
+  --- queue8: plan-nb.txt, the candidates on the new baseline (C.10) -------
+  50  29th 11:44      nb-base-1                 nb       dungeons  done
+  51  29th 12:46      nb-r2-1                   nbr2     dungeons  done
+  52  29th 13:49      nb-p4-1                   nbp4     dungeons  stopped
+                      (after 18 min of its window; kept as *-partial)
+  53-57               nb-d18-1/2, nb-p4-2,               dungeons  not run
+                      nb-r2-2, nb-base-2
+                      The user stopped queue8 at 14:22: the load is too
+                      light. The tests start over later, at a load where
+                      nb's world update is 10-15 ms (C.10).
+                      From run 51 on there is no wait for a quiet VM: the
+                      user manages what else runs on the VM (29th).
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -300,6 +322,32 @@ WORK BETWEEN RUNS
           stalled the VM for 52 s at 08:47 (worst world update 11.1 s),
           and outside RAM was over the limit for 19 min. Not rerun; the
           queue is empty
+  11:30   the VM was restarted at 09:36 (its disk grew to 50 GB), which
+          stopped hostload.py and probe.py; both restarted. Built nb and
+          the three candidates (C.10): only ACE.Server.dll differs between
+          them. Idle MSBuild nodes held 1.6 GB for 15 min after a build,
+          so build-nb.sh turns node reuse off
+  11:38   done: a 6 min smoke run of nb, the first Serilog build. At its
+          first start a build converts log4net.config to serilog.json in
+          its own folder (two extra WRN lines in that run). console.log,
+          the log files (ACE_Log.txt, -WARN, -ERROR) and summarize.py
+          work as before
+  11:39   started queue8 (runs 50-57, C.10) with the quiet gate's RAM
+          limit at 3,000 MiB (QUIET_MB), and windowload.py takes the same
+          limit from WINDOW_MB
+  12:30   the user: no waits for a quiet VM, managing the VM's load is
+          theirs. matrix.sh no longer calls quiet.sh (old version:
+          matrix.sh.pre-noquiet). queue8 was restarted on it between runs
+          50 and 51, so run 51 started 17 s after run 50 ended
+  12:50   done: run 50 (C.10), in run 51's warm-up: nb 1.373 cores, clean
+          window, one unexplained 2.5 s stall at 12:13
+  13:52   done: run 51 (C.10), in run 52's warm-up: nbr2 1.341 cores,
+          clean window. New: scripts/runreport.sh <label> prints one
+          screen about a finished run
+  14:23   the user stopped queue8 (C.10): test at a heavier load, and
+          only when they say so. Run 52 was stopped 18 min into its
+          window, after a serverperformance read and a 30 s CPU trace.
+          Nothing is queued; hostload.py and probe.py still log
 
 
 ================================================================================
@@ -919,6 +967,95 @@ C.9  Drift check and the A/B of the two PRs (runs 37-44)
      runs 38, 39 and 44 (1.611-1.629 cores, all clean) already show that
      master has not drifted, which is what run 37 was for.
 
+C.10 The three candidates on the new baseline (runs 50-57)
+     QUESTION: what do R.2, P.4 and D.18 save on top of everything that is
+     pending for master? This is a screening pass: a promising result gets
+     its own A/B afterwards.
+     BASELINE (nb): Claude1 (master 055a66c6a) plus the four pending PR
+     branches, merged without conflicts as branch baseline-pending-prs
+     (2938676ea): aot-compatible-libraries, ace.networking-phase-1,
+     memory-cellstruct-cache (#4560) and physics-allocations (#4561). It
+     builds with master's 16 warnings and passes master's tests plus the 3
+     of #4560. The load-test build adds LoadTest a651d60ad and the harness
+     patch.
+     CANDIDATES, each one change on nb:
+       nbr2   R.2 (perf-physics.txt R.2): readyLandblocks, read without the
+              lock by GetLandblock. 22 lines added, LandblockManager.cs.
+       nbp4   P.4 (perf-physics.txt P.4): PhysicsObj.update_shadows leaves
+              the shadows alone when the object's live shadows are in
+              exactly the cells of the new cell array (the same ObjCell
+              instances), and otherwise removes and re-adds them as
+              before. SetPositionInternal and calc_cross_cells use it.
+              Objects with children and particle emitters always take the
+              full path. It compares against the live shadows, not the
+              ShadowObjects keys, so it does not need the H.2 fix first.
+              54 lines added, 4 removed, PhysicsObj.cs.
+              BEHAVIOUR: an object that stays in the same cells keeps its
+              place in each cell's ShadowObjectList instead of moving to
+              the end on every position update, so FindObjCollisions can
+              test overlapping objects in another order. The retail
+              client removes and re-adds on every update, as ACE does
+              today (CPhysicsObj::SetPositionInternal).
+       nbd18  D.18: Transition.Reset replaces CellArray.Cells when its
+              capacity is over 192 (a bucket array over 768 bytes) and
+              clears it otherwise. 10 lines added, 1 removed,
+              Transition.cs.
+     All three build and pass the same ACE.Server.Tests as nb (50 pass, 4
+     fail on the known paths).
+     DESIGN: ABCDDCBA on the dungeon load, 45 min windows: nb, nbr2, nbp4,
+     nbd18, nbd18, nbp4, nbr2, nb. gcwatch records every window.
+     QUIET VM: run 50 waited for a quiet VM with the gate's RAM limit at
+     3,000 MiB. From run 51 on no run waits (the user manages the VM's
+     load, 29th). windowload.py still reports each window, with the same
+     3,000 MiB limit: the 2,100 MiB limit protected base, which peaks at
+     10.5 GB RSS (D.12), and nb holds #4560. Each window's lowest
+     MemAvailable and its MB per collection are checked as well.
+     MEASURES: as C.9.
+     RUN 50 (nb-base-1, nb): 1.373 cores, world update 5.43 ms,
+     Monster_Tick 13.11, 166 MB/s, 25.1 collections a minute, 38.0 ms mean
+     pause, 42.9 s total pause. Twelve gen2s left a median 2.67 GB in use
+     (2.62-2.72); peak RSS 5,029 MiB; MemAvailable at least 8,128 MiB;
+     390-403 MB per collection. q5pacsm2, the same two code sets on the
+     old LoadTest base, read 1.340 and 1.370 cores (runs 25 and 28).
+     One stall: a world update took 2,552 ms, and the 5 s to 12:13:46 held
+     one gen0 collection with 1.10 s of pause while the server used 2.0 s
+     of CPU against ~6.5; the counter sample before it came 7 s after its
+     predecessor. No gen1 or gen2 in it, no kernel warning, no swap,
+     outside CPU 0.00. Cause not found. It is 0.1% of the window.
+     Of the landblock tick's samples in its trace: remove_shadows_from_
+     cells 9.2% (what P.4 targets), GetLandblock 6.9% inclusive (R.2),
+     ZeroMemoryInternal 3.2% (D.18).
+     Logs: 10 errors, the creature teleport and spawn errors of every
+     dungeon run; 74,722 "avoided CurCell=null" warnings. Clean window:
+     outside CPU 0.00, outside RAM at most 2,300 MiB.
+     RUN 51 (nb-r2-1, nbr2): 1.341 cores, 2.3% under run 50. World update
+     5.39 ms (-0.8%), Monster_Tick 12.44 (-5.1%), 167 MB/s, 23.0
+     collections a minute, 37.0 ms mean pause, 38.4 s total pause, worst
+     update 290 ms, worst 5 s of GC pause 179 ms. It ran 8 GC heaps for
+     the first 15 min of the window (524-531 MB per collection) and 6
+     after that (392-401); run 50 ran 6 throughout. Live heap median 2.67
+     GB, peak RSS 5,203 MiB, MemAvailable at least 8,002 MiB. In its
+     trace GetLandblock is gone from the landblock tick's list (6.9%
+     inclusive in run 50), and ReaderWriterLockSlim.SpinWait is 1.3%
+     against 3.7%. Logs: the same 10 errors and the same kinds and counts
+     of other warnings as run 50; 86,486 CurCell=null warnings. Clean
+     window: outside CPU 0.00, outside RAM at most 2,266 MiB.
+     RUN 52 (nb-p4-1, nbp4), STOPPED 18 min into its window, so not
+     comparable with the 45 min runs: 1.361 cores (-0.9% on run 50), world
+     update 5.46 ms (+0.6%), Monster_Tick 12.94 (-1.3%). In a 30 s trace
+     taken before the stop, remove_shadows_from_cells is gone from the
+     landblock tick's list (9.2% in run 50) and update_shadows does not
+     reach it, so nearly every update takes the skip. Monitor.Enter_
+     Slowpath is 17.6% of the samples against 13.4%. Logs: 10 errors of
+     the usual kinds, nothing new.
+     STOPPED BY THE USER (14:22), after runs 50-52: at 5.4 ms the load is
+     too light to measure these changes well. The three candidates are to
+     be tested again from the start at a load where nb's world update is
+     10-15 ms, when the user says so. NOT DONE YET: finding that load.
+     25% of the dungeons gives 5.43 ms and a 5.0 GB RSS; the dungeon
+     percentage is the lever, and the VM's RAM is the limit (D.12: nb
+     must stay under ~10.5 GB RSS to keep ~2.9 GB available).
+
 
 ================================================================================
 SECTION D - FINDINGS SO FAR
@@ -1127,6 +1264,10 @@ D.15 The VM swaps a little when memory load peaks. Per 45 min window, from
          run 49 (base,      0.5 MB out, 64 MB in, 38 MB of it at 08:45
           dungeons)         while git ran on the share; probe loop 66-86
                             ms
+         run 50 (nb,        nothing out or in (the VM was restarted at
+          dungeons)         09:36, swap empty); probe loop at most 71 ms
+         run 51 (nbr2,      nothing out or in; probe loop 63-69 ms
+          dungeons)
      It is small next to a 12 GB heap, but a compaction that touches
      swapped-out pages has to wait for them. Run 20's compactions (2.3-3.6 s)
      were no longer than the others. Each run's swap is checked from here on.
@@ -1192,6 +1333,10 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-11-29, candidates on the new baseline (plan-nb.txt), dungeons, 45 min
+  nb-p4-1 (18 min, stopped)   1.361   5.46    12.94
+  nb-r2-1                     1.341   5.39    12.44    167    23.0   37.0    290
+  nb-base-1                   1.373   5.43    13.11    166    25.1   38.0  2,552
   2026-11-29, rerun (plan-rerun.txt), dungeon load, 45 min
   dr-base-dungeons-1-r        1.607   6.61    16.34    443    50.0   39.1 11,088
                               not comparable: the host stalled the VM
