@@ -224,6 +224,9 @@ X.14 serverstatus from the console races the landblock tick  [OBSERVED]
            at Dictionary`2.ValueCollection.CopyTo
            at List`1..ctor(IEnumerable`1)
            at AdminStatCommands.HandleServerStatus (line 95)
+     It failed once more on 2026-11-29 (loadtest-plan.txt run 42) with a
+     NullReferenceException at AdminStatCommands.cs:101
+     (worldObject.Missile), so the copied list most likely held a null.
      CommandManager catches it, so the effect is a failed command and an
      error in the log, not a crash. A copy that does not throw can still
      miscount. In-game invocations are not affected: GameActionTalk runs from

@@ -113,18 +113,28 @@ measured window.
   32  28th 11:09      nx-lbphase-on-1           lbphase  outdoor   done
   33  28th 12:11      nx-lbphase-on-2           lbphase  outdoor   done
   34  28th 13:16      nx-lbphase-off-2          lbphase  outdoor   done
-  35  28th 14:18      nx-lbphase-on-dungeons    lbphase  dungeons  running
-  36  28th ~15:25     diag-q5pacsm2-dungeons    q5pacsm2 dungeons  queued
-  --- queue5: plan-pr.txt, after queue4, editable until it starts ---------
-  37  28th ~16:33     dr-base-dungeons-1        base     dungeons  queued
-  38  28th ~17:36     dr-base-dungeons-2        base     dungeons  queued
-  39  28th ~18:39     pr-base-1                 base     dungeons  queued
-  40  28th ~19:42     pr-mem-1                  prmem    dungeons  queued
-  41  28th ~20:45     pr-phys-1                 prphys   dungeons  queued
-  42  28th ~21:48     pr-phys-2                 prphys   dungeons  queued
-  43  28th ~22:51     pr-mem-2                  prmem    dungeons  queued
-  44  28th ~23:54     pr-base-2                 base     dungeons  queued
-                      (queue ends 29th ~00:57)
+  35  28th 14:18      nx-lbphase-on-dungeons    lbphase  dungeons  done
+  36  28th 15:22      diag-q5pacsm2-dungeons    q5pacsm2 dungeons  done
+  --- queue5b: plan-pr.txt (queue5 restarted 16:35, C.9) ------------------
+  37  28th 17:39      dr-base-dungeons-1        base     dungeons  redo
+  38  28th 19:37      dr-base-dungeons-2        base     dungeons  done
+  39  28th 20:45      pr-base-1                 base     dungeons  done
+  40  28th 21:53      pr-mem-1                  prmem    dungeons  done
+  41  28th 23:00      pr-phys-1                 prphys   dungeons  done
+  42  29th 00:08      pr-phys-2                 prphys   dungeons  done
+  43  29th 01:15      pr-mem-2                  prmem    dungeons  done
+  44  29th 02:23      pr-base-2                 base     dungeons  done
+  --- queue6b: plan-lb2.txt, after queue5b, editable until it starts -------
+  45  29th 03:32      nx-lbphase2-on-dungeons   lbphase2 dungeons  done
+  46  29th 04:39      nx-lbphase-on-dungeons-2  lbphase  dungeons  done
+  47  29th 05:47      nx-lbphase2-on-1          lbphase2 outdoor   done
+  48  29th 06:54      nx-lbphase2-on-2          lbphase2 outdoor   running
+  --- queue7: plan-rerun.txt, after queue6b, editable while it runs --------
+  49  29th ~08:02     dr-base-dungeons-1-r      base     dungeons  queued
+                      Runs 37 on wait for a quiet VM before they start
+                      (C.9): run 38 waited 18:43-19:37, until the Claude
+                      desktop app on the VM was closed. The times assume
+                      no further wait.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -236,6 +246,49 @@ WORK BETWEEN RUNS
           ran on pool threads (38% of samples against 16%). The on runs'
           mean is 42% below the off runs'. Wrote the surface RESULT, D.17,
           perf-physics.txt S.1 and F.1, and the README line
+  15:30   done: run 35, in run 36 (C.5). On the dungeon load the phases
+          make the world update slower, 9.0 ms against base's 6.15: the
+          world thread waits for the parallel tick in 12.6% of samples
+          against 4.4%. Base hands out its groups heaviest first, the
+          phases hand out landblocks in arbitrary order. Built lbphase2
+          (scripts/variants/lbphase2.diff: each phase heaviest first) in
+          run 36 and queued it as queue6 (runs 45-48). Another agent works
+          on this VM from ~14:10, so I added runs/hostload.log and a gate
+          that holds each run until the VM is quiet (C.9). Live creatures
+          stick in the Q.5 fall too, also on base (bugs-physics.txt Q.5)
+  16:40   done: run 36 and its two heap dumps (C.8), between runs 36 and
+          37. The heap after each forced full GC is 2.63-2.71 GB against
+          base's 5.83-5.99. The quiet-VM wait now gives up on the RAM test
+          after 60 min, and queue7 reruns any run with an uncertain result
+          (C.9). Restarting queue5 for that left matrix.sh without its
+          execute bit for a minute; the false "queue5: finished" it logged
+          is why the chain now ends in queue5b/queue6b markers. No run was
+          lost: queue6 was stopped before it started
+  18:45   done: run 37 (C.9). Not comparable: outside RAM 2.8-3.4 GB (the
+          Claude desktop app opened at 18:13) trimmed the gen0 budget from
+          minute 31. Put it on the rerun list and restarted queue5b with
+          the full RAM test, so run 38 and the A/B wait for a quiet VM
+  20:45   done: run 38 (C.9): 1.611 cores, clean window, no gen0 trim.
+          Master has not drifted. windowload.py now also counts the
+          other processes' own CPU, as /proc/stat undercounts on vm8
+  21:50   done: run 39 (C.9): base 1.629 cores, clean, no gen0 trim
+  22:57   done: run 40 (C.9): prmem 1.476 cores, clean. In its warm-up:
+          the lock waits in run 28's trace split by caller (D.18)
+  23:03   done: in run 41's warm-up, the pooled transitions' cell
+          dictionaries counted in run 36's dump (D.18, tools/pooldict)
+  00:05   done: run 41 (C.9): prphys 1.474 cores, clean
+  01:12   done: run 42 (C.9): prphys 1.463 cores, clean
+  02:20   done: run 43 (C.9): prmem 1.498 cores, clean
+  03:27   deleted the cpu.nettrace.etlx of 15 runs from 27th-28th (the nx-
+          runs and p2-base-dungeons; regenerable): 2.8 -> 4.4 GB free
+  03:35   done: run 44 (C.9): base 1.612 cores, clean. The A/B is complete,
+          all six windows clean, so no rerun; result in C.9
+  04:41   done: run 45 (C.5): lbphase2 on the dungeon load, world update
+          6.68 ms (base 6.12, lbphase 8.99), clean window
+  05:48   done: run 46 (C.5): lbphase on the dungeon load on a quiet VM,
+          world update 8.03 ms, clean window
+  06:56   done: run 47 (C.5): lbphase2 on the surface, world update 18.25
+          ms over 6,297 landblocks, clean window, no cross-thread error
 
 
 ================================================================================
@@ -390,6 +443,82 @@ C.5  Colour-phase landblock ticking (runs 31-35)
      The load test has no players, so it does not exercise the code that
      players reach (fellowships, trades, house access, portals between
      groups). Run 35 checks the dungeon load.
+     RUN 35 (on, dungeon load): world update 8.99 ms against 6.15 for base
+     (p2-base-dungeons, ab-base-2), still 59.4 updates a second; physics
+     tick 2.74 against 1.88 ms, multi-threaded tick 5.27 against 3.37; on
+     1.523 cores against 1.627-1.630. Another agent used 0.55 cores on
+     average from 14:56 (up to 1.8 in 15:02-15:10). The 5 min averages were
+     8, 9, 9, 10 and 8 ms, 8 in the quiet first and last, so most of the
+     gap is the phases. The world thread waits for the parallel tick in
+     12.6% of the samples against 4.4% for base, and the pool threads hold
+     64% against 74%. Base hands out its groups heaviest first (sorted by
+     size, then by the group's average tick time); the phases hand out
+     landblocks in the order the group list holds them, so a heavy dungeon
+     that starts last holds up the whole phase. All 429 landblocks are
+     dungeons, so all are in the first phase: it is the order, not the
+     number of phases. Lock waits are not the cause: ObjectMaint's static
+     lock 13.6% against 21.6% for base, the sequence lock 12.4% against
+     10.4%. GC: the full gen0 budget all window, no pause over 1 s; peak
+     RSS 10.8 GB, lowest MemAvailable 1.84 GB (base 2.96-3.18; the other
+     agent's RAM). Logs: 9 errors, the creature teleport errors of every
+     dungeon run; no cross-thread error. 65,500 "avoided CurCell=null"
+     warnings against 30,300-50,100 in base and q5pa dungeon runs, from
+     about 200 objects in each; a Guruk Colossus logged 13,546 of them
+     (bugs-physics.txt Q.5).
+     NEXT (queue6, runs 45-48): lbphase2 orders each phase heaviest first
+     by each landblock's tick time for that stage, smoothed over about 4
+     ticks, as base orders its groups. It is checked on the dungeon load,
+     next to lbphase again on a quiet VM, and on the surface against runs
+     32-33.
+     RUN 45 (lbphase2, dungeon load): world update 6.68 ms against 6.09-
+     6.14 for base (runs 39 and 44) and 8.99 for lbphase (run 35), at 59.6
+     updates a second as base; multi-threaded tick 3.80 ms against 3.35-
+     3.37 and 5.27; on 1.590 cores against 1.612-1.629. Heaviest first
+     closes 70% of lbphase's gap to base on a quiet VM (run 46: 8.03 ms).
+     The world thread waits for the parallel tick in 4.7% of the samples
+     (ManualResetEventSlim.Wait under TickInColourPhases; base 3.3%, run 35
+     12.6%), and the pool threads hold 71% (base 74%, run 35 64%). What is
+     left is mostly in the multi-threaded tick (+0.44 ms). Lock waits as
+     base: RWLock 21.9% (base 21.4%), Monitor 15.2% (15.1%), the sequence
+     lock 11.0% (10.8%).
+     Worst update 276 ms (base 97 and 137, run 35 283), worst 5 s of GC
+     pause 259 ms (base 181 and 219). Live heap median 5.94 GB, as base.
+     Clean window: outside CPU 0.01, outside RAM at most 1,875 MiB,
+     MemAvailable at least 3,165 MiB; 514-543 MB per collection. Swap 517
+     MB out, 32 MB in (D.15). Logs: 10 errors, the creature teleport and
+     spawn errors of every dungeon run; no cross-thread error. 77,507
+     "avoided CurCell=null" warnings. On base the count varies widely from
+     run to run: 28,756 and 36,271 on the 27th (ab-base-2, p2-base-
+     dungeons), 81,307 and 91,527 in runs 39 and 44, so neither phase
+     version raises it (bugs-physics.txt Q.5).
+     RUN 46 (lbphase, dungeon load; run 35 again on a quiet VM): world
+     update 8.03 ms (run 35 8.99), multi-threaded tick 4.81 ms (5.27), on
+     1.520 cores (1.523). The world thread waits for the parallel tick in
+     13.8% of the samples (run 35 12.6%) and the pool threads hold 64% (run
+     35 64%), so run 35's outside load cost it about 1 ms but did not
+     change its shape. RWLock waits 13.9% against 21.4-21.9% for base and
+     lbphase2, as fewer landblocks tick at once. Worst update 157 ms,
+     worst 5 s of GC pause 204 ms. Live heap median 5.93 GB. Clean window:
+     outside CPU 0.00, outside RAM at most 1,766 MiB, MemAvailable at
+     least 2,909 MiB; 517-543 MB per collection. Swap nothing out, 1.6 MB
+     in. Logs: 11 errors, the kinds of every dungeon run; no cross-thread
+     error; 34,631 CurCell=null warnings.
+     DUNGEON RESULT (runs 39, 44, 45, 46): world update base 6.12 ms,
+     lbphase2 6.68 (+9%), lbphase 8.03 (+31%). All three keep 59.6 updates
+     a second, so on this load the phases cost tick time and buy nothing.
+     RUN 47 (lbphase2, surface): world update 18.25 ms over 6,297
+     landblocks (lbphase on, runs 32-33: 20.30 over 6,452 and 17.22 over
+     5,877; off 27.30-36.93), 51.2 updates a second, multi-threaded tick
+     9.01 ms (on 8.60-10.19, off 16.08-22.22), on 2.038 cores (on
+     2.079-2.138). Its 5 min averages were 24, 13, 20 and 22 ms (the last
+     status failed, X.14 below), which fit 15.1 ms at 6,000 landblocks
+     (runs 32-33 16.5-16.8). The world thread waits for the phases in 6.4%
+     of the samples (runs 32-33 10.4-10.9%), and the pool threads hold 52%
+     (51%). GC: one 5 s window with 3.48 s of pause (06:27:52), 70.7 s in
+     all; lowest MemAvailable 1.55 GB, peak RSS 12,256 MiB. Swap 272 MB
+     out, 115 MB in. Logs: 1 error, the console serverstatus
+     IndexOutOfRangeException (bugs-command.txt X.14); no cross-thread
+     error. Clean window: outside CPU 0.00, outside RAM at most 1,650 MiB.
 
 C.6  The physics fixes and the CellStruct cache on the surface (runs 17-22)
      QUESTION: does q5pa's dungeon result hold at 50,000-80,000 creatures?
@@ -562,14 +691,39 @@ C.7  The memory fixes and R.2 on the dungeon load (runs 23-30)
      for the same.
 
 C.8  Next memory work
-     QUEUED: run 36, a diag.sh run of q5pacsm2 (q5pacs + the second memory
-     set) on the dungeon load, with heap dumps at 20 and 60 min. The
-     heap-owner report from the base dumps (D.11) ranks what q5pacs and m2
-     do not touch: per-object physics parts (PhysicsPart, Position, AFrame,
-     ~0.26 GB), property dictionaries copied into every biota (~0.26 GB),
-     spellbooks copied from the weenie (~0.09 GB, 50,555 dictionaries),
-     emote actions (~0.06 GB), ObjectMaint's empty dictionaries (~0.08 GB).
-     The dumps of run 36 rank them after the fixes. Not queued yet:
+     RUN 36 (diag-q5pacsm2-dungeons: q5pacs + the second memory set, 60
+     min, full GC at 15/20/30/40/50/60 min, heap dumps at 20 and 60 min):
+     after each forced full GC the heap holds 2.63-2.71 GB, against
+     5.83-5.99 GB in the base diag run (run 9). RSS after the warm-up
+     3.6-4.8 GB against 7.1-9.6 GB. The 60 min dump holds 3.18 GB in 42.5
+     million objects (base 6.32 GB in 95.9 million); about 0.5 GB of it is
+     garbage allocated in the 20 s after the forced GC. What the fixes
+     took off, 60 min dump against base's:
+         Vertex 1,044 -> 32 MB, Vertex[] 319 -> 14, Polygon 495 -> 22,
+         BSP nodes and leaves 361 -> 12 (one CellStruct per structure)
+         VisibleCells 391 -> 137 MB (Dictionary -> VisibleCellMap)
+         GUID recycle queue 154 -> 67 MB (Tuple -> value tuple)
+         enchantment caches 139 -> 10 MB (created on first write)
+     What is left, largest first (tools/heapowners on the 60 min dump,
+     .ace-traces/Local/vm8-diag-dumps/heapowners-q5pacsm2-2.txt):
+       - property dictionaries in every Biota (161,269) and Weenie
+         (43,866), int/float/data ID/string/bool, with their entries,
+         buckets and strings: ~0.40 GB
+       - physics parts: 1.71 million PhysicsPart (10.7 per PhysicsObj),
+         each with its own Position, and their arrays: ~0.24 GB
+       - VisibleCellMap: 0.14 GB
+       - ObjectMaint: 794,400 Dictionary<uint, PhysicsObj> (5 per
+         PhysicsObj), 64 MB, plus 36 MB of entries
+       - spellbooks: 50,736 Dictionary<int, float>, 87 MB of entries
+       - the dat file index (885,160 DatFile entries): 73 MB
+       - the GUID recycle queue: its array doubled from 34 MB at 20 min to
+         67 MB at 60 min (4.2 million slots); it holds 6 hours of GUIDs
+       - emote actions: 158,013, 57 MB
+       - a ReaderWriterLockSlim per cell and per WorldObject: 322,850,
+         31 MB
+     The other ~1.1 GB is spread over 7,300 types. The perf profile failed:
+     perf_event_paranoid is 4 since the VM restarted on the 27th (~21:30),
+     and setting it needs sudo. Not queued yet:
      - ObjectMaint's 6 dictionaries per PhysicsObj created on first use
        (on 160,000 objects: 800,000 Dictionary<uint, PhysicsObj>, 64 MB,
        most of them empty, plus 160,000 destruction queues);
@@ -598,6 +752,123 @@ C.9  Drift check and the A/B of the two PRs (runs 37-44)
      from, byte for byte.
      MEASURES: as C.7; the live heap from what survives each background
      gen2. The results go into the PR docs (PR-*.md in the repo root).
+     QUIET VM: another agent works on this VM from about 14:10 on the 28th:
+     0.1-1.8 cores, and ~0.8 GB more RAM than in the earlier runs (its
+     Claude process ~0.56 GB, its files in the RAM-backed /tmp 0.43 GB).
+     Base and prphys peak at ~10.5-10.8 GB RSS on the dungeon load, which
+     would leave ~2.3 GB free instead of ~3.0. Below ~2.6 GB the GC can
+     trim the gen0 budget (D.12; run 35 kept the full one at 1.84 GB, so
+     it is not certain), and prmem (5 GB) is never near it, so outside RAM
+     would favour prmem. So matrix.sh now waits before each run until
+     outside CPU has been under 0.3 cores, and outside RAM (MemTotal -
+     MemAvailable - the server's RSS) at most 2,100 MiB, for 5 minutes in
+     a row (scripts/quiet.sh; earlier runs had 1,650-1,850 MiB). It logs
+     the wait in runs/matrix.log. scripts/hostload.py logs outside CPU and
+     RAM every minute to runs/hostload.log, to check each window after.
+     TIME LIMIT (16:35): the other agent's RAM kept the VM over 2,100 MiB
+     (2,530-2,660), so after 60 min the wait drops its RAM test for the
+     rest of the matrix and waits only for quiet CPU. A run that starts
+     over the RAM limit goes on runs/rerun-candidates.txt.
+     scripts/windowload.py reads each window's outside load from
+     hostload.log: clean if outside CPU averages under 0.3 cores with no
+     5 min over 0.6, and outside RAM is over 2,100 MiB for at most 5 min.
+     Outside CPU is the larger of /proc/stat busy minus the server's ticks
+     and the other processes in hostload's 1 s top sample. On vm8
+     /proc/stat counts ~16% fewer busy ticks than the processes do, so the
+     first reads -0.26 cores on an idle VM with the server at 1.6 (run 38).
+     RERUNS: queue7 (plan-rerun.txt, after queue6b) reruns every run whose
+     result is uncertain: outside load in its window, a start over the
+     RAM limit where the GC trace (gcwatch) shows a trimmed gen0 budget,
+     or a result that needs repeating. If the A/B itself is uncertain,
+     the whole ABCCBA is rerun and the PR docs take the clean one.
+     RUN 37 (dr-base-dungeons-1, base): 1.699 cores, against 1.600-1.630
+     in the four earlier base dungeon runs. Not comparable. It started
+     after the 60 min limit with 2,826 MiB of outside RAM, and at 18:13 the
+     Claude desktop app opened on the VM and took ~1.1 GB more (outside RAM
+     up to 3,412 MiB, 560 MB swapped out in the minute of 18:12). The
+     other agent had exited by then; its files in /tmp still hold 557 MB.
+     MemAvailable fell to 2.4-2.6 GB, and from minute 31 the GC trimmed
+     the gen0 budget (D.12): 160-360 MB allocated per collection against
+     ~530 before, 100-176 collections a minute against ~52. Outside CPU
+     averaged 0.17 cores, one 5 min stretch 1.07 (18:14). So outside RAM
+     does bias base, as feared. Queue5b was restarted at 18:43 with the
+     full RAM test (the 60 min limit applies again), and run 37 is on the
+     rerun list (dr-base-dungeons-1-r).
+     RUN 38 (dr-base-dungeons-2, base): 1.611 cores, inside the
+     1.600-1.630 of the four earlier base dungeon runs, so master has not
+     drifted. It started on a quiet VM (outside RAM 1,917 MiB) once the
+     desktop app was closed, and its window is clean: outside CPU 0.00
+     cores, outside RAM at most 1,915 MiB. No gen0 trim: 518-542 MB per
+     collection throughout, though MemAvailable fell to 2,805 MiB by
+     minute 59, ~170 MB above where trims start (D.12). World update 6.07
+     ms, 50.8 collections a minute, 25.8 ms mean pause, worst update 279
+     ms.
+     RUN 39 (pr-base-1, base, the A/B's first run): 1.629 cores, world
+     update 6.14 ms, Monster_Tick 15.42, 454 MB/s, 51.2 collections a
+     minute, 25.7 ms mean pause, worst update 97 ms. Ten gen2s left a
+     median 5.94 GB in use (5.86-5.95 after the background ones). Clean
+     window: outside CPU 0.01 cores, outside RAM at most 1,931 MiB;
+     MemAvailable at least 2,678 MiB, and no gen0 trim (494-544 MB per
+     collection).
+     RUN 40 (pr-mem-1, prmem): 1.476 cores, 9.4% under run 39. World
+     update 5.59 ms, Monster_Tick 14.34, 446 MB/s, 50.5 collections a
+     minute, 24.3 ms mean pause. Twenty gen2s left a median 2.71 GB in
+     use (2.63-2.80 after the background ones), against 5.94 GB; working
+     set 5.38 GB at the end, against 11.42. One world update took 488 ms
+     (base 97 ms); the worst 5 s of GC pauses was 172 ms (base 181), so
+     not the GC. Clean window: outside CPU 0.00, outside RAM at most
+     1,852 MiB; 517-541 MB per collection.
+     RUN 41 (pr-phys-1, prphys): 1.474 cores, 9.5% under run 39. World
+     update 5.79 ms, Monster_Tick 14.00, 167 MB/s (base 454), 24.1
+     collections a minute (51.2), 38.3 ms mean pause (25.7), worst update
+     99 ms. Seven gen2s left a median 5.90 GB in use, as base. Clean
+     window: outside CPU 0.00, outside RAM at most 1,894 MiB, MemAvailable
+     at least 3,074 MiB. 384-549 MB per collection; counters.csv lacks
+     the allocation counter for minutes 23-28, but the collection count
+     there is the same (25-26 a minute).
+     RUN 42 (pr-phys-2, prphys): 1.463 cores, 0.7% under run 41 (the pair
+     averages 1.469). World update 5.74 ms, Monster_Tick 13.85, 167 MB/s,
+     25.2 collections a minute, 37.7 ms mean pause, worst update 94 ms.
+     Six gen2s left a median 5.87 GB. 374-414 MB per collection at
+     73-75% memory load: fewer GC heaps at the lower allocation rate
+     (D.10), not a trim. Clean window: outside CPU 0.00, outside RAM at
+     most 1,930 MiB, MemAvailable at least 3,237 MiB.
+     RUN 43 (pr-mem-2, prmem): 1.498 cores, 1.5% over run 40 (the pair
+     averages 1.487). World update 5.67 ms, Monster_Tick 14.08, 445 MB/s,
+     50.3 collections a minute, 24.6 ms mean pause, worst update 80 ms,
+     so run 40's 488 ms was a one-off. Twenty gen2s left a median 2.71 GB
+     (2.65-2.75 after the background ones), as run 40; working set 5.39
+     GB at the end. Clean window: outside CPU 0.00, outside RAM at most
+     1,932 MiB; 516-542 MB per collection.
+     RUN 44 (pr-base-2, base, the A/B's last run): 1.612 cores, 1.0% under
+     run 39 (the pair averages 1.621). World update 6.09 ms, Monster_Tick
+     15.31, 448 MB/s, 50.5 collections a minute, 26.0 ms mean pause, worst
+     update 137 ms, worst 5 s of GC pauses 219 ms (run 39: 181). Nine
+     gen2s left a median 5.98 GB (5.90-5.99 after the background ones);
+     working set 11.34 GB at the end. Clean window: outside CPU 0.00,
+     outside RAM at most 1,945 MiB, MemAvailable at least 2,669 MiB;
+     518-540 MB per collection, so no gen0 trim.
+     A/B RESULT (runs 39-44, all six windows clean, so no rerun). Pair
+     means against base's 1.621 cores, then the two halves (runs 40 v 39
+     and 43 v 44; 41 v 39 and 42 v 44):
+       prmem   1.487 cores, -8.2% (-9.4, -7.1). World update -8.0%,
+               WorldObject physics -13.5%, RunActions -13.8%, Monster_Tick
+               -7.5%. Allocation, collections and GC heaps (8) as base.
+               Live heap 5.96 -> 2.71 GB, peak RSS 11.39 -> 5.39 GB.
+       prphys  1.469 cores, -9.4% (-9.5, -9.2). World update -5.8%,
+               WorldObject physics -15.6%, Monster_Tick -9.4%. 451 -> 167
+               MB/s (-63%), collections -52%, 6 GC heaps against 8 (run 41
+               moved to 6 after its first 148 collections), mean pause
+               25.9 -> 38.0 ms, total pause 59.2 -> 42.1 s (-29%). Live
+               heap 5.89 GB, peak RSS 10.87 GB.
+     Both halves agree on every measure. Worst world update: base 97 and
+     137 ms, prmem 488 and 80, prphys 99 and 94. Peak RSS here is the
+     window's highest RSS in GB (10^9 bytes); earlier runs in this file
+     quote it in thousands of MiB, 4.6% lower. The PR runs logged no new
+     kind of warning or error, except run 40's five [PERFORMANCE]
+     [PHYSICS] warnings 33 s after start, before the window, and one
+     serverstatus NullReferenceException in run 42 (bugs-command.txt
+     X.14, a race on master).
 
 
 ================================================================================
@@ -668,7 +939,7 @@ D.11 The live heap on the dungeon load is 5.75-5.93 GB, flat after 40 min.
      destroyed object's GUID for 6 hours (1.24 -> 3.77 million entries in
      40 min). (S.7) On q5pacs, which shares the geometry, 2.97-3.10 GB
      survive each background gen2 (C.7, run 24); on q5pacsm2, 2.50-2.57 GB
-     (run 25).
+     (run 25), and 2.63-2.71 GB after forced full GCs (run 36, C.8).
 D.12 In three of the four base surface runs the GC collected every 160 MB
      allocated for most of the window, against ~530 MB on the dungeon load
      and 500-540 MB on the pg1, pg1r2 and q5pa surface runs and the fourth
@@ -775,6 +1046,33 @@ D.15 The VM swaps a little when memory load peaks. Per 45 min window, from
           on)
          run 34 (lbphase    264 MB out, 258 MB in, 130 MB of it in
           off)              13:41-13:46; probe loop 66-96 ms
+         run 35 (lbphase    1.5 MB out, 29 MB in; probe loop 67-91 ms
+          on, dungeons)
+         run 37 (base,      857 MB out, 125 MB in, 560 MB of it at 18:12
+          dungeons)         when the Claude desktop app opened; probe loop
+                            67-85 ms
+         run 38 (base,      45 MB out, 0.5 MB in, 38 MB of it at 20:32;
+          dungeons)         probe loop 67-86 ms
+         run 39 (base,      16 MB out, 1.8 MB in, all of it at 21:44;
+          dungeons)         probe loop 67-83 ms
+         run 40 (prmem,     nothing out, 0.7 MB in; probe loop 67-84 ms
+          dungeons)
+         run 41 (prphys,    0.2 MB out, 2.5 MB in; probe loop 68-76 ms
+          dungeons)
+         run 42 (prphys,    0.4 MB out, 2.3 MB in; probe loop 67-75 ms
+          dungeons)
+         run 43 (prmem,     nothing out, 0.1 MB in; probe loop 67-85 ms
+          dungeons)
+         run 44 (base,      38 MB out, all at 02:44, 6.0 MB in; probe loop
+          dungeons)         67-84 ms
+         run 45 (lbphase2,  517 MB out, 32 MB in, spread over 04:03-04:32
+          dungeons)         (146 MB at 04:13, 133 MB at 04:27) though
+                            MemAvailable stayed over 3.1 GB; probe loop
+                            66-94 ms
+         run 46 (lbphase,   nothing out, 1.6 MB in; probe loop 67-87 ms
+          dungeons)
+         run 47 (lbphase2,  272 MB out, 115 MB in; lowest MemAvailable
+          surface)          1.55 GB; probe loop 66-93 ms
      It is small next to a 12 GB heap, but a compaction that touches
      swapped-out pages has to wait for them. Run 20's compactions (2.3-3.6 s)
      were no longer than the others. Each run's swap is checked from here on.
@@ -790,9 +1088,37 @@ D.17 Ticking the surface's landblocks in 4 x 4 colour phases (C.5, runs
      how much of the tick runs in parallel depends on how the landblock
      groups form: 16-38% of the samples on pool threads, against 51% with
      the phases. So the off runs' 5 min averages range 16-63 ms, the on
-     runs' 12-21. Still over the 16.7 ms budget. Load test only: no
-     players, and the change (scripts/variants/lbphase.diff) is on no
-     branch.
+     runs' 12-21. Still over the 16.7 ms budget. On the dungeon load the
+     same build was slower, 9.0 against 6.15 ms (run 35): its phases hand
+     out landblocks in arbitrary order, where base orders its groups
+     heaviest first. lbphase2 (queue6) orders each phase heaviest first.
+     Load test only: no players, and the changes
+     (scripts/variants/lbphase.diff, lbphase2.diff) are on no branch.
+D.18 Where the landblock tick's threads wait, on q5pacsm2 (run 28's 60 s
+     trace, CALLERS_OF, share of the tick's samples). Waits are not CPU,
+     but they hold up the world update:
+         ReaderWriterLockSlim waits 19.9%, 18.2 of it ObjectMaint's one
+           static lock (perf-physics.txt F.1): GetKnownPlayersValuesAsPlayer
+           7.7, VisibleTargetsContainsKey 5.5, GetKnownPlayersValues 2.8,
+           RemoveObjectToBeDestroyed 1.3, AddVisibleTargets 0.9
+         Monitor waits 12.7%, 8.5 of it SequenceManager.GetSequence
+           (perf-network.txt NM.4)
+         lock spinning 3.9%, 2.8 of it LandblockManager.GetLandblock, the
+           lock R.2 takes off the fast path (C.7: 3.2% fewer cores)
+     Not a wait: zeroing memory is 4.8%, all of it in Transition.Reset
+     (q5pa's transition pool). The only dictionary Reset clears is
+     CellArray.Cells, and Dictionary.Clear zeroes the whole bucket array
+     (this zeroing routine runs only above 768 bytes), so a pooled
+     transition pays for the largest cell list it ever held. Run 36's
+     60 min dump (q5pacsm2) holds 17 Transitions: 15 with a Cells
+     capacity of 3-37, and two of 431 and 919 (bucket arrays of 1.7 and
+     3.7 KB), the only Dictionary<uint, ObjCell> on the heap over 192
+     (tools/pooldict). So Reset zeroes up to 3.7 KB per transition on
+     the threads that own those two. A fix: replace a Cells dictionary
+     that has grown past a small capacity instead of clearing it. Not
+     built or measured. Creature.
+     AttackReady is 5.2% in its own code, likely inlined callees (the
+     attack-range test); not looked into yet.
 
 
 ================================================================================
@@ -808,7 +1134,26 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-11-29, landblock phases, heaviest first (plan-lb2.txt), 45 min
+  nx-lbphase2-on-1            2.038  18.25     8.43    255    29.9   52.6  3,692  6,297
+  nx-lbphase-on-dungeons-2    1.520   8.03    13.37    447    50.4   25.5    157
+  nx-lbphase2-on-dungeons     1.590   6.68    14.78    448    50.4   25.9    276
+  2026-11-28, PR drift check and A/B (plan-pr.txt), dungeon load, 45 min
+  pr-base-2                   1.612   6.09    15.31    448    50.5   26.0    137
+  pr-mem-2                    1.498   5.67    14.08    445    50.3   24.6     80
+  pr-phys-2                   1.463   5.74    13.85    167    25.2   37.7     94
+  pr-phys-1                   1.474   5.79    14.00    167    24.1   38.3     99
+  pr-mem-1                    1.476   5.59    14.34    446    50.5   24.3    488
+  pr-base-1                   1.629   6.14    15.42    454    51.2   25.7     97
+  dr-base-dungeons-2          1.611   6.07    15.22    451    50.8   25.8    279
+  dr-base-dungeons-1          1.699   6.76    16.76    449    93.7   21.3    281
+                              not comparable: outside RAM trimmed gen0
+                              from minute 31 (C.9)
+  2026-11-28, memory diagnosis, q5pacsm2, dungeon load, 60 min
+  diag-q5pacsm2-dungeons      live heap after forced full GCs 2.63-2.71 GB
+                              (base 5.83-5.99); dump 3.18 GB (C.8)
   2026-11-27/28, overnight queue (plan-next.txt), 45 min windows
+  nx-lbphase-on-dungeons      1.523   8.99    14.02    451    50.9   30.3    283
   nx-lbphase-off-2            1.562  27.30     8.08    255    67.2   33.1  4,068  6,339
   nx-lbphase-on-2             2.079  17.22     7.70    262    30.0   51.5  3,772  5,877
   nx-lbphase-on-1             2.138  20.30     9.22    281    32.2   58.5  3,575  6,452

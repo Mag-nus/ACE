@@ -3076,7 +3076,12 @@ S.1  [HIGH at scale] On a populated surface the landblock groups merge, and
      and 38% of the landblock-tick samples in the two off runs, 51% in
      both on runs. Still over the 16.7 ms budget; the parallel part now
      waits on the sequence lock (perf-network.txt NM.4) and on
-     ObjectMaint's static lock (F.1). It is a system-coupling change, and
+     ObjectMaint's static lock (F.1). On the dungeon load the same build
+     was slower than base, 9.0 against 6.15 ms (run 35), the world thread
+     waiting for the parallel tick in 12.6% of samples against 4.4%: base
+     hands out its groups heaviest first, the phases hand out landblocks
+     in arbitrary order. A version that orders each phase heaviest first
+     is queued (C.5). It is a system-coupling change, and
      a load test without players does not reach the code that players
      drive (fellowships, trades, house access, portals between groups).
      Anything that assumes one thread runs a group's landblocks for the

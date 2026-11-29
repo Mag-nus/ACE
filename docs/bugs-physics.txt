@@ -934,8 +934,9 @@ Q.4  The line-of-sight object's teardown decrements a cell count it never
      uptime. Its consumers were not audited. The same teardown takes the
      static ObjectMaint write lock (perf-physics.txt PC.13).
 
-Q.5  Some corpses retry a failing fall every update for minutes, and log a
-     warning each time   [OBSERVED under load, cause not traced]
+Q.5  Some corpses and creatures retry a failing fall every update for
+     minutes, and log a warning each time   [OBSERVED under load, cause not
+     traced]
      PhysicsObj.cs:1692-1711 (UpdateObjectInternal, the CurCell == null branch)
      When transition() returns a path with no CurCell, the update logs
      "avoided CurCell=null", resets the origin and zeroes CachedVelocity. The
@@ -949,9 +950,12 @@ Q.5  Some corpses retry a failing fall every update for minutes, and log a
          Corpse of Guruk Beast     0x5F4D02E4 [157.14 -118.89 24.0] -> z 23.2
      Each starts on a whole-number height in a dungeon cell and fails to fall
      below it. They were 85% of the 32,250 warnings in one 30 min run, and the
-     WARN log grows ~10 MB per 30 minutes. Live creatures hit the same branch
-     in the same cells (Guruk Colossus 557 times, Guruk Titan 1,178) but move
-     on. The CPU cost is small: a few full transitions per second per corpse.
+     WARN log grows ~10 MB per 30 minutes. Live creatures do it too. In 16
+     dungeon runs 27-35 of them logged 8,000-25,000 of these warnings per
+     run (whole log). On base (loadtest-plan.txt p2-base-dungeons) 33 logged
+     15,341, a Guruk Gorefiend 3,807 times over 12 minutes and a Guruk Titan
+     2,586 times over 4. The CPU cost is small: a few full transitions per
+     second per object.
      Why the transition finds no cell there was not investigated. Reproduce by
      killing a Guruk at one of these spots.
 
