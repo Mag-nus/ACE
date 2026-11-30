@@ -188,8 +188,9 @@ measured window.
   65  30th 01:07      nl-seqvprobe-1            nbsvp    dungeons  done
   66  30th 02:10      nl-base-2                 nb       dungeons  done
   67  30th 03:12      nl-vsnap-1                nbvs     dungeons  done
-  68  30th 04:15      nl-seqvsnap-1             nbsvs    dungeons  running
-  69  30th ~05:14     nl-base-3                 nb       dungeons  queued
+  68  30th 04:15      nl-seqvsnap-1             nbsvs    dungeons  done
+  69  30th 05:18      nl-base-3                 nb       dungeons  done
+                      queue10 finished at 06:20 on the 30th. Result: C.11.
                       The user set the 22:00 start.
                       All at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
@@ -409,6 +410,8 @@ WORK BETWEEN RUNS
           (bugs-command.txt X.14). queue10 (runs 62-69) is started and
           waits for 22:00
   22:00   queue10 started on time
+  06:20   (30th) queue10 finished: eight clean windows. Nothing is
+          queued
 
 
 ================================================================================
@@ -1382,6 +1385,56 @@ C.11 The two locks (runs 62-69)
      a smaller total.
      Logs: 15 errors of the usual kinds; 160,277 CurCell=null warnings.
      Clean window: outside CPU 0.00, outside RAM at most 2,318 MiB.
+     RUN 68 (nl-seqvsnap-1, nbsvs): 2.944 cores, world update 9.88 ms
+     (physics tick 2.81, multi-threaded 5.31, single-threaded 1.75),
+     Monster_Tick 26.64, 342 MB/s, 38.8 collections a minute, 52.0 ms
+     mean pause, 90.9 s total pause (3.4%), worst update 182 ms, worst
+     5 s of GC pause 313 ms. Peak RSS 8,631 MiB; MemAvailable at least
+     4,500 MiB. 59.1 updates a second. It repeats run 67 (9.86 ms), and
+     the sequence slots again add nothing. Trace: WaitOnEvent 14.7%,
+     Monitor.Enter 3.4% with GetSequence at 0.03.
+     Logs: 18 errors of the usual kinds; 114,830 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,324 MiB.
+     RUN 69 (nl-base-3, nb): 3.077 cores, world update 10.50 ms (physics
+     tick 2.72, multi-threaded 6.04, single-threaded 1.74), Monster_Tick
+     31.52, 348 MB/s, 39.5 collections a minute, 50.5 ms mean pause,
+     89.8 s total pause (3.3%), worst update 176 ms, worst 5 s of GC
+     pause 276 ms. Peak RSS 8,662 MiB; MemAvailable at least 4,478 MiB.
+     59.0 updates a second. Trace: WaitOnEvent 34.3%, Monitor.Enter 6.7%
+     (GetSequence 3.5).
+     Logs: 15 errors of the usual kinds; 76,936 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,317 MiB.
+     RESULT (queue10: eight clean windows, one run of each build and
+     three of the baseline). The baselines (62, 66, 69) span 0.2% in the
+     update, 0.5% in cores and 1.1% in the multi-threaded tick. Against
+     their mean (3.076 cores, 10.52 ms, 6.04 ms):
+                      cores           update          multi-thr. tick
+       nbseq  (63)    3.064  -0.4%    10.49  -0.3%    5.99   -0.7%
+       nbvp   (64)    3.002  -2.4%    10.22  -2.8%    5.68   -5.8%
+       nbsvp  (65)    2.986  -2.9%    10.20  -3.0%    5.71   -5.4%
+       nbvs   (67)    2.942  -4.4%     9.86  -6.2%    5.32  -11.8%
+       nbsvs  (68)    2.944  -4.3%     9.88  -6.0%    5.31  -12.0%
+     - F.1 for reads (nbvs; 89 lines added, 29 removed, ObjectMaint.cs)
+       is the first candidate of C.10 and C.11 with a gain outside the
+       noise: 6% of the world update and 4% of the CPU at this load, in
+       both of its runs. Monster_Tick falls 15%.
+     - NM.4 (nbseq; 30 lines, SequenceManager.cs) takes its lock out of
+       the trace and changes nothing that can be measured, alone or on
+       top of either ObjectMaint build. No PR on this evidence.
+     - The probe showed half of what the real design gives: it left one
+       reader on the lock, and the wait moved to it.
+     WHAT THIS DOES NOT SHOW:
+     - FrostfACE. The local server runs 32 world threads against 6
+       there, and more threads queue longer on one lock, so the local
+       gain overstates the production one. How much is not measured.
+     - Players. The load test has none: KnownPlayers is always empty, so
+       its copy is never rebuilt and its readers pay nothing. With
+       players the copy is rebuilt after each change to the table.
+       Untested, and it needs a client on Windows.
+     - A second pass. Both nbvs builds agree, but each ran once.
+     NEXT, not started: a mirrored second pass of nb and nbvs; the next
+     readers in line (GetVisibleTargetsValuesOfTypeCreature 4.8% and
+     enter_cell_server 3.0% of run 67's samples); nbvs with a client.
 
 
 ================================================================================
@@ -1669,6 +1722,8 @@ lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
   2026-11-29/30, the lock candidates at 50% dungeons (plan-nl.txt, C.11)
+  nl-base-3                   3.077  10.50    31.52    348    39.5   50.5    176
+  nl-seqvsnap-1               2.944   9.88    26.64    342    38.8   52.0    182
   nl-vsnap-1                  2.942   9.86    26.74    342    38.9   52.0    178
   nl-base-2                   3.084  10.53    31.40    348    39.5   50.5    208
   nl-seqvprobe-1              2.986  10.20    29.91    341    38.7   50.4    184
