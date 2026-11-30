@@ -4,8 +4,6 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 
-using log4net;
-
 using ACE.Database;
 using ACE.Database.Models.Shard;
 using ACE.Entity;
@@ -16,12 +14,15 @@ using ACE.Server.Managers;
 using ACE.Server.Network;
 using ACE.Server.Network.GameMessages.Messages;
 using ACE.Server.WorldObjects;
+using ACE.Common.Logging;
+
+using Microsoft.Extensions.Logging;
 
 namespace ACE.Server.Command.Handlers
 {
     public static class CharacterTransferCommands
     {
-        private static readonly ILog log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
+        private static readonly ILogger log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
         /// <summary>
         /// Properties that grant permissions or staff abilities.
@@ -94,7 +95,7 @@ namespace ACE.Server.Command.Handlers
 
                 var retailName = parameters[1];
 
-                log.Info($"Account {session.AccountId}:{session.Account}, Player 0x{session.Player.Guid}:{session.Player.Name} requested restore of {serverName}:{retailName}");
+                log.LogInformation($"Account {session.AccountId}:{session.Account}, Player 0x{session.Player.Guid}:{session.Player.Name} requested restore of {serverName}:{retailName}");
 
                 var retailBiota = RetailShardManager.GetBiota(server, retailName);
 
@@ -443,7 +444,7 @@ namespace ACE.Server.Command.Handlers
                     PlayerManager.AddOfflinePlayer(player);
                     session.Characters.Add(player.Character);
 
-                    log.Info($"Account {session.AccountId}:{session.Account}, Player 0x{session.Player.Guid}:{session.Player.Name} restored of {serverName}:{retailName} into {newName}");
+                    log.LogInformation($"Account {session.AccountId}:{session.Account}, Player 0x{session.Player.Guid}:{session.Player.Name} restored of {serverName}:{retailName} into {newName}");
 
                     session.Network.EnqueueSend(new GameMessageSystemChat("Saving new character completed. You will be logged out now...", ChatMessageType.Broadcast));
 

@@ -5,26 +5,27 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
 
-using log4net;
-
 using Microsoft.EntityFrameworkCore;
 
 using ACE.Common;
+using ACE.Common.Logging;
 using ACE.Database;
 using ACE.Database.Entity;
 using ACE.Database.Models.Shard;
+using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
-using ACE.Entity;
 using ACE.Server.Command.Handlers;
 using ACE.Server.Factories;
 using ACE.Server.WorldObjects;
+
+using Microsoft.Extensions.Logging;
 
 namespace ACE.Server.Managers
 {
     public static class RetailShardManager
     {
-        private static readonly ILog log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
+        private static readonly ILogger log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
         private static readonly ClothingBaseLookup clothingBaseLookup = new ClothingBaseLookup();
 
@@ -362,7 +363,7 @@ namespace ACE.Server.Managers
 
                 if (!spell.StatModType.HasValue || !spell.StatModKey.HasValue || !spell.StatModVal.HasValue)
                 {
-                    log.Debug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. Missing Values in database spell.");
+                    log.LogDebug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. Missing Values in database spell.");
                     continue;
                 }
 
@@ -379,7 +380,7 @@ namespace ACE.Server.Managers
                             value -= (int)(spell.StatModVal ?? 0);
                         else
                         {
-                            log.Debug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. StatModType 0x{spell.StatModType:X8} not implemented.");
+                            log.LogDebug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. StatModType 0x{spell.StatModType:X8} not implemented.");
                             continue;
                         }
 
@@ -387,7 +388,7 @@ namespace ACE.Server.Managers
                     }
                     else
                     {
-                        log.Debug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. StatModType 0x{spell.StatModType:X8} not implemented.");
+                        log.LogDebug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. StatModType 0x{spell.StatModType:X8} not implemented.");
                     }
                 }
                 else if ((spell.StatModType.Value & (int)EnchantmentTypeFlags.Float) != 0)
@@ -400,7 +401,7 @@ namespace ACE.Server.Managers
                             value -= (int)(spell.StatModVal ?? 0);
                         else
                         {
-                            log.Debug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. StatModType 0x{spell.StatModType:X8} not implemented.");
+                            log.LogDebug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. StatModType 0x{spell.StatModType:X8} not implemented.");
                             continue;
                         }
 
@@ -408,12 +409,12 @@ namespace ACE.Server.Managers
                     }
                     else
                     {
-                        log.Debug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. StatModType 0x{spell.StatModType:X8} not implemented.");
+                        log.LogDebug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. StatModType 0x{spell.StatModType:X8} not implemented.");
                     }
                 }
                 else
                 {
-                    log.Debug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. StatModType 0x{spell.StatModType:X8} not implemented.");
+                    log.LogDebug($"CharacterTransfer: Unable to subtract spell {spell.Id} from item 0x{wo.Guid}:{wo.Name}. StatModType 0x{spell.StatModType:X8} not implemented.");
                 }
             }
 
