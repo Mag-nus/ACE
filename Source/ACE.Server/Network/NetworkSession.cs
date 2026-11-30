@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
@@ -287,9 +288,8 @@ namespace ACE.Server.Network
                 return;
             }
 
-            // If the client sent a NAK with a cleartext CRC then process it
-            if ((packet.Header.Flags & PacketHeaderFlags.RequestRetransmit) == PacketHeaderFlags.RequestRetransmit
-                && !((packet.Header.Flags & PacketHeaderFlags.EncryptedChecksum) == PacketHeaderFlags.EncryptedChecksum))
+            // If the client sent a NAK then process it, whether the packet has a cleartext or an encrypted CRC
+            if (packet.Header.HasFlag(PacketHeaderFlags.RequestRetransmit))
             {
                 List<uint> uncached = null;
 
@@ -312,7 +312,11 @@ namespace ACE.Server.Network
                 }
 
                 NetworkStatistics.C2S_RequestsForRetransmit_Aggregate_Increment();
-                return; //cleartext crc NAK is never accompanied by additional data needed by the rest of the pipeline
+
+                // A cleartext crc NAK is never accompanied by additional data needed by the rest of the pipeline.
+                // One in an encrypted packet rides with other headers or fragments, which still need processing.
+                if (!packet.Header.HasFlag(PacketHeaderFlags.EncryptedChecksum))
+                    return;
             }
 
             #region order-insensitive "half-processing"
@@ -679,6 +683,7 @@ namespace ACE.Server.Network
 
                 // Debug.Assert(clientTime == -1f, "Multiple EchoRequests before Flush, potential issue with network logic!");
                 currentBundle.ClientTime = clientTime;
+                currentBundle.ClientTimeReceived = Stopwatch.GetTimestamp();
                 currentBundle.EncryptedChecksum = true;
             }
         }
@@ -979,7 +984,9 @@ namespace ACE.Server.Network
                     packetLog.LogDebug("[{LoggingIdentifier}] Outgoing EchoResponse: {ClientTime}", session.LoggingIdentifier, bundle.ClientTime);
                 packet.InitializeDataWriter();
                 packet.DataWriter.Write(bundle.ClientTime);
-                packet.DataWriter.Write((float)Timers.PortalYearTicks - bundle.ClientTime);
+                // The holding time: the seconds between the EchoRequest's arrival and this reply.
+                // The client takes its round trip as (its time now) - (the echoed time) - (the holding time).
+                packet.DataWriter.Write((float)Stopwatch.GetElapsedTime(bundle.ClientTimeReceived).TotalSeconds);
             }
         }
 
