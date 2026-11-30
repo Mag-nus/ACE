@@ -1,19 +1,20 @@
 using System;
 using System.Collections.Generic;
 
+using ACE.Common.Logging;
 using ACE.Entity.Enum;
 using ACE.Entity.Models;
 using ACE.Server.Factories;
 using ACE.Server.Network;
 using ACE.Server.WorldObjects;
 
-using log4net;
+using Microsoft.Extensions.Logging;
 
 namespace ACE.Server.Command.Handlers
 {
     public static class AdminRareCommands
     {
-        private static readonly ILog log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
+        private static readonly ILogger log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
         [CommandHandler("createrares", AccessLevel.Admin, CommandHandlerFlag.RequiresWorld, 1)]
         public static void HandleCreateRares(Session session, params string[] parameters)
