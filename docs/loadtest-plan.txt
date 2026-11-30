@@ -158,6 +158,20 @@ measured window.
                       The user stopped queue8 at 14:22: the load is too
                       light. The tests start over later, at a load where
                       nb's world update is 10-15 ms (C.10).
+  --- queue9: plan-nh.txt, the same candidates at 50% of the dungeons ------
+  53  29th 15:02      nh-base-1                 nb       dungeons  done
+  54  29th 16:05      nh-r2-1                   nbr2     dungeons  done
+  55  29th 17:07      nh-p4-1                   nbp4     dungeons  done
+  56  29th 18:10      nh-d18-1                  nbd18    dungeons  done
+  57  29th 19:13      nh-base-mid               nb       dungeons  stopped
+                      (in its warm-up, no window; kept as *-partial)
+  58-61               nh-d18-2, nh-p4-2,                 dungeons  not run
+                      nh-r2-2, nh-base-2
+                      Run 57 was added at 17:15: the user asked for another
+                      baseline before the second half. The user stopped
+                      queue9 at 19:15: the first pass showed no gain, so
+                      there is no second pass (C.10).
+                      All at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
                       user manages what else runs on the VM (29th).
 
@@ -348,6 +362,27 @@ WORK BETWEEN RUNS
           only when they say so. Run 52 was stopped 18 min into its
           window, after a serverperformance read and a 30 s CPU trace.
           Nothing is queued; hostload.py and probe.py still log
+  15:02   the user: start again, with nb's world update at 10-15 ms. A
+          13 min calibration run of nb at 50% of the dungeons (cal-nb-50)
+          read 10.3 ms, so queue9 (runs 53-60, C.10) runs at 50%
+  16:08   done: run 53 (C.10), in run 54's warm-up: nb at 50% reads 10.34
+          ms and 3.014 cores, clean window
+  17:10   done: run 54 (C.10), in run 55's warm-up: nbr2 2.947 cores and
+          10.32 ms, clean window. GitHub Desktop had stashed the
+          uncommitted doc edits of 15:03-16:06 when the user switched
+          branches; they were re-applied from the edit files, now kept in
+          /home/user/ace-lt/handoff/doc-edits-2026-11-29
+  17:15   the user: a baseline between the two halves. Added nh-base-mid
+          (run 57) to plan-nh.txt in place, after the line the running
+          matrix.sh had read, and started a gcwatch for it
+  18:13   done: run 55 (C.10), in run 56's warm-up: nbp4 3.000 cores and
+          10.35 ms, clean window
+  19:15   done: run 56 (C.10), in run 57's warm-up: nbd18 3.040 cores and
+          10.40 ms, clean window. First half: no candidate moves the
+          world update
+  19:16   the user stopped queue9: no second pass. Run 57 was stopped in
+          its warm-up. Nothing is queued; hostload.py and probe.py still
+          log
 
 
 ================================================================================
@@ -1055,6 +1090,101 @@ C.10 The three candidates on the new baseline (runs 50-57)
      25% of the dungeons gives 5.43 ms and a 5.0 GB RSS; the dungeon
      percentage is the lever, and the VM's RAM is the limit (D.12: nb
      must stay under ~10.5 GB RSS to keep ~2.9 GB available).
+     CALIBRATION (cal-nb-50, nb at `/loadtest on 50 dungeons`, 8 min
+     warm-up and a 5 min window): 859 landblocks, ~26,300 creatures, world
+     update 10.32 ms (physics tick 2.70, multi-threaded 5.87, single-
+     threaded 1.80), 3.02 cores, 346 MB/s, 50 ms mean pause. RSS 8.2 GB
+     and still rising at 12 min, MemAvailable 5.0 GB. Twice the load
+     costs 1.9 times the world update and 2.2 times the cores. 50% is at
+     the low end of the target, but the RAM leaves no room for more: by
+     run 50's growth after 12 min the RSS should end near 9.2 GB, with
+     ~3.5 GB available, and 60% would end under the ~2.9 GB that the full
+     gen0 budget needs (D.12).
+     SECOND DESIGN (queue9, runs 53-60): the same builds and ABCDDCBA
+     order at 50% of the dungeons, 45 min windows, no wait for a quiet
+     VM. Labels nh-*.
+     RUN 53 (nh-base-1, nb): 3.014 cores, world update 10.34 ms (physics
+     tick 2.71, multi-threaded 5.88, single-threaded 1.74), Monster_Tick
+     30.45, 348 MB/s, 39.5 collections a minute on 8 GC heaps, 50.1 ms
+     mean pause, 89.1 s total pause (3.3%), worst update 195 ms, worst
+     5 s of GC pause 251 ms. Of its 19 gen2s, the first counter sample
+     after ten of them reads 4.72-4.90 GB in use and after the other nine
+     7.04-7.26 GB (median 4.90); why the two groups, not looked into.
+     Peak RSS 8,558 MiB; MemAvailable at least 4,604 MiB; 521-532 MB per
+     collection, so the full gen0 budget. 59.1 updates a second.
+     Of the landblock tick's samples in its trace: waits on ObjectMaint's
+     static lock lead (ReaderWriterLockSlim.WaitOnEvent 34.9%;
+     GetKnownPlayersValuesAsPlayer 16.0%, VisibleTargetsContainsKey 11.7%,
+     RemoveObjectToBeDestroyed 5.3%; perf-physics.txt F.1), then
+     Transition.Reset 8.3%, all of it ZeroMemoryInternal (D.18's target,
+     3.2% at 25%), remove_shadows_from_cells 7.3% (P.4's, 9.2% at 25%)
+     and Monitor.Enter 6.1%. GetLandblock (R.2's) is under the list's
+     cut-off.
+     Logs: 14 errors of the usual kinds; 109,090 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,275 MiB.
+     RUN 54 (nh-r2-1, nbr2): 2.947 cores, 2.2% under run 53, but the same
+     world update: 10.32 ms (-0.1%), physics tick 2.66, multi-threaded
+     5.90, single-threaded 1.75, Monster_Tick 30.35 (-0.3%). WorldObject
+     physics 4.29 against 4.78 (-10%). 348 MB/s, 39.5 collections a
+     minute on 8 heaps, 51.8 ms mean pause, 92.0 s total pause, worst
+     update 508 ms, worst 5 s of GC pause 479 ms (run 53: 195 and 251).
+     Live heap median 4.87 GB, peak RSS 8,562 MiB, MemAvailable at least
+     4,679 MiB, 523-533 MB per collection. In its trace GetLandblock is
+     gone and ReaderWriterLockSlim.SpinWait is 1.3% against 2.3%; the
+     ObjectMaint lock waits are as run 53 (WaitOnEvent 37.2%). Logs: 16
+     errors of the usual kinds; 92,205 CurCell=null warnings. Clean
+     window: outside CPU 0.01, outside RAM at most 2,326 MiB.
+     RUN 55 (nh-p4-1, nbp4): 3.000 cores (-0.5% on run 53) and the same
+     world update, 10.35 ms (+0.1%): physics tick 2.70, multi-threaded
+     5.89, single-threaded 1.75, Monster_Tick 30.61 (+0.5%), WorldObject
+     physics 4.64 (-3%). 342 MB/s (-1.7%, no ShadowObj per cell per
+     update), 38.8 collections a minute on 8 heaps, 48.8 ms mean pause,
+     85.2 s total pause, worst update 301 ms, worst 5 s of GC pause 306
+     ms. Live heap median 4.89 GB, peak RSS 8,664 MiB, MemAvailable at
+     least 4,539 MiB, 524-532 MB per collection.
+     In its trace remove_shadows_from_cells is gone (7.3% of the landblock
+     tick's samples in run 53) and update_shadows does not reach the
+     list, so the skip takes nearly every update. The tick is no shorter:
+     the other shares rise in its place, ZeroMemoryInternal 10.5% (8.3%),
+     Monitor.Enter 8.4% (6.1%; 5.0 of it SequenceManager.GetSequence) and
+     ReaderWriterLockSlim.SpinWait 3.7% (2.3%), with WaitOnEvent 33.9% as
+     before. Logs: 13 errors of the usual kinds; 129,862 CurCell=null
+     warnings. Clean window: outside CPU 0.00, outside RAM at most 2,226
+     MiB.
+     RUN 56 (nh-d18-1, nbd18): 3.040 cores (+0.9% on run 53), world update
+     10.40 ms (+0.6%): physics tick 2.72, multi-threaded 5.94, single-
+     threaded 1.73, Monster_Tick 30.90 (+1.5%). 347 MB/s, 39.4
+     collections a minute on 8 heaps, 50.2 ms mean pause, 88.9 s total
+     pause, worst update 204 ms, worst 5 s of GC pause 281 ms. Live heap
+     median 4.86 GB, peak RSS 8,587 MiB, MemAvailable at least 4,569 MiB,
+     522-533 MB per collection.
+     In its trace ZeroMemoryInternal and Transition.Reset are gone from
+     the landblock tick's list (8.3% in run 53), so the change removes
+     the zeroing. The tick is no shorter: Monitor.Enter is 12.9% (6.1%),
+     WaitOnEvent 32.7%, remove_shadows_from_cells 7.2%. Logs: 13 errors
+     of the usual kinds; 74,984 CurCell=null warnings. Clean window:
+     outside CPU 0.00, outside RAM at most 2,285 MiB.
+     FIRST HALF (runs 53-56, one run of each build, against run 53):
+       nbr2   cores -2.2%, world update -0.1%
+       nbp4   cores -0.5%, world update +0.1%, allocation -1.7%
+       nbd18  cores +0.9%, world update +0.6%
+     Each candidate removes its target from the trace and none shortens
+     the world update. At this load the landblock tick's threads spend a
+     third of their time waiting for ObjectMaint's static lock (F.1) and
+     6-13% for a monitor, most of it SequenceManager.GetSequence
+     (perf-network.txt NM.4): time saved outside those locks comes back
+     as waiting. That mechanism is a reading of the traces, not traced
+     further.
+     RESULT: the user stopped the queue after the first half (19:15), as
+     it showed no gain. So each candidate has ONE run at 50% against one
+     base run, not a mirrored pair: the world-update differences (-0.1%,
+     +0.1%, +0.6%) are within noise, and nbr2's -2.2% of cores is the
+     only figure that might be real (it was -2.3% at 25% in runs 50-51,
+     and -3.2% over two pairs on the old base, C.7). None of the three is
+     worth an A/B for tick time at this load. What the traces point to
+     instead are the two locks: ObjectMaint's static lock
+     (perf-physics.txt F.1) and the sequence lock (perf-network.txt
+     NM.4).
 
 
 ================================================================================
@@ -1268,6 +1398,14 @@ D.15 The VM swaps a little when memory load peaks. Per 45 min window, from
           dungeons)         09:36, swap empty); probe loop at most 71 ms
          run 51 (nbr2,      nothing out or in; probe loop 63-69 ms
           dungeons)
+         run 53 (nb, 50%    nothing out, 0.2 MB in; probe loop 62-86 ms
+          dungeons)
+         run 54 (nbr2, 50%  148 MB out, 51 MB in, with MemAvailable never
+          dungeons)         under 4.7 GB; probe loop 62-79 ms
+         run 55 (nbp4, 50%  4.6 MB out, 4.1 MB in; probe loop 62-103 ms
+          dungeons)
+         run 56 (nbd18,     1.9 MB out, 0.2 MB in; probe loop 62-93 ms
+          50% dungeons)
      It is small next to a 12 GB heap, but a compaction that touches
      swapped-out pages has to wait for them. Run 20's compactions (2.3-3.6 s)
      were no longer than the others. Each run's swap is checked from here on.
@@ -1333,6 +1471,11 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-11-29, candidates on the new baseline at 50% dungeons (plan-nh.txt)
+  nh-d18-1                    3.040  10.40    30.90    347    39.4   50.2    204
+  nh-p4-1                     3.000  10.35    30.61    342    38.8   48.8    301
+  nh-r2-1                     2.947  10.32    30.35    348    39.5   51.8    508
+  nh-base-1                   3.014  10.34    30.45    348    39.5   50.1    195
   2026-11-29, candidates on the new baseline (plan-nb.txt), dungeons, 45 min
   nb-p4-1 (18 min, stopped)   1.361   5.46    12.94
   nb-r2-1                     1.341   5.39    12.44    167    23.0   37.0    290
