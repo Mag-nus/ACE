@@ -76,6 +76,16 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
            (cand-p4)
   nbd18    nb + D.18, a pooled transition's grown cell dictionary is
            replaced (cand-d18)
+  nbseq    nb + NM.4, lock-free slots for the nine Object* sequences
+           (cand-seq)
+  nbvp     nb + a PROBE, not a fix: GetKnownPlayersValues(AsPlayer) and
+           VisibleTargetsContainsKey skip ObjectMaint's lock when their
+           table is empty (cand-vprobe)
+  nbsvp    nbseq + the probe (cand-seq-vprobe)
+  nbvs     nb + F.1 for reads: those three readers use copies of
+           KnownPlayers and of VisibleTargets' keys, rebuilt after a
+           change (cand-vsnap)
+  nbsvs    nbseq + nbvs (cand-seq-vsnap)
 
 
 ================================================================================
@@ -171,6 +181,16 @@ measured window.
                       baseline before the second half. The user stopped
                       queue9 at 19:15: the first pass showed no gain, so
                       there is no second pass (C.10).
+  --- queue10: plan-nl.txt, the lock candidates at 50% (C.11) --------------
+  62  29th 22:00      nl-base-1                 nb       dungeons  queued
+  63  29th ~23:02     nl-seq-1                  nbseq    dungeons  queued
+  64  30th ~00:04     nl-vprobe-1               nbvp     dungeons  queued
+  65  30th ~01:06     nl-seqvprobe-1            nbsvp    dungeons  queued
+  66  30th ~02:08     nl-base-2                 nb       dungeons  queued
+  67  30th ~03:10     nl-vsnap-1                nbvs     dungeons  queued
+  68  30th ~04:12     nl-seqvsnap-1             nbsvs    dungeons  queued
+  69  30th ~05:14     nl-base-3                 nb       dungeons  queued
+                      The user set the 22:00 start.
                       All at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
                       user manages what else runs on the VM (29th).
@@ -383,6 +403,11 @@ WORK BETWEEN RUNS
   19:16   the user stopped queue9: no second pass. Run 57 was stopped in
           its warm-up. Nothing is queued; hostload.py and probe.py still
           log
+  20:00   built the five lock builds (C.11), ran ACE.Server.Tests on each
+          branch (as nb) and a 3 min smoke run of each at 50%: all start
+          and run; two logged the console serverstatus exception
+          (bugs-command.txt X.14). queue10 (runs 62-69) is started and
+          waits for 22:00
 
 
 ================================================================================
@@ -1185,6 +1210,59 @@ C.10 The three candidates on the new baseline (runs 50-57)
      instead are the two locks: ObjectMaint's static lock
      (perf-physics.txt F.1) and the sequence lock (perf-network.txt
      NM.4).
+
+C.11 The two locks (runs 62-69)
+     QUESTION: at 50% of the dungeons the landblock tick's threads spend
+     ~40% of their time waiting (C.10). What does the world update gain
+     when the hot readers stop waiting?
+     WHO WAITS (run 53's trace, CALLERS_OF, share of the landblock tick's
+     samples): for ObjectMaint's static lock 33.9%, of it
+     GetKnownPlayersValuesAsPlayer 13.7 (every broadcast),
+     VisibleTargetsContainsKey 9.1 (monster awareness),
+     GetKnownPlayersValues 4.3, RemoveObjectToBeDestroyed 2.3,
+     AddVisibleTargets 1.7, GetVisibleObjectsDist 1.3; in
+     Monitor.Enter 6.1%, 3.1 of it SequenceManager.GetSequence. So 27% is
+     readers queueing behind writers.
+     CANDIDATES, each on nb:
+       nbseq  NM.4 as perf-network.txt describes it: an ISequence[9] of
+              slots for the Object* types with property 0, created with
+              Interlocked.CompareExchange and read with Volatile.Read;
+              SetSequence writes the slot; everything else keeps the
+              dictionary and its lock. 30 lines added,
+              SequenceManager.cs.
+       nbvp   PROBE: the three readers return at once when their table's
+              Count is 0, without the lock. 12 lines. Not a fix: it reads
+              Count unlocked. The load test has no players, so
+              KnownPlayers is always empty and this removes every wait of
+              the two GetKnownPlayers readers (18.0%). It removes few of
+              VisibleTargetsContainsKey's: the load-test build lets
+              creatures target each other (ObjectMaint.AddVisibleTarget
+              tests Program.LoadTestOn), so VisibleTargets is not empty.
+       nbvs   F.1 for reads. knownPlayersSnapshot (PhysicsObj[]) and
+              visibleTargetIdsSnapshot (uint[]) are volatile copies. Each
+              of the 4 changes to KnownPlayers and the 8 to VisibleTargets
+              sets its copy to null, under the write lock. The next
+              reader rebuilds it under the READ lock, where no writer
+              runs, and later readers use it with no lock. The three
+              readers return the same elements in the same order.
+              RemoveKnownPlayer now takes the write lock: it changed the
+              table under the read lock (its callers in ObjectMaint hold
+              the write lock; DeveloperCommands.cs:2477 does not). 89
+              lines added, 29 removed, ObjectMaint.cs.
+              CHECKED: a randomized test (ObjectMaintSnapshotTests, on
+              the scratch branch) runs 40,000 operations over 14 objects
+              and compares the three readers with GetKnownPlayersWhere
+              and GetVisibleTargetsValues after each; it fails when any
+              one of the 10 invalidations is removed.
+              NOT CHECKED: anything with players. A reader no longer
+              waits for a writer's whole section, so it can see
+              KnownPlayers changed before the same section has changed
+              the other tables. Needs a client on Windows before a PR.
+     DESIGN: one run each, in this order: nb, nbseq, nbvp, nbsvp, nb,
+     nbvs, nbsvs, nb. The user asked for the first five and for the real
+     design if the probe justifies it; nbvs was ready before the start
+     and the probe under-reads, so it is queued either way. No second
+     pass unless a first run shows a gain (the user, C.10).
 
 
 ================================================================================
