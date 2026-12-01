@@ -101,6 +101,11 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
   mball2   mball + one Animation per animation id + the monster tick
            list reuses its node (mb-all2)
   mball3   mball2 + NM.4, the sequence slots of nbseq (mb-all3)
+  pm       master 8c006611f (#4571), the base of the user's two PR
+           branches, + LoadTest + the harness patch (pm-src)
+  pmpos    pm + O.4a, the user's branch one-line-position-fix (pm-pos)
+  pmvs2    pm + the three lock-free copies, the user's branch
+           objmaint-lock-improvement (pm-vsnap2)
 
 
 ================================================================================
@@ -223,7 +228,27 @@ measured window.
   78  30th 18:13      nm3-allseq-1              mball3   dungeons  done
                       Ended 19:15, 23 min past the user's "about 9
                       hours". Added because of run 76's trace.
-                      queue13 finished at 19:15. Nothing is queued.
+                      queue13 finished at 19:15.
+  --- queue14: plan-po.txt, the PR A/B of O.4a, ABBA (C.13) ---------------
+  79  30th 19:30      po-base-1                 pm       dungeons  UNCERTAIN
+  80  30th 20:33      po-pos-1                  pmpos    dungeons  stopped
+                      Run 79: outside RAM over 3,000 MiB for 44 of the 45
+                      minutes, 5,317 MiB at most (C.13). The user stopped
+                      the queue at 20:39, 6 min into run 80's warm-up:
+                      another session is using the VM. queue15 never
+                      started.
+  --- queue16: one heap dump, then plan-pa.txt, both PR A/Bs (C.13) -------
+  81  30th 22:40      diag-pm-dungeons          pm       dungeons  done
+                      diag-short.sh: 20 min at 50%, one heap dump, then
+                      heapowners and heapstat with no server running
+  82  30th 23:04      pa-base-1                 pm       dungeons  running
+  83   1st ~00:07     pa-pos-1                  pmpos    dungeons  queued
+  84   1st ~01:10     pa-vsnap-1                pmvs2    dungeons  queued
+  85   1st ~02:12     pa-vsnap-2                pmvs2    dungeons  queued
+  86   1st ~03:15     pa-pos-2                  pmpos    dungeons  queued
+  87   1st ~04:17     pa-base-2                 pm       dungeons  queued
+                      The user: resume at about 22:40; the VM is free
+                      until about 06:00. queue16 ends about 05:20.
                       The user set the 22:00 start.
                       All at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
@@ -453,6 +478,24 @@ WORK BETWEEN RUNS
           (runs 70-73) waits for 09:52
   19:15   (30th) queue13 finished: nine clean windows today (runs
           70-78). Nothing is queued
+  19:30   (30th) the user made branch one-line-position-fix and asked
+          for O.4a and a PR doc. Applied; built pm and pmpos; queue14
+          (runs 79-82) started, for the doc's numbers
+  20:00   (30th) the user made branch objmaint-lock-improvement and
+          asked for the lock-free reads and a PR doc. Applied the three
+          copies and the test (adapted to master); the user committed
+          both changes. queue15 (runs 83-85) waits behind queue14.
+          Still to do: build and test the lock change on master and
+          build pmvs2, in run 80's warm-up; put each A/B's numbers into
+          its PR doc
+  20:35   (30th) in run 80's warm-up: built pmvs2; the user's commit
+          ed383a5d0 builds with 0 warnings and the new test passes on
+          master; each of the 16 statements that drop a copy was removed
+          in turn and the test failed every time. Both facts are in the
+          PR doc
+  20:39   (30th) the user: another session is running, resume in 2
+          hours, the VM is free until about 06:00. Stopped queue14 and
+          queue15. queue16 waits for 22:40
 
 
 ================================================================================
@@ -1788,6 +1831,50 @@ C.12 F.1 for reads again, on the new baseline, and what follows it
      Transition.Reset allocation sites (30% of what mbpos still
      allocates), after an audit of who keeps their references.
 
+C.13 The PR A/Bs of O.4a and of the ObjectMaint copies (runs 79-85)
+     WHY: the user asked for two PRs on 2026-11-30, on branches made
+     from master 8c006611f: one-line-position-fix (O.4a) and
+     objmaint-lock-improvement (the three copies of mbvs2 and the
+     randomized test). PR numbers come from a fresh A/B of master
+     against the PR build in ABBA order.
+     BUILDS: pm, pmpos, pmvs2 (Section A). master moved from 52abb34bb to
+     8c006611f since mb: the handshake and listener fix (#4571), three
+     network files that the load test does not exercise.
+     DESIGN: pm, pmpos, pmpos, pm (queue14), then pmvs2, pmvs2, pm
+     (queue15), all at 50% of the dungeons with 45 min windows. Run 82
+     closes the first ABBA and opens the second.
+     THE PR DOCS (repo root, excluded from git): PR-one-line-position-
+     fix.md and PR-objmaint-lock-improvement.md were written with the
+     afternoon's runs (73, 74, 75, 77), labelled as such; each gets its
+     A/B's numbers when its queue ends.
+     NOT COVERED BY EITHER A/B: players. The lock change has not run
+     with a client and its PR doc says it needs that before a merge.
+     RUN 79 (po-base-1, pm) IS NOT USABLE: 11.74 ms and 2,283
+     collections where mb gave 10.33-10.38 ms and about 1,770. Outside
+     RAM rose from 3.1 GB to 5.3 GB during the window and MemAvailable
+     fell to 2,355 MiB, so the GC cut its gen0 budget (D.12): 29% more
+     collections at the same 346 MB/s. hostload.log shows other dotnet
+     processes and a compiler server at 19:48, 19:52 and 20:13, none of
+     them this session's (its builds ran in the warm-ups, before 19:33
+     and after 20:33). The user confirmed another session was at work.
+     NEW DESIGN (queue16, from 22:40 on the user's word): both A/Bs in
+     one mirrored block, pm, pmpos, pmvs2, pmvs2, pmpos, pm. Each PR
+     build runs twice and the two baselines close the block at both
+     ends, so a steady drift cancels for both. Six runs where two
+     separate ABBAs sharing one baseline need seven.
+     BEFORE IT, A HEAP DUMP (run 81): the day's work left memory where it
+     was (4.8 GB in use after a gen2, 8.6 GB peak RSS, in every build).
+     The last dumps are of q5pacsm2 at 25% on 28 November, before #4560
+     and #4561 took their final form. diag-short.sh takes one of master
+     at 50% after 20 min; heapowners and heapstat run on it before the
+     first measured run starts. It is also the first server start of
+     the night, which read 2.2% high this morning (run 70).
+     RUN 81 (diag-pm-dungeons): the dump was taken at minute 20 after a
+     forced gen2 and is 8,286 MB (diag-pm-dungeons-1.dmp on the host
+     share, with heapowners-pm-1.txt and heapstat-pm-1.txt). 72 s to
+     write, 2 min 17 s for heapowners, 15 s for heapstat. What it holds:
+     D.19.
+
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
      cores: world update 25.1 ms against a 16.7 ms budget. (S.1)
@@ -2052,6 +2139,62 @@ D.18 Where the landblock tick's threads wait, on q5pacsm2 (run 28's 60 s
      built or measured. Creature.
      AttackReady is 5.2% in its own code, likely inlined callees (the
      attack-range test); not looked into yet.
+
+D.19 What is in the heap of master at 50% of the dungeons (run 81's dump,
+     2026-11-30, 8c006611f, after a forced gen2 at minute 20)
+     5,168 MB in 67.1 million objects. 329,278 world objects, each with a
+     PhysicsObj: 48,384 Clothing, 42,729 Corpse, 33,240 MeleeWeapon,
+     32,770 GenericObject, 31,043 Creature, 20,677 SpellProjectile and
+     others. So nine of ten are not creatures: what creatures wear and
+     carry, their corpses, and spells in flight.
+     THE LARGEST GROUPS (MB; heapowners counts a child once per parent):
+       physics parts            473   PhysicsPart 252 (3.50 million, 10.6
+                                      per object), their Position 168,
+                                      PhysicsPart[] 53
+       biota property tables   ~560   Entry[] of the Int, Float, DataId,
+                                      String and Bool dictionaries 157 +
+                                      103 + 54 + 36 + 34, and 126 of
+                                      Int32[] buckets under them
+       cell visibility          273   VisibleCellMap: EnvCell[] 180 and
+                                      UInt32[] 93, one pair per EnvCell
+                                      (271,135)
+       PhysicsObj               145   329,278 x 440 B
+       ObjectMaint tables       132   1,646,395 Dictionary<uint,
+                                      PhysicsObj>, five per object; only
+                                      105,196 of them (6%) have entries
+       Dictionary<int, float>    92   95,018 entry arrays, about 970 B
+                                      each; owner not looked up
+       EnchantmentManager        79   one per world object, 240 B
+       Biota                     76
+       List<ushort>              74   430,618; owner not looked up
+       guid recycle queue        67   two (DateTime, uint)[] of 33.5 MB
+       ReaderWriterLockSlim      63   655,023: one per EnvCell (271,135),
+                                      per LandCell (54,976) and per world
+                                      object
+       PropertiesEmoteAction     57   158,013
+       position tables           52   655,288 Dictionary<PositionType,
+                                      Position>, two per world object
+     WHAT LOOKS CHEAP TO TAKE (not verified; each needs its readers
+     checked before it is touched):
+     - ObjectMaint's five dictionaries, made on first use: about 120 MB
+       and 1.5 million objects. Items in a pack never track anything.
+     - EnchantmentManager, the per-object lock and the two position
+       tables, made on first use: 79 + 31 + 52 MB if most objects never
+       need them. Not checked: whether a heartbeat touches them on every
+       object anyway.
+     - The lock of every EnvCell: 26 MB.
+     WHAT IS LARGE AND NOT CHEAP:
+     - Physics parts for objects that are not in the world (worn, carried,
+       in a corpse): up to 473 MB. Needs to know who reads a contained
+       item's PartArray.
+     - The property tables: a biota copies its weenie's. Sharing the
+       weenie's until a value changes would take most of the 560 MB; a
+       large change (perf-entity-shared.txt).
+     - VisibleCellMap keeps ids and cells side by side (#4560). One of
+       the two arrays could go at the price of a slower lookup.
+     COMPARED WITH 28 November (q5pacsm2 at 25%, 3,182 MB, 42.5 million
+     objects, 158,879 PhysicsObj): twice the load, 1.62 times the heap.
+     PER WORLD OBJECT: 15.7 KB and 204 objects.
 
 
 ================================================================================
