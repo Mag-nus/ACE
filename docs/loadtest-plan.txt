@@ -106,6 +106,12 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
   pmpos    pm + O.4a, the user's branch one-line-position-fix (pm-pos)
   pmvs2    pm + the three lock-free copies, the user's branch
            objmaint-lock-improvement (pm-vsnap2)
+  pn       the 2026-12-01 baseline: upstream master 4e5edd193, which has
+           O.4a (#4572), + PR #4573 (the ObjectMaint copies, the user's
+           commit ed383a5d0) + LoadTest + the harness patch (pn-src)
+  pnr2     pn + R.2 (pn-r2)
+  pnp4     pn + P.4 (pn-p4)
+  pnd18    pn + D.18 (pn-d18)
 
 
 ================================================================================
@@ -247,8 +253,15 @@ measured window.
   85   1st 02:12      pa-vsnap-2                pmvs2    dungeons  done *
   86   1st 03:15      pa-pos-2                  pmpos    dungeons  done *
   87   1st 04:17      pa-base-2                 pm       dungeons  done *
-                      queue16 finished at 05:20 on the 1st. Nothing is
-                      queued. * = over the 3,000 MiB line, see C.13.
+                      queue16 finished at 05:20 on the 1st.
+                      * = over the 3,000 MiB line, see C.13.
+  --- queue17: plan-pn.txt, R.2, P.4, D.18 one at a time on pn (C.14) -----
+  88   1st 10:00      pn-base-1                 pn       dungeons  queued
+  89   1st ~11:03     pn-r2-1                   pnr2     dungeons  queued
+  90   1st ~12:05     pn-p4-1                   pnp4     dungeons  queued
+  91   1st ~13:08     pn-d18-1                  pnd18    dungeons  queued
+  92   1st ~14:10     pn-base-2                 pn       dungeons  queued
+                      The user set the 10:00 start. Ends about 15:13.
                       The user set the 22:00 start.
                       All at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
@@ -498,6 +511,13 @@ WORK BETWEEN RUNS
           queue15. queue16 waits for 22:40
   05:20   (1st) queue16 finished: the heap dump (D.19) and six runs
           (C.13). Both PR docs hold the A/B's numbers. Nothing is queued
+  05:50   (1st) the user: O.4a is merged (#4572), the lock change is PR
+          #4573; test R.2, P.4 and D.18 one at a time, start at 10:00,
+          "it would be good to know how much each of the three gains".
+          Built pn, pnr2, pnp4, pnd18; 3 min smoke run of pn (it logged
+          the console serverstatus exception, X.14). Deleted the 24
+          remaining cpu.nettrace.etlx (2.3 GB; 2.2 GB were free).
+          queue17 (runs 88-92) waits for 10:00
 
 
 ================================================================================
@@ -1907,11 +1927,38 @@ C.13 The PR A/Bs of O.4a and of the ObjectMaint copies (runs 79-85)
      state the 3.0-3.3 GB. A rerun on a quieter VM is the user's call.
      THE PR DOCS now hold these numbers: PR-one-line-position-fix.md
      (written again) and PR-objmaint-lock-improvement.md.
+     STATE ON 1 December, 05:40 (the user): O.4a is in upstream master as
+     #4572 (f96aa26d3, merged at 05:07, before this A/B ended); the
+     ObjectMaint copies have a pending PR from objmaint-lock-improvement
+     (ed383a5d0). If #4572's description is the one written at 19:34 on
+     the 30th it quotes run 74's -2.2% in the world update and -2.6% in
+     cores, which this A/B does not confirm; its allocation and
+     collection figures hold.
+     NEXT BASELINE: master with #4572, plus the lock PR. R.2, P.4 and
+     D.18 are to be tried one at a time on it (they paid only after the
+     lock work, C.12).
      RUN 81 (diag-pm-dungeons): the dump was taken at minute 20 after a
      forced gen2 and is 8,286 MB (diag-pm-dungeons-1.dmp on the host
      share, with heapowners-pm-1.txt and heapstat-pm-1.txt). 72 s to
      write, 2 min 17 s for heapowners, 15 s for heapstat. What it holds:
      D.19.
+
+C.14 R.2, P.4 and D.18 one at a time on master + the lock PR (runs 88-92)
+     QUESTION (the user): how much does each of the three gain? Together,
+     with two small allocation cuts, they were about 4.5 points of the
+     world update on top of the lock change (C.12, runs 76 and 78); alone
+     on nb, before the lock change, nothing (C.10).
+     BASELINE: pn = master with O.4a (#4572) + PR #4573. The three do not
+     overlap with #4573: it changes ObjectMaint.cs and adds a test; R.2
+     is in LandblockManager.cs, P.4 in PhysicsObj.cs, D.18 in
+     Transition.cs. Each commit applies to pn without a conflict.
+     DESIGN (queue17, from 10:00 on the user's word): pn, pnr2, pnp4,
+     pnd18, pn. One run each between two baselines.
+     WHAT ONE PASS CAN SHOW: last night's two baselines were 2.4% apart
+     and O.4a's single-run -2.2% did not repeat (C.13). A gain of 1-2%
+     per candidate will not be told from that in one pass. So a mirrored
+     second pass (pnd18, pnp4, pnr2, pn) is to follow for every candidate
+     that is not clearly zero, if the VM is free.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -2201,10 +2248,14 @@ D.19 What is in the heap of master at 50% of the dungeons (run 81's dump,
                                       PhysicsObj>, five per object; only
                                       105,196 of them (6%) have entries
        Dictionary<int, float>    92   95,018 entry arrays, about 970 B
-                                      each; owner not looked up
+                                      each: Biota.PropertiesSpellBook,
+                                      each biota's copy of its weenie's
+                                      spell book (WeenieConverter.cs:47)
        EnchantmentManager        79   one per world object, 240 B
        Biota                     76
-       List<ushort>              74   430,618; owner not looked up
+       List<ushort>              74   430,618: the dat objects' lists
+                                      (BSP nodes' InPolys, EnvCell's
+                                      VisibleCells, CellStruct's Portals)
        guid recycle queue        67   two (DateTime, uint)[] of 33.5 MB
        ReaderWriterLockSlim      63   655,023: one per EnvCell (271,135),
                                       per LandCell (54,976) and per world
@@ -2212,6 +2263,16 @@ D.19 What is in the heap of master at 50% of the dungeons (run 81's dump,
        PropertiesEmoteAction     57   158,013
        position tables           52   655,288 Dictionary<PositionType,
                                       Position>, two per world object
+     WHERE THE CHEAP ONES ARE MADE (all in field initializers or the
+     constructor, for every object): ObjectMaint.cs:46-80 (five
+     Dictionary<uint, PhysicsObj> and the DestructionQueue);
+     WorldObject.cs:252 (EnchantmentManager); WorldObject_Database.cs:38
+     (BiotaDatabaseLock); WorldObject_Properties.cs:762 and 768
+     (ephemeralPositions, positionCache); ObjCell.cs:53 (the cell's
+     lock).
+     HOW TO MEASURE ONE: no A/B is needed. diag-short.sh gives the heap
+     after a forced gen2 at minute 20 (5,168 MB on pm) in 25 minutes per
+     build.
      WHAT LOOKS CHEAP TO TAKE (not verified; each needs its readers
      checked before it is touched):
      - ObjectMaint's five dictionaries, made on first use: about 120 MB
