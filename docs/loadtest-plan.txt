@@ -86,6 +86,21 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
            KnownPlayers and of VisibleTargets' keys, rebuilt after a
            change (cand-vsnap)
   nbsvs    nbseq + nbvs (cand-seq-vsnap)
+  mb       the 2026-11-30 baseline: Claude1 5d202d651, which is master
+           52abb34bb with every pending PR merged but the ACE.Networking
+           move, + LoadTest + the harness patch (branch mb-src in the
+           scratch clone /home/user/ace-nb)
+  mbvs     mb + F.1 for reads, the change of nbvs (mb-vsnap)
+  mbpos    mb + O.4a: SpherePath.CacheLocalSpaceSphere copies into
+           LocalSpacePos instead of allocating a Position (mb-pos)
+  mbvs2    mbvs + GetVisibleTargetsValuesOfTypeCreature reads a copy of
+           VisibleTargets' values (mb-vsnap2)
+  mbvs2pos mbvs2 + O.4a (mb-vsnap2-pos); built, not queued
+  mball    mbvs2pos + R.2 + P.4 + D.18, the candidates of C.10 (mb-all);
+           built, not queued
+  mball2   mball + one Animation per animation id + the monster tick
+           list reuses its node (mb-all2)
+  mball3   mball2 + NM.4, the sequence slots of nbseq (mb-all3)
 
 
 ================================================================================
@@ -191,6 +206,24 @@ measured window.
   68  30th 04:15      nl-seqvsnap-1             nbsvs    dungeons  done
   69  30th 05:18      nl-base-3                 nb       dungeons  done
                       queue10 finished at 06:20 on the 30th. Result: C.11.
+  --- queue11: plan-nm.txt, F.1 for reads again, ABBA, on mb (C.12) -------
+  70  30th 09:52      nm-base-1                 mb       dungeons  done
+  71  30th 10:54      nm-vsnap-1                mbvs     dungeons  done
+  72  30th 11:57      nm-vsnap-2                mbvs     dungeons  done
+  73  30th 12:59      nm-base-2                 mb       dungeons  done
+                      queue11 finished at 14:02. Result: C.12.
+                      The user set the start and gave about 9 hours.
+  --- queue12: plan-nm2.txt, new candidates on mb (C.12) -------------------
+  74  30th 14:02      nm2-pos-1                 mbpos    dungeons  done
+  75  30th 15:05      nm2-vsnap2-1              mbvs2    dungeons  done
+  76  30th 16:07      nm2-all-1                 mball2   dungeons  done
+  77  30th 17:10      nm2-base-3                mb       dungeons  done
+                      queue12 finished at 18:12. Result: C.12.
+  --- queue13: plan-nm3.txt, one more run (C.12) ---------------------------
+  78  30th 18:13      nm3-allseq-1              mball3   dungeons  done
+                      Ended 19:15, 23 min past the user's "about 9
+                      hours". Added because of run 76's trace.
+                      queue13 finished at 19:15. Nothing is queued.
                       The user set the 22:00 start.
                       All at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
@@ -412,6 +445,14 @@ WORK BETWEEN RUNS
   22:00   queue10 started on time
   06:20   (30th) queue10 finished: eight clean windows. Nothing is
           queued
+  09:22   (30th) the user: Claude1 is on the latest master with the
+          pending PRs merged, a new baseline; repeat last night's runs
+          that showed a gain, about 9 hours, then try new ideas for tick
+          time, memory or GC pressure. Built mb and mbvs; the snapshot
+          test passes on mb-vsnap; 3 min smoke runs of both. queue11
+          (runs 70-73) waits for 09:52
+  19:15   (30th) queue13 finished: nine clean windows today (runs
+          70-78). Nothing is queued
 
 
 ================================================================================
@@ -1432,6 +1473,7 @@ C.11 The two locks (runs 62-69)
        players the copy is rebuilt after each change to the table.
        Untested, and it needs a client on Windows.
      - A second pass. Both nbvs builds agree, but each ran once.
+     [The second pass is C.12.]
      NEXT, not started: a mirrored second pass of nb and nbvs; the next
      readers in line (GetVisibleTargetsValuesOfTypeCreature 4.8% and
      enter_cell_server 3.0% of run 67's samples); nbvs with a client.
@@ -1441,6 +1483,310 @@ C.11 The two locks (runs 62-69)
 SECTION D - FINDINGS SO FAR
 ================================================================================
 Detail and evidence for D.1-D.5 are in perf-physics.txt Section S.
+
+C.12 F.1 for reads again, on the new baseline, and what follows it
+     (runs 70-77)
+     QUESTION: does the gain of C.11 (world update -6%, cores -4%) hold in
+     a mirrored A/B, on a baseline that is master with every pending PR
+     but the ACE.Networking move?
+     BUILDS: mb and mbvs (Section A). The change is the commit of nbvs,
+     applied to mb without a conflict; its randomized test passes there.
+     The probe (nbvp) is not repeated: it is not a fix and nbvs covers it.
+     The sequence slots are not repeated: no gain in three runs.
+     DESIGN (queue11): mb, mbvs, mbvs, mb at 50% of the dungeons, 45 min
+     windows, started at 09:52 on the user's word.
+     THEN (queue12, four runs, planned while queue11 runs): candidates
+     picked from run 67's traces.
+     - Allocation (30 s sample, 352 MB/s): Position objects are 32% of
+       the bytes (TransitionalInsert 10.3, CacheLocalSpaceSphere 9.5,
+       Transition.Reset 4.9, EnvCell.FindEnvCollisions 2.9) and Sphere
+       14% (step_sphere_down 4.9, TransitionalInsert 3.2). perf-physics.txt
+       PC.2 and O.4 describe a checked way to reuse the Positions.
+     - The lock: the next readers in line (C.11, run 67).
+     - Whether P.4, D.18 and R.2 pay once the lock no longer hides them.
+     WHERE THE POSITIONS COME FROM (a counting build, 3 min at 50%, 30.0
+     million transitions; not a measured run): 415.1 million from
+     `LocalSpacePos = new Position(pos)` in CacheLocalSpaceSphere, 13.8 a
+     transition; 90 million from Transition.Reset's three, 3 a
+     transition; 20.0 million from SetWalkable. The alias branches that
+     #4561 left allocating hardly run: RestoreCheckPos 12,176 times,
+     SetCheckPos 474,642, SetCurrentCheckPos 0, and CheckOtherCells'
+     copy 55,223. So one line makes four fifths of them. The trace
+     credits it to several callers (TransitionalInsert, FindEnvCollisions)
+     because it is inlined into them.
+     CANDIDATES (queue12, one run each, then mb again):
+       mbpos    O.4a, one line: CacheLocalSpaceSphere does
+                `LocalSpacePos.CopyFrom(pos)`. The object never leaves
+                the path: BSPTree reads it or passes it to SetWalkable,
+                which copies; CylSphere.cs:348 and Transition.Reset
+                already write it in place. 3 min smoke run: starts and
+                runs.
+       mbvs2    mbvs + a third copy, of VisibleTargets' values, made and
+                dropped with the copy of its keys. It serves
+                GetVisibleTargetsValuesOfTypeCreature (4.8% of run 67's
+                samples waiting). WorldObject is still read per call (a
+                player's is a weak reference). The randomized test
+                covers the new copy and fails when an invalidation is
+                removed. NOT smoke-tested: built too close to the start.
+                enter_cell_server (3.0%) is left: its wait is in
+                GetVisibleObjects and AddVisibleTargets, which guard the
+                cells' object lists and cannot be served from a copy.
+       mbvs2pos both. Built, then replaced in the plan by:
+       mball    mbvs2pos + R.2 + P.4 + D.18 (C.10's three, which took
+                their targets out of the trace and gained nothing). In
+                run 67, with the readers off the lock, those targets
+                were 12.5% (Transition.Reset's zeroing), 10.4%
+                (remove_shadows_from_cells) and 9.5% (GetLandblock) of
+                the landblock tick's samples. The question: do they pay
+                once threads no longer queue on the lock? The three
+                commits apply to mb-vsnap2-pos without a conflict.
+                ACE.Server.Tests: 51 pass, 4 fail, as on mb plus the one
+                new test. Not smoke-tested.
+                One run cannot say which part gains; mbpos and mbvs2
+                give two of the parts.
+     RUN 70 (nm-base-1, mb): 3.097 cores, world update 10.58 ms (physics
+     tick 2.79, multi-threaded 6.02, single-threaded 1.77), Monster_Tick
+     31.46, 346 MB/s, 39.3 collections a minute, 50.9 ms mean pause,
+     90.0 s total pause (3.3%), worst update 223 ms, worst 5 s of GC
+     pause 281 ms. Peak RSS 8,577 MiB; MemAvailable at least 4,190 MiB.
+     59.0 updates a second.
+     THE NEW BASELINE IS THE OLD ONE: last night's three runs of nb were
+     10.50-10.53 ms and 3.07-3.08 cores; mb is 0.6% above in both. So
+     the ACE.Networking move, which nb had and mb has not, and the
+     merges since cost or save nothing that shows here.
+     Trace: WaitOnEvent 32.0% of the landblock tick's samples
+     (GetKnownPlayersValuesAsPlayer 15.0, VisibleTargetsContainsKey 10.5),
+     ZeroMemoryInternal 8.4%, remove_shadows_from_cells 7.4%,
+     GetLandblock 7.0%, Monitor.Enter 6.6% (GetSequence 3.4).
+     Logs: 16 errors of the usual kinds; 130,090 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,668 MiB.
+     RUN 71 (nm-vsnap-1, mbvs): 2.951 cores (-4.7% on run 70), world
+     update 9.92 ms (-6.3%; physics tick 2.80, multi-threaded 5.36,
+     -10.9%; single-threaded 1.74), Monster_Tick 26.96 (-14.3%), 344
+     MB/s, 39.0 collections a minute, 52.4 ms mean pause, 92.1 s total
+     pause (3.4%), worst update 223 ms, worst 5 s of GC pause 312 ms.
+     Peak RSS 8,593 MiB; MemAvailable at least 4,127 MiB. 59.1 updates a
+     second. The same gain as runs 67 and 68 on nb (-6.2%, -6.0%).
+     Trace: WaitOnEvent 16.2% of the landblock tick's samples (32.0% in
+     run 70), Monitor.Enter 11.7% (6.6%), remove_shadows_from_cells
+     10.7%, GetLandblock 8.9%, ZeroMemoryInternal 8.5%.
+     Logs: 15 errors of the usual kinds; 144,252 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,731 MiB.
+     Who waits in run 71 (CALLERS_OF, share of the landblock tick's
+     samples): on ObjectMaint's lock GetVisibleTargetsValuesOfTypeCreature
+     4.9 (mbvs2's target), enter_cell_server 3.2, the rebuild of the key
+     copy 2.4, RemoveObjectToBeDestroyed 1.8, GetVisibleObjectsDist 1.5,
+     AddVisibleTargets 1.3; in Monitor.Enter SequenceManager.GetSequence
+     7.2 (3.4 in run 70). Run 68 took that wait away on top of nbvs and
+     the update did not move, so samples spent waiting there are not
+     time the tick is waiting for.
+     RUN 72 (nm-vsnap-2, mbvs): 2.875 cores, world update 9.69 ms
+     (physics tick 2.75, multi-threaded 5.21, single-threaded 1.72),
+     Monster_Tick 26.01, 342 MB/s, 38.8 collections a minute, 51.7 ms
+     mean pause, 90.3 s total pause (3.4%), worst update 207 ms, worst
+     5 s of GC pause 293 ms. Peak RSS 8,568 MiB; MemAvailable at least
+     4,212 MiB. 59.1 updates a second. 2.3% under run 71 in the update
+     and 2.6% in cores: more than last night's builds differed between
+     runs. Trace: WaitOnEvent 15.2%, Monitor.Enter 9.6%.
+     Logs: 14 errors of the usual kinds; 97,067 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,700 MiB.
+     RUN 73 (nm-base-2, mb): 3.018 cores, world update 10.33 ms (physics
+     tick 2.70, multi-threaded 5.89, single-threaded 1.74), Monster_Tick
+     30.75, 349 MB/s, 39.6 collections a minute, 50.3 ms mean pause,
+     89.5 s total pause (3.3%), worst update 228 ms, worst 5 s of GC
+     pause 288 ms. Peak RSS 8,610 MiB; MemAvailable at least 4,180 MiB.
+     59.1 updates a second. Trace: WaitOnEvent 31.6%, Monitor.Enter 7.4%.
+     Logs: 16 errors of the usual kinds; 98,349 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,689 MiB.
+     RESULT (queue11, ABBA, four clean windows): F.1 FOR READS IS
+     CONFIRMED.
+                          mb (70, 73)    mbvs (71, 72)   change
+       cores              3.097  3.018   2.951  2.875    -4.7%
+       world update, ms   10.58  10.33    9.92   9.69    -6.3%
+       multi-thr. tick    6.02   5.89    5.36   5.21    -11.2%
+       Monster_Tick       31.46  30.75   26.96  26.01   -14.9%
+     Each mbvs run against the mb run next to it: -6.3% and -6.2% in the
+     update, -4.7% and -4.7% in cores.
+     THE VM DRIFTED: the second baseline is 2.4% under the first in the
+     update and 2.6% in cores, and the second mbvs run is 2.3% under the
+     first. Nothing in the outside-load samples explains it. ABBA cancels
+     a steady drift; queue12's single runs are to be read against the
+     baselines on both sides of them (runs 73 and 77), not against run
+     70.
+     With runs 67 and 68: four runs of the change on two baselines, all
+     between -6.0% and -6.3% in the update.
+     STILL NOT SHOWN: FrostfACE (6 world threads against 32 here); the
+     change with players connected (untested, needs a client on Windows).
+     RUN 74 (nm2-pos-1, mbpos): 2.948 cores, world update 10.14 ms
+     (physics tick 2.66, multi-threaded 5.75, single-threaded 1.71),
+     Monster_Tick 29.89, 268 MB/s, 30.5 collections a minute, 56.3 ms
+     mean pause, 77.2 s total pause (2.9%), worst update 240 ms, worst
+     5 s of GC pause 266 ms. Peak RSS 8,636 MiB; MemAvailable at least
+     4,186 MiB. 59.1 updates a second.
+     ONE LINE, A QUARTER LESS GARBAGE. Against run 73, the baseline just
+     before it: allocation -23.0% (349 -> 268 MB/s), collections -23.0%
+     (1,780 -> 1,371 in the window), total GC pause -13.7% (each pause
+     is 12% longer: 56.3 against 50.3 ms), world update -1.9%, cores
+     -2.3%, multi-threaded tick -2.3%, Monster_Tick -2.8%. The update
+     and core figures wait for run 77: the VM drifted 2.4% between runs
+     70 and 73, and against run 70 they would be -4.2% and -4.8%.
+     Memory is unchanged, as expected: the same 4.7-4.8 GB in use after
+     a gen2 and the same peak RSS.
+     The lock waits are as on mb (WaitOnEvent 32.5%).
+     Logs: the usual errors, plus the console serverstatus exception
+     twice (bugs-command.txt X.14; it also cost two of the status
+     samples); 143,579 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,654 MiB.
+     WHAT mbpos STILL ALLOCATES (run 74's 30 s sample, 273 MB/s, share of
+     the bytes): Sphere 18.4% (BSPTree.step_sphere_down 6.2, the path's
+     sphere lists refilled after every Reset 4.1 + 2.2 + 2.1 + 2.1);
+     Position 12.1% (Transition.Reset's three 6.3, InitPath 2.0);
+     PhysicsObj[] 4.2% (ObjectMaint.GetVisibleObjects 3.8); AFrame[] 4.1%
+     (Animation's constructor, called for every AnimSequenceNode);
+     byte[] 3.7% (Creature.Movement 2.2); LinkedListNode<Creature> 2.4%
+     (Landblock's monster tick list, a new node per creature per tick).
+     TWO OF THOSE ADDED TO RUN 76's BUILD (mball2 instead of mball; the
+     plan line was changed in place during run 75's warm-up):
+     - AnimSequenceNode.set_animation_id takes its Animation from a
+       table by animation id. No code writes to an Animation after its
+       constructor (grep of ACE.Server/Physics), and its frames are
+       structs since #4561.
+     - Landblock's monster tick loop puts the node it removed back
+       (AddLast(node)) where it made a new one (AddLast(value)).
+     ACE.Server.Tests on mb-all2: 51 pass, 4 fail, as before. Not
+     smoke-tested. The Sphere and Reset sites need an audit of who keeps
+     a reference before they can be reused; not attempted today.
+     RUN 75 (nm2-vsnap2-1, mbvs2): 2.834 cores, world update 9.52 ms
+     (physics tick 2.77, multi-threaded 5.02, single-threaded 1.73),
+     Monster_Tick 24.60, 342 MB/s, 38.8 collections a minute, 53.0 ms
+     mean pause, 92.6 s total pause (3.4%), worst update 169 ms, worst
+     5 s of GC pause 291 ms. Peak RSS 8,688 MiB; MemAvailable at least
+     4,066 MiB. 59.2 updates a second. The build started and ran without
+     an exception (it had no smoke run).
+     THE THIRD COPY ADDS A LITTLE. WaitOnEvent falls to 10.8% of the
+     landblock tick's samples (15.2% in run 72 on mbvs, 31.6% in run 73
+     on mb). Against run 72, the mbvs run before the baseline: world
+     update -1.7%, cores -1.4%, multi-threaded tick -3.8%, Monster_Tick
+     -5.4%. Against run 73 (mb): -7.8%, -6.1%, -14.8%, -20.0%. The first
+     two of each wait for run 77, as run 74's do; Monster_Tick's -5.4%
+     is more than the drift seen today (2.3%).
+     Logs: 14 errors of the usual kinds; 130,390 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,932 MiB.
+     Who waits in run 75 (CALLERS_OF, share of the landblock tick's
+     samples): enter_cell_server 2.7, the rebuild of the key copy 2.0
+     and of the value copy 1.6, GetVisibleObjectsDist 1.4,
+     RemoveObjectToBeDestroyed 1.4, AddVisibleTargets 0.9. The tick's
+     threads gave 69,838 samples in the 60 s trace against 94,234 in run
+     66: a quarter less thread time.
+     RUN 76 (nm2-all-1, mball2): 2.568 cores, world update 8.85 ms
+     (physics tick 2.66, multi-threaded 4.48, single-threaded 1.70),
+     Monster_Tick 21.01, 243 MB/s, 27.5 collections a minute, 57.4 ms
+     mean pause, 71.1 s total pause (2.6%), worst update 184 ms, worst
+     5 s of GC pause 276 ms. Peak RSS 8,622 MiB; MemAvailable at least
+     4,079 MiB. 59.3 updates a second. No exception; the build had no
+     smoke run.
+     THE STACK PAYS. Against run 73 (mb): world update -14.4%, cores
+     -14.9%, multi-threaded tick -24.0%, Monster_Tick -31.7%, allocation
+     and collections -30.4%, total GC pause -20.6%. Against run 75
+     (mbvs2), which it contains: update -7.1%, cores -9.4%. mbpos alone
+     gave -1.9% and -2.3% on mb (run 74), so about 5% of the update and
+     7% of the cores come from R.2, P.4 and D.18 (and the two small
+     allocation cuts), which alone gained nothing on nb (C.10): -0.1%,
+     +0.1%, +0.6%. They pay once the tick's threads no longer queue on
+     ObjectMaint's lock. Which of the three, one run cannot say.
+     The allocation of 243 MB/s is 9.6% under mbpos's 268: the Animation
+     table, the reused list node and what P.4 and D.18 stop allocating.
+     All of it waits for run 77 for the drift.
+     THE SEQUENCE LOCK IS NOW FIRST. Monitor.Enter is 30.3% of the
+     landblock tick's samples and SequenceManager.GetSequence 24.0% of
+     them (3.4% on mb, 7.2% on mbvs, 5.2% on mbvs2); WaitOnEvent is
+     12.6%. NM.4 gained nothing three times while other waits were in
+     front of it. Run 78 (mball3 = mball2 + NM.4) tests it now.
+     Logs: 15 errors of the usual kinds; 124,138 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,773 MiB.
+     RUN 77 (nm2-base-3, mb): 3.035 cores, world update 10.38 ms (physics
+     tick 2.72, multi-threaded 5.94, single-threaded 1.72), Monster_Tick
+     30.96, 346 MB/s, 39.3 collections a minute, 50.7 ms mean pause,
+     89.7 s total pause (3.3%), worst update 201 ms, worst 5 s of GC
+     pause 306 ms. Peak RSS 8,587 MiB; MemAvailable at least 4,196 MiB.
+     59.0 updates a second. Trace: WaitOnEvent 33.1%, Monitor.Enter 8.4%.
+     Logs: 13 errors of the usual kinds; 109,712 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,694 MiB.
+     THE DRIFT WAS THE FIRST RUN: runs 73 and 77 are 0.5% apart in the
+     update and 0.6% in cores; run 70, the first after the builds and
+     smoke runs, is 2.2% above their mean.
+     RESULT (queue12, clean windows, one run of each build; against the
+     mean of runs 73 and 77: 3.026 cores, 10.36 ms, 5.91 ms multi-threaded
+     tick, 348 MB/s, 1,774 collections, 89.6 s of pause):
+                      cores    update   multi-thr.  alloc    GC pause
+       mbvs   (72)    -5.0%    -6.5%    -11.8%      -1.6%    +0.8%
+       mbpos  (74)    -2.6%    -2.2%     -2.7%     -22.8%   -13.8%
+       mbvs2  (75)    -6.4%    -8.1%    -15.2%      -1.7%    +3.3%
+       mball2 (76)   -15.1%   -14.6%    -24.3%     -30.2%   -20.6%
+     - O.4a (mbpos, ONE LINE in SpherePath.cs) removes 23% of the
+       allocation and of the collections, and 2% of the update and the
+       cores. Memory in use does not change.
+     - The third copy (mbvs2 over mbvs) adds 1.6 points in the update
+       and 1.4 in cores.
+     - Everything together (mball2) is 14.6% of the update and 15.1% of
+       the cores: 8.1 from the lock, about 2 from O.4a, and about 4.5
+       from R.2, P.4, D.18 and the two small allocation cuts together,
+       which gained nothing before the lock work (C.10). So the order
+       matters: the lock hid them.
+     - One run each. mbvs has four runs behind it; the others need a
+       second pass before a PR quotes them.
+     NOT SHOWN, as before: FrostfACE's 6 world threads; players. None of
+     the builds was run with a client.
+     DISK: 3.2 GB were free at 18:13. Deleted the cpu.nettrace.etlx of
+     the 18 runs of 28 and 29 November up to nh-d18-1 (1.8 GB; each can
+     be made again from its cpu.nettrace, which is kept). 4.9 GB free.
+     RUN 78 (nm3-allseq-1, mball3): 2.558 cores, world update 8.85 ms
+     (physics tick 2.67, multi-threaded 4.47, single-threaded 1.70),
+     Monster_Tick 20.95, 244 MB/s, 27.6 collections a minute, 57.2 ms
+     mean pause, 71.1 s total pause (2.6%), worst update 193 ms, worst
+     5 s of GC pause 251 ms. Peak RSS 8,641 MiB; MemAvailable at least
+     4,114 MiB. 59.3 updates a second.
+     NM.4 GAINS NOTHING, A FOURTH TIME: 8.845 ms against run 76's 8.846,
+     cores -0.4%. It also repeats run 76: the stack is -14.6% in the
+     update and -15.5% in cores against the mean of runs 73 and 77, in
+     two runs now (one of them with NM.4 added).
+     THE 24% WAS NOT WAITING. In the trace Monitor.Enter falls from 30.3%
+     to 4.6% of the landblock tick's samples and GetSequence leaves its
+     callers, as intended. But the tick's threads give the same number
+     of samples (63,132 against 63,020 in 60 s), and the 24% reappears
+     as samples whose leaf is Creature.Movement itself (23.5%, exclusive;
+     it was under the list's cut-off in run 76). The analyzer's own line
+     says where they are: samples whose leaf is a GC poll are 67.3% of
+     the tick's in run 78 and 41.9% in run 76. The sampler stops each
+     thread at its next safe point, and a thread running managed code in
+     Creature.Movement is stopped at the first one it reaches, which was
+     the Monitor.Enter call inside GetSequence. So the trace's
+     Monitor.Enter share is mostly where running threads get stopped,
+     not time spent blocked.
+     WHAT THAT MEANS FOR READING THESE TRACES: a share under
+     Monitor.Enter_Slowpath is not evidence of a wait. Shares under
+     ReaderWriterLockSlim.WaitOnEvent are real waits: each time they
+     fell (C.11, runs 71-75) the update fell with them. Before a lock
+     candidate is built on a trace, check that its samples are under a
+     kernel wait and not a spin or a poll.
+     Logs: 13 errors of the usual kinds; 99,872 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,668 MiB.
+     WHERE THIS LEAVES THE CANDIDATES (2026-11-30 19:15):
+       F.1 for reads (mbvs)   four runs, -6.0% to -6.5% update: ready for
+                              a PR once it has run with a client
+       third copy (mbvs2)     one run, +1.6 points on mbvs
+       O.4a (mbpos)           one run, -23% allocation, -2% update: one
+                              line; the cheapest PR of the set
+       R.2 + P.4 + D.18       pay together after the lock work (about
+                              4.5 points with the small allocation
+                              cuts); which of them is not separated
+       Animation table, list node reuse: in the stack only; their part
+                              of the allocation is not separated
+       NM.4                   no gain in four runs: dropped
+     NEXT, not started: a second pass of the stack against mbvs2 and of
+     mbpos; R.2, P.4 and D.18 one at a time on mbvs2; the Sphere and
+     Transition.Reset allocation sites (30% of what mbpos still
+     allocates), after an audit of who keeps their references.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -1721,6 +2067,16 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-11-30, F.1 for reads and new candidates on mb at 50% dungeons (C.12)
+  nm3-allseq-1                2.558   8.85    20.95    244    27.6   57.2    193
+  nm2-base-3                  3.035  10.38    30.96    346    39.3   50.7    201
+  nm2-all-1                   2.568   8.85    21.01    243    27.5   57.4    184
+  nm2-vsnap2-1                2.834   9.52    24.60    342    38.8   53.0    169
+  nm2-pos-1                   2.948  10.14    29.89    268    30.5   56.3    240
+  nm-base-2                   3.018  10.33    30.75    349    39.6   50.3    228
+  nm-vsnap-2                  2.875   9.69    26.01    342    38.8   51.7    207
+  nm-vsnap-1                  2.951   9.92    26.96    344    39.0   52.4    223
+  nm-base-1                   3.097  10.58    31.46    346    39.3   50.9    223
   2026-11-29/30, the lock candidates at 50% dungeons (plan-nl.txt, C.11)
   nl-base-3                   3.077  10.50    31.52    348    39.5   50.5    176
   nl-seqvsnap-1               2.944   9.88    26.64    342    38.8   52.0    182
