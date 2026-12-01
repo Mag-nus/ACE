@@ -241,14 +241,14 @@ measured window.
   81  30th 22:40      diag-pm-dungeons          pm       dungeons  done
                       diag-short.sh: 20 min at 50%, one heap dump, then
                       heapowners and heapstat with no server running
-  82  30th 23:04      pa-base-1                 pm       dungeons  running
-  83   1st ~00:07     pa-pos-1                  pmpos    dungeons  queued
-  84   1st ~01:10     pa-vsnap-1                pmvs2    dungeons  queued
-  85   1st ~02:12     pa-vsnap-2                pmvs2    dungeons  queued
-  86   1st ~03:15     pa-pos-2                  pmpos    dungeons  queued
-  87   1st ~04:17     pa-base-2                 pm       dungeons  queued
-                      The user: resume at about 22:40; the VM is free
-                      until about 06:00. queue16 ends about 05:20.
+  82  30th 23:04      pa-base-1                 pm       dungeons  done *
+  83   1st 00:07      pa-pos-1                  pmpos    dungeons  done *
+  84   1st 01:10      pa-vsnap-1                pmvs2    dungeons  done *
+  85   1st 02:12      pa-vsnap-2                pmvs2    dungeons  done *
+  86   1st 03:15      pa-pos-2                  pmpos    dungeons  done *
+  87   1st 04:17      pa-base-2                 pm       dungeons  done *
+                      queue16 finished at 05:20 on the 1st. Nothing is
+                      queued. * = over the 3,000 MiB line, see C.13.
                       The user set the 22:00 start.
                       All at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
@@ -496,6 +496,8 @@ WORK BETWEEN RUNS
   20:39   (30th) the user: another session is running, resume in 2
           hours, the VM is free until about 06:00. Stopped queue14 and
           queue15. queue16 waits for 22:40
+  05:20   (1st) queue16 finished: the heap dump (D.19) and six runs
+          (C.13). Both PR docs hold the A/B's numbers. Nothing is queued
 
 
 ================================================================================
@@ -1869,6 +1871,42 @@ C.13 The PR A/Bs of O.4a and of the ObjectMaint copies (runs 79-85)
      at 50% after 20 min; heapowners and heapstat run on it before the
      first measured run starts. It is also the first server start of
      the night, which read 2.2% high this morning (run 70).
+     RESULT (queue16, runs 82-87: pm, pmpos, pmvs2, pmvs2, pmpos, pm):
+                         pm 82, 87       pmpos 83, 86     pmvs2 84, 85
+       cores             3.059  3.075    3.037  3.026     2.878  2.852
+       world update, ms  10.41  10.67    10.50  10.48      9.69   9.64
+       multi-thr. tick   6.01   6.07     5.96   5.93       5.12   5.06
+       Monster_Tick      31.44  31.63    31.12  30.79     25.32  24.67
+       alloc, MB/s       346    346      269    269       342    343
+       collections       1,768  1,766    1,376  1,376     1,746  1,749
+       GC pause, s       91.2   90.6     78.8   78.4      92.7   92.8
+     Against the mean of the two pm runs:
+       pmpos (O.4a)   allocation -22.2%, collections -22.1%, GC pause
+                      -13.5% (mean pause +11.0%), world update -0.5%,
+                      cores -1.2%, multi-threaded tick -1.6%
+       pmvs2 (copies) world update -8.3%, cores -6.6%, multi-threaded
+                      tick -15.7%, Monster_Tick -20.7%, allocation -1.1%;
+                      WaitOnEvent 11.5% and 11.8% of the landblock tick's
+                      samples against 34.4% and 32.9%
+     - O.4A'S TICK GAIN IS NOT CONFIRMED. Run 74's -2.2% in the update
+       does not repeat: -0.5% here, inside the 2.4% between the two pm
+       runs. Its allocation and collection figures repeat to the tenth
+       of a percent. The PR doc claims the garbage and no tick time.
+     - THE COPIES ARE CONFIRMED AGAIN: -8.3%, with the two runs 0.6%
+       apart. Seven runs of the change now (four with two copies, three
+       with three), all between -6.0% and -8.3%.
+     - The baseline drifted the other way this time: run 87 is 2.4%
+       above run 82 in the update (run 73 was 2.4% under run 70).
+     OUTSIDE LOAD: all six windows are over the 3,000 MiB line, by 44 to
+     328 MiB, for 10 to 44 minutes of the 45; outside CPU 0.00 in all of
+     them; MemAvailable at least 3,533 MiB. windowload.py calls that
+     uncertain. It did not act like run 79's: the pm runs made 1,768 and
+     1,766 collections, as clean runs of mb did (1,768-1,780), so the GC
+     did not cut its budget, and the load was the same for all six. Not
+     rerun: the block ended 40 min before the user's 06:00. The PR docs
+     state the 3.0-3.3 GB. A rerun on a quieter VM is the user's call.
+     THE PR DOCS now hold these numbers: PR-one-line-position-fix.md
+     (written again) and PR-objmaint-lock-improvement.md.
      RUN 81 (diag-pm-dungeons): the dump was taken at minute 20 after a
      forced gen2 and is 8,286 MB (diag-pm-dungeons-1.dmp on the host
      share, with heapowners-pm-1.txt and heapstat-pm-1.txt). 72 s to
@@ -2210,6 +2248,14 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-11-30/12-01, the PR A/Bs on master 8c006611f at 50% dungeons (C.13)
+  pa-base-2                   3.075  10.67    31.63    346    39.2   51.3    188
+  pa-pos-2                    3.026  10.48    30.79    269    30.6   57.0    217
+  pa-vsnap-2                  2.852   9.64    24.67    343    38.9   53.1    168
+  pa-vsnap-1                  2.878   9.69    25.32    342    38.8   53.1    190
+  pa-pos-1                    3.037  10.50    31.12    269    30.6   57.3    234
+  pa-base-1                   3.059  10.41    31.44    346    39.3   51.6    221
+  po-base-1 (uncertain)       3.109  11.74    35.26    346    50.7   50.9    928
   2026-11-30, F.1 for reads and new candidates on mb at 50% dungeons (C.12)
   nm3-allseq-1                2.558   8.85    20.95    244    27.6   57.2    193
   nm2-base-3                  3.035  10.38    30.96    346    39.3   50.7    201
