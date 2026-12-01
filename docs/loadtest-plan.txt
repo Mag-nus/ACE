@@ -112,6 +112,13 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
   pnr2     pn + R.2 (pn-r2)
   pnp4     pn + P.4 (pn-p4)
   pnd18    pn + D.18 (pn-d18)
+  pnmom    pn + MEM-1: ObjectMaint's six tables are created on first add
+           (pn-mem-om)
+  pnmem    pn + MEM-2: WorldObject.EnchantmentManager is created on first
+           use, and the two heartbeat checks no longer create it
+           (pn-mem-em)
+  pnmpos   pn + MEM-3: WorldObject's two position tables are created on
+           first use (pn-mem-pos)
 
 
 ================================================================================
@@ -262,6 +269,14 @@ measured window.
   91   1st ~13:08     pn-d18-1                  pnd18    dungeons  queued
   92   1st ~14:10     pn-base-2                 pn       dungeons  queued
                       The user set the 10:00 start. Ends about 15:13.
+  --- queue18: heap of pn and of three memory candidates (C.15) -----------
+  93   1st ~15:13     mem-pn                    pn       dungeons  queued
+  94   1st ~15:38     mem-pnmom                 pnmom    dungeons  queued
+  95   1st ~16:02     mem-pnmem                 pnmem    dungeons  queued
+  96   1st ~16:27     mem-pnmpos                pnmpos   dungeons  queued
+                      diag-short.sh: 20 min, a forced gen2, one heap dump,
+                      heapstat. queue18 waits for queue17's end marker.
+                      Ends about 16:52.
                       The user set the 22:00 start.
                       All at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
@@ -1959,6 +1974,46 @@ C.14 R.2, P.4 and D.18 one at a time on master + the lock PR (runs 88-92)
      per candidate will not be told from that in one pass. So a mirrored
      second pass (pnd18, pnp4, pnr2, pn) is to follow for every candidate
      that is not clearly zero, if the VM is free.
+
+C.15 Three memory candidates from D.19 (runs 93-96)
+     THE USER, 1 December: "Add a test for the five tables in objectmaint,
+     and then a test for enchantment manager, and then if you have time
+     the two position tables."
+     CANDIDATES, each alone on pn:
+       pnmom   MEM-1. ObjectMaint's six tables (the five Dictionary<uint,
+               PhysicsObj> and the DestructionQueue) start as null. A
+               read, a Remove or a Clear on a table that does not exist
+               goes to one of two shared empty dictionaries; each of the
+               seven statements that add creates the table first
+               (`(knownObjects ??= new ...).TryAdd(...)`). Checked by
+               regex that no add is left on the shared ones.
+               ObjectMaint.cs, 27 lines added, 13 removed. The randomized
+               test passes on it.
+       pnmem   MEM-2. WorldObject.EnchantmentManager becomes a property
+               that creates the manager on first use (it was a public
+               field: a mod compiled against the field would break).
+               WorldObject.Heartbeat and Creature.Heartbeat tested
+               EnchantmentManager.HasEnchantments on every object and
+               every equipped item on every heartbeat, which would create
+               them all; they now ask a new WorldObject.HasEnchantments,
+               which answers from the biota's registry while there is no
+               manager. That rests on enchantments being added only
+               through the manager (true of every writer found by grep).
+               3 files, 32 lines added, 4 removed.
+       pnmpos  MEM-3. ephemeralPositions and positionCache start as null.
+               positionCache is still created by the first GetPosition,
+               which stores what it found, so only objects that are never
+               asked for a position save it. 2 files, 24 added, 17
+               removed.
+     All three compile; ACE.Server.Tests is 51 pass, 4 fail on pn-mem-om,
+     as on pn. None has had a smoke run.
+     MEASURE: no A/B. For pn and each candidate: diag-short.sh, the heap
+     after a forced gen2 at minute 20 from one dump, and from heapstat
+     the count and bytes of the type the change is about (1,646,395
+     Dictionary<uint, PhysicsObj>, 327,644 EnchantmentManagerWithCaching,
+     655,288 Dictionary<PositionType, Position> on pm, D.19).
+     NOT MEASURED HERE: tick time. MEM-2 adds a test on every heartbeat
+     and MEM-1 a null test on every table read; neither should show.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
