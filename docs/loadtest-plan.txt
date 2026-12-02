@@ -122,6 +122,25 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
   pnal     pn + one Animation per animation id + the monster tick list
            reuses its node, the two small cuts of mball2 (pn-al)
   pnx1     pn + R.2 + MEM-1 + MEM-3 + pnal's two (pn-x1)
+  pq       the baseline of the design with clients (C.18): Claude1
+           7a1b16221 + ace-networking-bugs 230b4a0d4 + LoadTest + the
+           harness patch + /teletoolthoi as on the user's TeleToOlthoi
+           branch (cdb998c5d: one query for the spawn points, from 11:29
+           on 2 December; run 107 had the version that reads every
+           weenie) (pq-src)
+  pqsb     pq + a character's spell book is a SortedList, 8 B a spell
+           (D.20 e, perf-managers.txt P.14) (pq-spell)
+  pqpp     pq + a PartArray makes its parts once, from the setup's part
+           ids (D.20 j, perf-physics.txt S.8) (pq-parts)
+  pqrw     pq + a context does not track the spell book's rows, and
+           BiotaUpdater writes their changes (D.20 c, perf-database.txt
+           Q.13) (pq-rows)
+  pqm3     pq + pqsb's, pqpp's and pqrw's changes: the next base if all
+           three hold in queue22 (pq-m3)
+  pqtr     pq + a pooled transition keeps its spheres and positions,
+           and BSPTree adjusts working copies the path keeps (D.21)
+           (pq-tr)
+  pqm3tr   pqm3 + pqtr's change (pq-m3-tr)
 
 
 ================================================================================
@@ -308,6 +327,18 @@ measured window.
                       all at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
                       user manages what else runs on the VM (29th).
+  --- queue22 (C.20): starts at 13:30 on the 2nd, the user's time --------
+  108  -              q22-base-1                pq       dungeons  ready
+  109  -              q22-sb-1                  pqsb     dungeons  ready
+  110  -              q22-pp-1                  pqpp     dungeons  ready
+  111  -              q22-rw-1                  pqrw     dungeons  ready
+  112  -              q22-rw-2                  pqrw     dungeons  ready
+  113  -              q22-pp-2                  pqpp     dungeons  ready
+  114  -              q22-sb-2                  pqsb     dungeons  ready
+  115  -              q22-base-2                pq       dungeons  ready
+                      Runs 108-115: 500 clients and `/loadtest on 20
+                      dungeons`, 4 world threads. 108-111 end with a
+                      heap dump.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -2540,6 +2571,82 @@ C.19 The first baseline with clients (run 107) and the plan from it
      OPEN FOR THE CLIENT'S SESSION: every account logs 19 "/config ...
      didn't take".
 
+C.20 queue22: two baselines at 20% and the first three memory candidates
+     (2 December; started at 12:14 to wait for 13:30, the user's time:
+     "The queue should start at 1:30 pm.")
+     THE RUNS, each 500 clients (Two Hander) + `/loadtest on 20
+     dungeons`, 4 world threads, 25 min warm-up, 45 min window:
+       108 q22-base-1  pq    + dump
+       109 q22-sb-1    pqsb  + dump   characters' spell books (D.20 e)
+       110 q22-pp-1    pqpp  + dump   parts made once (D.20 j)
+       111 q22-rw-1    pqrw  + dump   spell rows not tracked (D.20 c)
+       112 q22-rw-2    pqrw
+       113 q22-pp-2    pqpp
+       114 q22-sb-2    pqsb
+       115 q22-base-2  pq
+     The two runs of each build are equally far from the middle of the
+     queue, so a drift over the night cancels. About 75 min a run, 10
+     hours in all: to about 23:30.
+     pqrw was added at 12:25, before the start, when its checks had
+     passed (the user at 12:13: "You can look at the tracked spell rows
+     of online players").
+     WHAT IT ANSWERS:
+     1. What 20% costs on 16 GB: the update (wanted: 10-15 ms; C.19
+        expects about 7.8), the peak RSS, the least MemAvailable, and
+        whether a blocking gen2 happens.
+     2. How far two runs of one build are apart with clients.
+     3. Each candidate: the counts of its types in the dump, the live
+        heap, the window's peak RSS and gen2 size, and that the update,
+        the cores and the pauses do not get worse.
+        - pqsb: the Dictionary<int, float> entry arrays of 20-100 KB go,
+          and int and float arrays of about 15 KB come.
+        - pqpp: PhysicsPart halves.
+        - pqrw: InternalEntityEntry falls from 2.4 million to about
+          0.5 million, and the allocation rate falls with the saves.
+     4. The new base dump: the weenie cache once (43,866), and who holds
+        the creatures and corpses that are nowhere (D.20's census).
+     5. The save of a character's biota in pqsb and pqrw: the
+        characters' spell rows in the database are counted before the
+        queue and after every run (scripts/spellcount.sh). Before: 4,488
+        characters, 16,420,696 rows, the spell ids sum to
+        43,057,484,688. The clients learn no spell, so it must stay.
+        THE GUARD: matrixc.sh stops the queue after a run that leaves
+        more than 1,000 rows fewer than before the queue.
+     HOW: scripts/queue22.sh (START=<hh:mm> to wait for a time) runs
+     scripts/plan-q22.txt through matrixc.sh. That is matrix.sh with
+     runc.sh and, after a run with a dump, the census (about 20 s,
+     between two runs). gcwatch.sh records every window's GCs.
+     THE CLIENTS' SCRIPT changed since run 107: the user's loadtest.lua
+     of 2 December 11:37 attacks a creature up to 4 m away (it was 2 m).
+     queue22.sh copies the user's file when it starts and logs its md5
+     (614d5e8d at 12:14), and runc.sh writes the md5 into run.txt.
+     Kills, and with them corpses, loot and memory, may differ from run
+     107 for that reason alone.
+     NOT DONE BEFORE IT: no server was started with pqsb, pqpp or pqrw.
+     All three pass the solution's tests and their rigs (D.20 c, e, j);
+     their first start is runs 109, 110 and 111.
+     AFTER IT (to be built during the queues, builds only in warm-ups;
+     none of it is written yet, so the times are run time only). A
+     queue of three candidates is base, X, Y, Z, Z, Y, X, base: 8 runs,
+     10 hours.
+       queue22  this one                          10 h    to ~23:30, 2nd
+       queue23  the three together as the new
+                base (pqm3, built), the physics
+                allocation cut (D.21, pqm3tr,
+                built), one Setup for each setup
+                id (D.20 j), one more that is
+                ready by then                     10 h    to ~09:30, 3rd
+       queue24  the three that players bring: the
+                enchantment queries, the biota
+                saves, the send path              10 h    to ~19:30, 3rd
+       queue25  all that held, together, against
+                the base: base, all, all, base     5 h    to ~00:30, 4th
+     35 hours of runs in the user's 72 (to 13:30 on the 5th). The rest
+     is for reruns of uncertain runs, for a candidate that takes longer
+     to write than the queue before it takes to run, and for what the
+     new dumps show. A candidate that fails its check before a run
+     leaves its queue shorter.
+
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
      cores: world update 25.1 ms against a 16.7 ms budget. (S.1)
@@ -2904,11 +3011,13 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
         keeps its loot until it rots: 26,274 corpses are about 26
         minutes of kills. A looted corpse rots in 15 s
         (Corpse.EmptyDecayTime).
-     2. EVERY ONE OF THEM IS A FULL OBJECT: a biota with its own copy of
-        the weenie's property tables, a PhysicsObj (159,874), a PartArray
-        and 14.5 PhysicsPart each (2.31 million, with their Positions),
-        an ObjectMaint, an EnchantmentManager, locks. D.19 put an object
-        at 15.7 KB.
+     2. WHAT AN OBJECT IS MADE OF (corrected by the census below: this
+        item said every object has a PhysicsObj, which is wrong). Every
+        object has a biota with its own copy of the weenie's property
+        tables, an EnchantmentManager and locks. Only an object in the
+        world has a PhysicsObj with its PartArray, parts and ObjectMaint:
+        62,936 of the 203,180. An item in a corpse, a pack or a hand has
+        none. D.19 put an object at 15.7 KB.
      3. THE SAME OBJECTS MAKE THE 3.3 GB OF FREE SPACE. A corpse and its
         loot live for minutes, so they are promoted to gen2 and die
         there. The gen2 collections are background ones (8 in the
@@ -2920,29 +3029,294 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
         for every cached biota (players 31 min, others 11 min, both
         settings), and the context tracks every row: 2,400,811 entries,
         1,838,261 of them spell-book rows. These characters know about
-        3,700 spells each, which a real character does not.
-     5. THE HARNESS adds about 0.2 GB: /teletoolthoi calls
+        3,700 spells each, as FrostfACE's do (perf-managers.txt P.14,
+        perf-database.txt Q.13).
+     5. THE HARNESS added about 0.2 GB in this run: /teletoolthoi called
         GetAllWeenies, which builds every weenie anew and puts it in the
         cache, while the objects made before keep the old ones. 87,732
-        Weenie models are live, against 43,866 in run 93.
-     WHAT COULD BE DONE, code first (none is built or measured; each
-     needs its readers checked before it is touched):
-     a. Contained items without physics. An item in a corpse or a pack
-        is in no cell. About 104,000 of the 159,874 PhysicsObj are such
-        items: with parts and positions about 2.4 KB each, 250 MB live,
-        and as much again in everything that is promoted and dies.
-     b. Share the weenie's property tables until an object changes one:
-        the largest group, and most of the buckets. A large change
-        (perf-entity-shared.txt).
-     c. Spell books outside the tracked biota, or not tracked: 0.5 GB
-        here, less with real characters.
-     d. The small per-object ones: position tables (MEM-3, 30 MB at
-        329,000 objects), EnchantmentManager, the locks.
+        Weenie models are live, against 43,866 in run 93. Changed since
+        (the user's TeleToOlthoi cdb998c5d, in pq from 11:29): the
+        command asks for the olthoi spawn points with one query. On the
+        world database it returns the same 7,668 points in 1.1 s where
+        the old way took 20.7 s. The next dump has to show the 43,866.
+     THE CENSUS (2 December; tools/heapcensus on the same dump, 18 s;
+     census-c5-base-5.txt and typestat-c5-base-5.txt are beside the
+     dump). It follows each world object to what holds it.
+       where                       objects  PhysicsObj  physics parts
+       in a corpse                 101,361           0              0
+       in a player's packs          26,131           0              0
+       wielded by a creature         6,696           0              0
+       wielded by a player           2,425           0              0
+       in a creature's inventory     1,388           0              0
+       in another container          1,871           0              0
+       wielded by a vendor             242           0              0
+       on a landblock               57,158      57,158        942,891
+       nowhere (no landblock, no
+         holder)                     5,908       5,778         78,355
+     On a landblock: 24,753 corpses with 567,016 parts, 15,159 creatures
+     with 316,726, 3,594 doors, 500 players. Nowhere: 1,785 creatures,
+     1,521 corpses and 2,225 spell projectiles that something still
+     refers to after they left the world. Who holds them is not looked
+     at yet.
+     The other 96,938 PhysicsObj belong to no world object and have 1.4
+     parts each. Not traced: the code makes such objects for a
+     landblock's static objects, buildings and scenery.
+     Biotas by what the object is. MB is everything reached from the
+     biota, strings included; data shared with the weenie is counted to
+     the weenie.
+       what                     biotas    MB   B each  largest part
+       weenie cache             87,732   396    4,732  emotes 162
+       item that is held       142,716   331    2,432  PropertiesInt 100
+       offline character         3,988   361   94,938  spell book 308
+       creature                 17,029    84    5,193  floats 19
+       corpse                   26,274    77    3,053  PropertiesInt 15
+       other, on a landblock    16,661    32    2,007
+       online character            500    48  100,993  spell book 39
+     The weenie cache is every weenie twice (item 5). Once is 43,866
+     weenies and about 198 MB. It holds them all because
+     WorldDatabasePrecaching is true in the test's Config.js (the
+     default is false). THE USER, 2 December: most servers run with it
+     set to true. It stays.
+     The dump also holds what was allocated after the forced collection
+     and is already dead: 1.58 of the 2.14 million Sphere objects have
+     nothing that refers to them. The totals of short-lived types
+     overstate what is live.
+     THE CANDIDATES NOW. "Built" means a scratch branch and a test
+     build. None is measured under load yet (C.20).
+     a. RETRACTED: contained items without physics. They have none (the
+        census). The 104,000 PhysicsObj this item counted to them are
+        the static ones and the corpses.
+     b. Share the weenie's property tables until an object changes one.
+        Not built. A large change (perf-entity-shared.txt). The held
+        items' tables are 331 MB, and 71% of those items are in corpses
+        that these clients never loot.
+     c. THE SPELL BOOK'S ROWS ARE TRACKED BY THE CACHED CONTEXT
+        (perf-database.txt Q.13). BUILT: branch pq-rows, build pqrw.
+        The user, 2 December: "You can look at the tracked spell rows
+        of online players." The context and its saves of changed
+        properties only stay as they are (k).
+        THE CHANGE, 4 files, 97 lines added, 24 removed:
+        - ShardDbContextPartial.cs (new): the two navigations between
+          Biota and BiotaPropertiesSpellBook are left out of the EF
+          model. The foreign key stays. The table's key is (object id,
+          spell), so a row can be written without having been read.
+        - ShardDatabase.GetBiota reads the rows without tracking. They
+          still fill Biota.BiotaPropertiesSpellBook, so the converters
+          and the populated-collections flag see them as before.
+        - BiotaUpdater compares the two books and tells the context
+          which rows to insert, update and delete.
+        - A new biota's rows are added by hand in both SaveBiota, and
+          DoSaveBiota detaches the rows a save wrote.
+        RIG (/home/user/ace-rows/rig, on pq and on pqrw, against the
+        shard database):
+        - the model: the same three columns, key and foreign key
+          (cascade, required); no navigation; Biota has 24 where it had
+          25.
+        - read only, 20 real characters through the caching layer (19
+          of them with 3,662 spells): a cached character keeps 341,560 B
+          where it kept 1,710,671. The context of one tracks 163
+          entries where it tracked 3,825. Loading one takes 30 ms where
+          it took 54.
+        - the updater and DetectChanges on an unchanged character, which
+          is what most saves are: 1.39 ms and 132,648 B allocated,
+          where it took 5.80 ms and 1,836,032 B.
+        - writes, on one scratch biota made for it and removed again
+          (0x81047D6F, 3,700 spells), through
+          ShardDatabaseWithCaching.SaveBiota: new biota; cached save
+          with one spell added, one removed, one probability and one int
+          changed; nothing changed; the removed one back; a caching
+          layer that never saw the biota; read back with and without
+          the cache; every spell removed, then five again; retention 0;
+          RemoveBiota. After each step the rows in the database are the
+          book. Every check passes on both builds, and the characters'
+          rows are as before (16,420,696).
+        EXPECTED under load: 500 x 1.37 MB = 0.68 GB less, and less
+        allocation from the saves.
+        NOT CHECKED: a save that fails twice and is tried again at the
+        next save (the context keeps what it could not write, as
+        before); the offline tools (BiotaGuidConsolidator), which go
+        through GetBiota and SaveBiota; a Harmony mod or a query that
+        uses the navigation (Include, or Biota.BiotaPropertiesSpellBook
+        inside a LINQ query) would now throw.
+     d. The small per-object ones, not built on this base: position
+        tables (MEM-3, 30 MB at 329,000 objects), EnchantmentManager
+        (240 B an object, 49 MB), the empty enchantment registry list
+        every biota gets (14 MB), the locks.
+     e. CHARACTERS' SPELL BOOKS. BUILT: branch pq-spell, build pqsb.
+        This is perf-managers.txt P.14: on FrostfACE the spell books are
+        2.49 GB, 40% of the live heap. Here: 4,488 books, 347 MB, 77 KB
+        each. PlayerManager keeps every character's biota, online or
+        not, and a login builds the Player from it.
+        THE CHANGE: BiotaConverter gives a character
+        (ObjectGuid.IsPlayer) a SortedList<int, float> where it gave a
+        Dictionary. 6 lines in one file.
+        - CHECKED: every use of PropertiesSpellBook goes through
+          IDictionary and nothing casts it. Nothing reads a character's
+          spells in the order they are held: the client gets them
+          through a SortedDictionary with SpellComparer, and the save
+          looks each one up. A monster's are read in order
+          (Monster_Magic.TryRollSpell takes the first that rolls), so
+          every other object keeps its Dictionary and its order.
+        - RIG (/home/user/ace-spell/rig, on pq and on pqsb): a book of
+          3,700 spells keeps 29,712 B where it kept 81,112. The
+          functions the server uses (SpellIsKnown, GetOrAddKnownSpell,
+          TryRemoveKnownSpell, CloneSpells, the three lists,
+          GetMatchingSpells) and the way back to database rows give the
+          same answers. Another object's book is the Dictionary in row
+          order, as before. A lookup takes 27 ns where it took 11;
+          converting a character at start takes about 50 us more.
+        - EXPECTED under load: 4,488 books of 77 KB become about 29 KB,
+          215 MB less. On a shard like FrostfACE about 1.5 GB less
+          (from P.14's numbers; not measured).
+        - NOT CHECKED: the save of a changed book against the database
+          (BiotaUpdater); queue22 counts the spell rows around every
+          run. A Harmony mod that casts the book to Dictionary would
+          break.
+        - A full book that gets one more spell doubles its two arrays:
+          64 KB at 3,700 spells. The Dictionary went to 168 KB.
+        - NOT DONE: no spell book at all for an offline character (P.14
+          b). Saving a biota without its book deletes its spell rows.
+     f. DEFERRED by the user: loot made when a corpse is opened. It
+        "can mess up rare generation on kill and the announcement of
+        the rare. Sometimes players just kill and only loot corpses
+        that generate rares."
+     g. RETRACTED: a creature's inventory treasure made at its death.
+        GenerateInventoryTreasure only acts for a weenie with an
+        InventoryTreasureType, and its comment says 5 weenies have one.
+        What a living creature holds is what it wields and its
+        ammunition: 8,084 objects, 4% of all. The loot is already made
+        at death (Creature_Death.GenerateTreasure).
+     h. RETRACTED: collections a biota copies and never changes.
+        WeenieConverter already gives a world object the weenie's own
+        create list, emotes, event filter, generators and body parts
+        (referenceWeenieCollectionsForCommonProperties). The 110 MB of
+        emote actions are the weenie cache, doubled in this run. Only a
+        character's biota, loaded from the shard, has its own emotes
+        and body parts: 3.1 KB each, 12.5 MB here.
+     i. THE GUID RECYCLE QUEUE. DROPPED by the user, 2 December ("you
+        can drop 5"): small on a real shard.
+        Here: 3,125,120 entries in an array of 4,194,304 (64 MB) 72
+        minutes after the start. That is 720 GUIDs a second, each kept
+        6 hours at 16 B. FrostfACE had 560,470 waiting at 69 hours (an
+        array of 17 MB) and 138,674 at 2 hours. Four bytes a GUID (the
+        time kept once a second, not once a GUID) would save 48 MB
+        here and 13 MB there. Six hours of this load would hold 16
+        million (268 MB).
+     j. A PARTARRAY'S PARTS ARE MADE TWICE. BUILT: branch pq-parts,
+        build pqpp. Setup's constructor makes a PhysicsPart for every
+        part id, and PartArray.InitParts makes a second one from each
+        and uses that. Nothing else reads Setup.Parts. In the dump
+        1,156,367 of the 2,312,796 PhysicsPart have a PhysicsObj and
+        the others have none: 83 MB, and a list of them in each of
+        159,905 Setups.
+        THE CHANGE: Setup makes no parts for a setup from the dat, and
+        InitParts makes each part from its id. A simple setup (one
+        mesh) still carries its one part, and a particle setup's parts
+        stay null. 2 files, 8 lines added, 5 removed.
+        - RIG (/home/user/ace-parts/rig, on pq and on pqpp): every setup
+          in the portal dat (5,935) and every 7th mesh (2,189), each as
+          a dynamic and as a static object: 16,246 objects, 50,296
+          parts. Each part's mesh, scale, position, owner and index,
+          before and after a scale and an UpdateParts, and the object's
+          radius, height and sphere counts are the same in both builds.
+          Two objects throw the same exception in both.
+        - ONE OBJECT, kept and allocated when it is made: the human
+          setup (34 parts) 9,200 -> 6,184 B kept and 11,456 -> 6,232 B
+          allocated; 81 parts 18,992 -> 12,080 B kept; 1 part 2,000 ->
+          1,840 B kept.
+        - EXPECTED under load: about 100 MB less.
+        - Before, a part shared its Position object with the setup's
+          copy of the part. Now it has its own.
+        - NOT LOOKED AT YET: one Setup for each setup id, as #4577 did
+          for Animation. 159,905 Setups with their sphere lists are
+          about 60 MB. It needs every reader of a Setup's spheres
+          checked.
+     k. BY DESIGN, not a finding: the cached contexts. The user: "we
+        keep the context until the biota is no longer valid. This makes
+        the saving much quicker and only the properties changed are
+        saved vs having to pull the entire object from the db, diff it,
+        and save. Without the context cache, the db read/write pressure
+        goes up a lot. Some servers do disable the non player biota
+        cache." Do not propose it again.
      NOT CODE: compacting gen2 more often (GCConserveMemory) would give
-     back much of the 3.3 GB at the price of blocking collections; the
+     back much of the 3.3 GB at the price of blocking collections. The
      user's rule puts GC settings after the code, judged on the worst
-     pause. And two things about the test itself: the characters never
-     loot, and they know every spell.
+     pause.
+     ABOUT THE TEST (the user, 2 December): the clients do not loot for
+     now, and a character that knows every spell is common. Both stay.
+     HOW TO MEASURE ONE: a full run that ends with forcegc2 and a dump.
+     Compare the counts of the types the change is about with the
+     baseline's dump (matrixc.sh writes each dump's census and type
+     totals), and the window's peak RSS and gen2 size.
+
+D.21 The physics allocations that still lead, and the first cut (2
+     December, before queue22; built, not measured under load)
+     RUN 107's ALLOCATION TRACE by call site (alloc-report.txt in the run
+     folder; % of allocated bytes, 132 MB/s in the 30 s):
+       BSPTree.find_collisions    Sphere 5.57, Position 1.51
+       Transition.Reset           Position 4.81, Sphere 1.08
+       Transition.TransitionalInsert   Sphere 3.74
+       Creature.Movement          4.7 in all: the position update's
+                                  bytes, PositionPack, stream, writer
+       GetEnchantmentsTopLayer    about 4.3 in all (LINQ)
+       ShardDatabase.DoSaveBiota  about 3.9 in all (pqrw takes most)
+       SpherePath's caches        CacheGlobalCurrCenter 2.06,
+                                  CacheGlobalSphere 1.94
+       PhysicsObj.transition      Sphere 1.94, Position 1.57
+       PhysicsObj.enter_cell_server    2.9 in all
+       ObjectMaint.GetVisibleObjects   PhysicsObj[] 2.76
+       CylSphere.IntersectsSphere      CylSphere 2.37
+       NetworkSession.SendBundle and
+         CreateServerFragment     about 4 in all
+     A RIG FOR PHYSICS CHANGES (/home/user/ace-phys/rig). It puts 560 real
+     world objects at creatures' indoor spawn points (the 8 landblocks
+     with the most, from the world database; real dat geometry), made and
+     placed as Landblock.AddWorldObjectInternal does it. Then it moves
+     each one by a scripted random step, through PhysicsObj.transition
+     and SetPositionInternal as UpdateObjectInternal does, and writes
+     what every move ended as: position, cell, contact plane, transient
+     state, velocity, shadow count. Two builds give the same file or they
+     do not. The same build twice gives the same file. It also counts the
+     bytes a move allocates, in the second half of the rounds (the first
+     rounds run unoptimised code, which allocates more).
+     LIMITS OF THE RIG: the objects are GenericObject, not Creature; no
+     MoveToManager, no animation, no players, indoor cells only.
+     THE CUT (branch pq-tr, builds pqtr and pqm3tr; 3 files, 114 lines
+     added, 30 removed). #4561 pooled the Transition but its Reset made
+     the three positions and every sphere anew. Now:
+     - Reset keeps CurPos, CheckPos and BackupCheckPos, and resets them.
+       CHECKED: nothing outside the path keeps a reference to one. They
+       are only assigned copies, except CurPos = CheckPos in
+       ValidatePlacement; when the two are one object, CurPos gets its
+       own again (in Reset and in InitPath).
+     - The spheres of the five lists go to a spare stack in Reset and
+       come back from it. The lists are still emptied, so their counts
+       mean what they meant (GfxObj.cs:77 walks one whole list).
+     - WalkableCheckPos, WalkablePos and CheckWalkables' half-radius
+       copy are kept objects that are copied into.
+     - BSPTree's six `new Sphere(...)` copies are working copies that
+       the path keeps, one slot for each place. CHECKED: none of the six
+       places runs a nested transition while it uses its copy, and no
+       callee keeps the sphere.
+     RIG, 1,120,000 moves (183,858 of them change cell), pq against pqtr
+     and pqm3 against pqm3tr: the files are identical. A move allocates
+     615 B where it allocated 1,560 (859 B with the first two points
+     only). The solution's tests are as on the base.
+     EXPECTED under load: the sites above that it covers are about 22%
+     of run 107's allocation (find_collisions, Reset, TransitionalInsert,
+     the two caches, transition). Not measured.
+     NOT DONE: CylSphere.IntersectsSphere's copy (a nested transition can
+     run while it is in use, so one kept copy is not enough);
+     enter_cell_server and GetVisibleObjects (the visibility lists).
+     ALSO FOUND, not followed yet: the creatures and corpses that are
+     nowhere (D.20's census). What refers to them
+     (census-refs-c5-base-5.txt): their own managers, and from outside
+     LinkedListNode<Creature> (1,619 of the 1,785 creatures),
+     LinkedListNode<WorldObject> (968 creatures, 926 corpses), action
+     queue tuples, closures, Creature[] arrays, GeneratorProfile (92).
+     Whether they are reachable or only not collected yet is not known:
+     the dump was taken 23 s after the forced collection, and 23 s of
+     kills are about 600.
 
 
 ================================================================================

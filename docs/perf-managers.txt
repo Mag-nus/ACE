@@ -385,15 +385,26 @@ P.14 Every character's full biota stays in memory for the life of the
      FIX OPTIONS (neither implemented nor measured):
        (a) A compact spellbook. Biota.PropertiesSpellBook is declared as
            IDictionary<int, float> (ACE.Entity/Models/Biota.cs:30), and
-           nothing in the tree casts it to Dictionary. So a custom
-           IDictionary backed by sorted parallel int[] and float[] arrays
-           (8 B per spell, ~32 KB for 4,000) fits the declared type.
-           GetOrAddKnownSpell defaults the probability to 2.0
-           (BiotaExtensions.cs:611), so a sorted int[] plus a small table of
-           other values would be ~16 KB. This is contained, but about 50
-           lines in ACE.Server and ACE.Entity use PropertiesSpellBook, and
-           whether any relies on Dictionary behaviour (enumeration order,
-           cheap insert and remove) was not checked.
+           every use in the tree goes through that interface (checked
+           2026-12-02; nothing casts it to Dictionary).
+           BUILT as scratch branch pq-spell, not measured under load
+           (loadtest-plan.txt D.20 e, C.20): BiotaConverter gives a
+           character (ObjectGuid.IsPlayer) a SortedList<int, float>, 8 B
+           per spell. In a rig a 3,700-spell book keeps 29.7 KB where it
+           kept 81.1 KB, and the spell functions of BiotaExtensions give
+           the same answers. From the numbers above that is ~1.5 GB less
+           on this shard.
+           Only characters get it. A monster rolls its spells in the order
+           they are held (Monster_Magic.cs:78), and a SortedList would
+           change that order. Nothing reads a character's spells in order:
+           the client gets them through a SortedDictionary
+           (GameEventPlayerDescription.cs:327).
+           A lookup takes 27 ns where it took 11. A full book that gets one
+           more spell doubles its arrays (64 KB at 3,700 spells).
+           SMALLER STILL (not built): GetOrAddKnownSpell defaults the
+           probability to 2.0 (BiotaExtensions.cs:611), so a sorted int[]
+           plus a small table of other values would be ~16 KB. It needs a
+           class of its own.
        (b) Do not keep spellbooks for offline characters. This saves more but
            is not a simple change, because of three couplings:
            - Saving a biota whose PropertiesSpellBook is null DELETES all of

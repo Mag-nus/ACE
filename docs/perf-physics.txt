@@ -3492,6 +3492,34 @@ S.7  [HIGH memory] Nearly half the live heap on the dungeon load is copies
      show the saving next to the run-to-run spread in loaded landblocks
      (loadtest-plan.txt C.6).
 
+S.8  [MEDIUM memory] A PartArray's parts are made twice, and both copies are
+     kept
+     Setup.cs:60-62; PartArray.cs:318-349; PhysicsPart.cs:108-123
+     [MEASURED - heap dump of a load with 500 clients, and a rig]
+     Setup's constructor makes a PhysicsPart for every part id of the setup.
+     PartArray.InitParts then makes a second PhysicsPart from each one
+     (MakePhysicsPart(template)) and uses that. A Setup is built for one
+     PartArray and lives as long as it does, so its copies stay. Nothing
+     else reads Setup.Parts.
+     MEASURED (loadtest-plan.txt D.20 j, run 107's dump): 2,312,796
+     PhysicsPart, of which 1,156,367 have a PhysicsObj. The others are the
+     copies: 83 MB, plus a list of them in each of 159,905 Setups. Making an
+     object allocates nearly twice what it needs: a human setup (34 parts)
+     allocates 11,456 B and keeps 9,200 B.
+     FIX (built as scratch branch pq-parts; not measured under load): Setup
+     makes no parts for a setup from the dat, and InitParts makes each part
+     from its id. A simple setup (one mesh) still carries its one part, and
+     a particle setup's parts stay null. With it the human setup allocates
+     6,232 B and keeps 6,184 B. A rig built every setup in the portal dat
+     and every 7th mesh with both builds, 16,246 objects: each part's mesh,
+     scale, position, owner and index are the same, before and after a scale
+     and an UpdateParts.
+     ALSO: without the fix a part shares its Position object with the
+     Setup's copy of the part.
+     NOT CHECKED: one Setup for each setup id, shared by every object that
+     uses it (159,905 Setups with their sphere lists, about 60 MB). It needs
+     every reader of a Setup's spheres checked first.
+
 
 ================================================================================
 END OF REPORT

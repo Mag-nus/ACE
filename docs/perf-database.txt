@@ -297,12 +297,31 @@ Q.13 The biota cache keeps each online player's spellbook rows change-
      EF DetectChanges, and the ToDictionary at BiotaUpdater.cs:141) measured
      0.018 cores in the 1-minute production CPU trace.
 
-     FIX OPTION (not implemented): keep spellbook rows out of the cached
-     graph, and write spellbook changes as explicit inserts and deletes by
-     (object_Id, spell), since spellbooks change rarely. This touches the
-     D.0f invariant, so check every SaveBiota path first. A shorter
-     ShardPlayerBiotaCacheTime does not help online players, because their
-     saves keep the entry alive.
+     FIX (built as scratch branch pq-rows, 2026-12-02; not measured under
+     load: loadtest-plan.txt D.20 c, C.20): the context does not track the
+     spellbook rows.
+       - The two navigations between Biota and BiotaPropertiesSpellBook are
+         left out of the EF model (a new ShardDbContextPartial.cs). The
+         foreign key stays. The table's key is (object_Id, spell), so a row
+         can be written without having been read.
+       - GetBiota reads the rows without tracking. They still fill
+         Biota.BiotaPropertiesSpellBook for the converters.
+       - BiotaUpdater compares the two books and tells the context which
+         rows to insert, update and delete. A new biota's rows are added by
+         hand, and DoSaveBiota detaches the rows a save wrote.
+     The cached context and its saves of changed properties only stay
+     (D.0f is untouched).
+     MEASURED in a rig against the shard database, 20 characters of 3,662
+     spells through the caching layer: a cached character keeps 342 KB
+     where it kept 1,711 KB, and its context tracks 163 entries where it
+     tracked 3,825. Saving an unchanged character (the updater and
+     DetectChanges) takes 1.39 ms and allocates 133 KB, where it took 5.80
+     ms and 1,836 KB. Adds, removes and changed probabilities were written
+     and read back on a scratch biota through SaveBiota, cached and not.
+     NOT CHECKED: a save that fails twice and is retried; the offline tools;
+     code outside the tree that uses the navigation in a query.
+     A shorter ShardPlayerBiotaCacheTime does not help online players,
+     because their saves keep the entry alive.
 
 
 ================================================================================
