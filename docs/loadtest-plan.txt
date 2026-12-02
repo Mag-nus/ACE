@@ -300,7 +300,12 @@ measured window.
                       queue21 finished at 05:17 on the 2nd. Result: C.17.
                       + = one gen0 collection paused 13.3 s, see C.17.
                       The user set the 22:00 start.
-                      All at `/loadtest on 50 dungeons`: 859 landblocks.
+  --- the design with clients (C.18): the first baseline (C.19) ----------
+  107  2nd 09:57      c5-base-5                 pq       dungeons  done
+                      Run 107: 500 clients and `/loadtest on 15
+                      dungeons`, 4 world threads. Runs 51-106: no
+                      clients, 8 world threads,
+                      all at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
                       user manages what else runs on the VM (29th).
 
@@ -589,6 +594,32 @@ WORK BETWEEN RUNS
           update, -8.2% cores. Run 101 has one gen0 collection with a
           13.3 s pause, cause not found. The three PRs are open upstream:
           #4574 (networking), #4575 (R.2), #4576 (MEM-1). Nothing is
+          queued
+  08:20   (2nd) the user changed the test design (C.18): 1,000 clients
+          of Mag-ACClient-cli running loadtest.lua, plus enough /loadtest
+          landblocks for a 10-15 ms world update; baseline Claude1 +
+          ace-networking-bugs. Built pq. Smoke tests on the user's word:
+          20 clients at 08:34, all 1,000 at 08:44-08:57. Both connected
+          every client with no error on either side. Server and clients
+          stopped. Nothing is running or queued
+  09:05   (2nd) the user: MaximumAllowedSessions 3000, LandblockPreloading
+          on (I also switched on the Hebian-To entry, the one ACE's
+          example preloads: with none on, the setting loads nothing),
+          both thread multipliers 0.6 (4 world and 4 database threads on
+          8 vCPUs). Changed in builds/base/Config.js and builds/pq
+  09:20   (2nd) the user: newest client, 500 clients, a 45 min baseline
+          with traces and a dump. Two starts, both stopped in the
+          warm-up (C.18): c5-base-1 after 3 min, because the clients
+          entered as their Missile characters; c5-base-2 after 10 min on
+          the user's "stop", who is fixing the client's choice of
+          character. Nothing is running or queued
+  09:57   (2nd) run 107 (c5-base-5), the first baseline with clients, on
+          the user's word: 500 Two Hander characters (the accounts
+          file's place 2) and 15% of the dungeons. Two starts before it
+          were stopped in their first minutes over the character (c5-
+          base-3: I took Two Hander for wrong; c5-base-4: Heavy, which
+          was). Finished 11:12 with both traces, the GC trace and a heap
+          dump. Result and the plan from it: C.19. Nothing is running or
           queued
 
 
@@ -2336,6 +2367,179 @@ C.17 MEM-1's tick time for its PR, then the allocation cuts and the
      and with it MEM-1's A/B again, if a pair without a stall is wanted
      for #4576.
 
+C.18 The new test design: 1,000 clients and /loadtest (2 December)
+     THE USER, 2 December: "Your new load tests should include 1000
+     clients running the load test scripts (accounts-test1.txt already
+     has this setup), as well as enough loadtest landblock % to hit at
+     least 10-15 ms world tick time. Your new baseline should be claude1
+     + ace-networking-bugs." Connect interval 0.5 s.
+     WHY IT MATTERS: every run so far had no players, so Player_Tick,
+     networking, broadcasts and the player-only ObjectMaint tables were
+     never under load.
+     THE PARTS:
+     - Client: ../Mag-ACClient's headless client. Built from a copy of
+       its working tree on the VM's disk (/home/user/mag-cli/src), run
+       from /home/user/mag-cli/run by /home/user/mag-cli/
+       start-clients.sh <count> <delay> <host:port> <log>. The accounts
+       file stays on the share and is read there (it holds a password).
+       Each account's line names its character and loadtest.lua.
+     - Server: build pq = Claude1 7a1b16221 + ace-networking-bugs
+       230b4a0d4 + LoadTest harness + /teletoolthoi from the user's
+       TeleToOlthoi branch (the script's move command; on the user's
+       word it is part of the harness). Branch pq-src of the scratch
+       clone. scripts/start-server.sh <build> <run dir> starts one;
+       scripts/clitest-monitor.sh logs a status line every 20 s and
+       stops everything under 1,200 MiB of available memory.
+     SMOKE TEST 1 (08:34, 20 clients, before /teletoolthoi was in): all
+     20 logged in, entered the world and started the script; the script
+     warned that the server did not move the character.
+     SMOKE TEST 2 (08:44-08:57, 1,000 clients, runs/20261202-0844-
+     clitest1000): all 1,000 connected in 8 min 20 s; no connection
+     closed, none logged in again, no error line on either side; the
+     server reported 1,000 players online. /teletoolthoi moved 999 of
+     them. On /quit all 1,000 logged out and the client exited with 0.
+     WHAT THAT LOAD IS, 2.5 min after the last login: 139 landblocks (97
+     dungeons) in 99 groups, 9,340 creatures; world update 2.8 ms (max
+     45); server 1.1 cores and 7.9 GB RSS, still rising; the client
+     process 0.27 cores and 538 MiB. So the players alone are far under
+     the 10-15 ms target and /loadtest has to add the rest.
+     OPEN:
+     - Memory. The server held 7.9 GB with the players alone, and the
+       old 50% dungeon load peaked at 8.7 GB on its own. The VM has 16
+       GB. The /loadtest share has to be found by trying, with the
+       monitor's memory stop on.
+     - 488 of the 1,000 characters logged "no weapon to wield", so
+       they do not fight. One logged "can't go into melee mode ...
+       Focusing Stone" 695 times. Both are for the client's session.
+     - Server and clients share the VM's 8 cores.
+     - MaximumAllowedSessions is 1,000: there is no room for one more.
+       (3,000 from 09:05.)
+     THE TWO STOPPED STARTS OF THE BASELINE (09:20 and 09:25; scripts/
+     runc.sh, which is run.sh plus the clients, a delayed /loadtest and
+     an optional dump):
+     - WHICH CHARACTER. The accounts files name character 2. The client
+       of 09:16 (ecb5b12) counts by the order the characters were made:
+       0 Heavy, 1 Two Hander, 2 Missile, 3 War (four logins, one per
+       place). The user wants Heavy. c5-base-2 used place 0 through a
+       temporary copy of the accounts file (runc.sh CINDEX=0; mode 600,
+       outside the run folder, removed at the end).
+     - /loadtest AT THE SAME TIME AS THE LOGINS made the first sessions'
+       commands time out (26 of 26 /teletoolthoi in c5-base-1). runc.sh
+       LOADAFTER=<s> switches the load on after the last login.
+     - c5-base-2, 6.5 min in: 500 players online, 15% dungeons on (257
+       landblocks), 366 landblocks, 15,873 creatures, server RSS 5.9 GB,
+       5.8 GB of memory available. No timing was read before the stop.
+     - THE SCRIPT'S WARNINGS with the Heavy characters, for the client's
+       session: every account logs 19 "/config ... didn't take"; about
+       a third "no weapon to wield"; 20 of the first 164 "can't go into
+       melee mode" once a second (they hold a Focusing Stone or a
+       Replica Drudge Scrying Orb).
+     - TO STOP runc.sh: "/quit 0.02" into ccmds.txt, "stop-now" into
+       cmds.txt, then kill the script. The first process pgrep finds for
+       it is its wrapper, not the script.
+
+C.19 The first baseline with clients (run 107) and the plan from it
+     RUN 107 (c5-base-5, pq, 2 December 09:57-11:12): 500 clients 0.5 s
+     apart, each as its Two Hander (the accounts file's place 2 with
+     client 1fa3f98, whose list is by name: 0 Heavy, 1 Missile, 2 Two
+     Hander, 3 War); /loadtest on 15 dungeons after the last login; 25
+     min warm-up, 45 min window, then the CPU and allocation traces,
+     forcegc2 and a heap dump. A GC-events trace covers the window
+     (gcwatch.sh). 4 world threads (multiplier 0.6).
+     THE LOAD: 500 players online for the whole run (one dropped and
+     logged in again in the warm-up), 349 landblocks (324 dungeons) in
+     327 groups, 14,400 creatures, about 40,000 other objects. The
+     clients' last reports add up to 71,422 kills, 59,510 attacks and
+     579,857 blows; 6 of the 500 killed nothing.
+     THE WINDOW:
+       world update   6.35 ms (physics tick 1.80, multi-threaded 3.39,
+                      single-threaded 1.14); worst 159 ms; 59.8 updates
+                      a second
+       cores          1.51 for the server, 0.20 for the client process
+       Monster_Tick   8.69 ms summed; RunActions 1.80
+       players        Player_Tick 0.3 ms, their physics 0.3 ms,
+                      DoSessionWork 0.2 ms a call
+       allocation     137 MB/s; 1,142 collections (893 gen0, 241 gen1,
+                      8 background gen2), 25 a minute
+       pauses         gen0 40.9 ms (max 60.6), gen1 65.0 (max 108); 52.6
+                      s in all (1.95%); worst 5 s 262 ms; suspension
+                      0.03 ms (max 0.8): no stall like run 101's
+       memory         peak RSS 9,990 MiB and still creeping (9.6 GB at
+                      30 min, 9.9 at 60); MemAvailable at least 2,947
+                      MiB; 210 MB swapped out
+     Logs: 9 errors (4 "DoPlayerEnterWorld: failed to spawn ...", new
+     with players; the rest the usual kinds); 17,309 CurCell=null
+     warnings; no cross-thread warning. Clean window; the client process
+     is the 0.20 cores of outside CPU.
+     WHERE THE CPU GOES (60 s trace, share of the samples taken while
+     running managed code): Monster_Tick 29%; the world thread's loop
+     32%, of it the landblock tick 21 (multi-threaded work 10.5 on that
+     thread, physics 6.2, single-threaded 4.3); the sessions' outbound
+     work (Session.TickOutbound) 8.8, of it FlushPackets 2.7 and
+     Socket.SendTo 2.5; ActionQueue.RunActions 5.8;
+     ObjectMaint.GetVisibleObjects 1.7; Player_Tick 1.0; receiving
+     packets 0.1. Of the landblock tick's own samples:
+     remove_shadow_object 14.9% exclusive, ZeroMemoryInternal 13.1%,
+     Monitor.Enter 15.4% (mostly where threads were stopped, C.12).
+     WHAT IS ALLOCATED (30 s trace, 132 MB/s): Sphere 16.6% and Position
+     10.6% of the bytes, as without players. New with players:
+     GetEnchantmentsTopLayer 4.3% and EnchantmentManager.HeartBeat 1.6;
+     ShardDatabase.DoSaveBiota 3.9; NetworkSession.SendBundle 2.45 and
+     MessageFragment.CreateServerFragment 1.7.
+     WHERE THE MEMORY IS:
+     - Half of what the process holds is not live. After forcegc2 the
+       dump has 5.09 GB in 70.1 million objects; the process held 9.7
+       GB. At the window's end gen2 was 8.41 GB with 3.34 GB of it free
+       (1.70 GB free at its start): the gen2 collections are background
+       ones, which do not compact, and corpses and loot live just long
+       enough to be promoted.
+     - 159,874 PhysicsObj (329,278 in D.19's dump at 50% dungeons).
+     - Entity Framework's change tracking: 2,400,811 entries with their
+       snapshots and tables, about 0.6 GB. 1,838,261 of them are
+       BiotaPropertiesSpellBook rows: the shard database keeps each
+       online player's biota tracked, and these characters know about
+       3,700 spells each.
+     - The rest is D.19's list: property tables, physics parts,
+       positions, emote actions.
+     heapstat-c5-base-5.txt and the dump are in vm8-diag-dumps.
+     THE TARGET IS NOT MET: 6.35 ms against the user's 10-15 ms. The
+     load could not be raised in the run: /loadtest refuses a new
+     percentage while it is on. It cannot be raised much on this VM
+     either: this load peaks at 10.0 GB with 2.9 GB left. The old runs
+     put each further 10% of the dungeons at about 1.5 GB, and this one
+     at about 2.9 ms (estimates: neither is measured with clients).
+     THE PLAN (proposed to the user 2 December; nothing is queued):
+     1. ONE RUN is 80 min: start, 500 logins (4.2 min), /loadtest after
+        them, 25 min warm-up in all (memory and the update level off 12
+        to 15 min after the logins), 45 min window, traces after it.
+        runc.sh does it; gcwatch.sh records the GCs of every window.
+     2. THE LOAD is the user's choice between:
+        a. as run 107: 15%, 6.3 ms, fits in 16 GB;
+        b. 20%: about 7.8 ms and 10.7 GB at the peak, about 2.2 GB
+           left, near the 1.6 GB under which D.2's blocking gen2s
+           start;
+        c. more memory for the VM: with 24 GB, 30% should give about
+           10.7 ms and 12.2 GB;
+        d. fewer world threads than 4, which raises the update without
+           memory but moves away from the user's setting.
+        THE USER, 2 December: b, 20%. And the VM stays at 16 GB: "Most
+        servers will run only 16 GB. I think we should use that as our
+        peak to help reduce memory load for common server
+        configurations. We should figure out why the server is using so
+        much memory and if we can improve that." See D.20.
+     3. A SECOND BASELINE first: one run does not say how far two runs
+        of one build are apart with clients. Then A/Bs as before: base,
+        change, change, base, 5 h 20 min for the four.
+     4. EVERY RUN also reports the clients: logins, drops, script
+        errors, kills. A run in which they did not all stay connected
+        is uncertain.
+     5. WHAT TO TEST FIRST: the physics allocations that still lead
+        (Sphere, Position, Transition.Reset), then the three that only
+        players bring: the enchantment queries, the biota saves and the
+        send path.
+     OPEN FOR THE CLIENT'S SESSION: every account logs 19 "/config ...
+     didn't take".
+
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
      cores: world update 25.1 ms against a 16.7 ms budget. (S.1)
@@ -2670,6 +2874,75 @@ D.19 What is in the heap of master at 50% of the dungeons (run 81's dump,
      COMPARED WITH 28 November (q5pacsm2 at 25%, 3,182 MB, 42.5 million
      objects, 158,879 PhysicsObj): twice the load, 1.62 times the heap.
      PER WORLD OBJECT: 15.7 KB and 204 objects.
+D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
+     C.19; heapstat-c5-base-5.txt, heapowners-c5-base-5.txt)
+     THE ACCOUNT at the window's end (working set 9.67 GB):
+       live data            5.1 GB   the dump after forcegc2
+       free space in gen2   3.3 GB   1.7 GB at the window's start
+       the rest             1.3 GB   gen1, LOH, gen0's budget, native
+     THE LIVE 5.1 GB by groups of types (MB):
+       physics                          1,079   16.9 million objects
+       biota and weenie models and
+         their property tables            912
+       Entity Framework tracking and
+         the shard entities under it      754   13.2 million objects
+       int, uint and object arrays        546   mostly table buckets
+       other collections                  437   285 of it the spell
+                                                book dictionaries
+       dat files                          271
+       world objects and their managers   233
+       network                            119
+       strings 85, everything else 420
+     WHAT IS BEHIND IT:
+     1. KILLS LEAVE CORPSES FULL OF LOOT. 203,180 world objects, and only
+        55,400 of them are on a landblock: 16,944 creatures, 500 players
+        and 26,274 corpses among them. The other 148,000 are inside
+        something: what creatures wear and wield, and loot (32,945
+        Clothing, 22,675 MeleeWeapon, 12,054 Scroll, 9,419
+        SpellComponent, 7,206 Gem, 6,992 PetDevice, 5,157 Healer). The
+        clients killed 17 creatures a second and never loot, so a corpse
+        keeps its loot until it rots: 26,274 corpses are about 26
+        minutes of kills. A looted corpse rots in 15 s
+        (Corpse.EmptyDecayTime).
+     2. EVERY ONE OF THEM IS A FULL OBJECT: a biota with its own copy of
+        the weenie's property tables, a PhysicsObj (159,874), a PartArray
+        and 14.5 PhysicsPart each (2.31 million, with their Positions),
+        an ObjectMaint, an EnchantmentManager, locks. D.19 put an object
+        at 15.7 KB.
+     3. THE SAME OBJECTS MAKE THE 3.3 GB OF FREE SPACE. A corpse and its
+        loot live for minutes, so they are promoted to gen2 and die
+        there. The gen2 collections are background ones (8 in the
+        window): they free the space and do not compact it. gen2 in use
+        fell from 6.5 to 5.1 GB during the window while gen2 stayed at
+        8.2-8.4 GB.
+     4. ONLINE PLAYERS ARE TRACKED BY ENTITY FRAMEWORK: 0.75 GB for 500
+        players, 1.5 MB each. ShardDatabaseWithCaching keeps a context
+        for every cached biota (players 31 min, others 11 min, both
+        settings), and the context tracks every row: 2,400,811 entries,
+        1,838,261 of them spell-book rows. These characters know about
+        3,700 spells each, which a real character does not.
+     5. THE HARNESS adds about 0.2 GB: /teletoolthoi calls
+        GetAllWeenies, which builds every weenie anew and puts it in the
+        cache, while the objects made before keep the old ones. 87,732
+        Weenie models are live, against 43,866 in run 93.
+     WHAT COULD BE DONE, code first (none is built or measured; each
+     needs its readers checked before it is touched):
+     a. Contained items without physics. An item in a corpse or a pack
+        is in no cell. About 104,000 of the 159,874 PhysicsObj are such
+        items: with parts and positions about 2.4 KB each, 250 MB live,
+        and as much again in everything that is promoted and dies.
+     b. Share the weenie's property tables until an object changes one:
+        the largest group, and most of the buckets. A large change
+        (perf-entity-shared.txt).
+     c. Spell books outside the tracked biota, or not tracked: 0.5 GB
+        here, less with real characters.
+     d. The small per-object ones: position tables (MEM-3, 30 MB at
+        329,000 objects), EnchantmentManager, the locks.
+     NOT CODE: compacting gen2 more often (GCConserveMemory) would give
+     back much of the 3.3 GB at the price of blocking collections; the
+     user's rule puts GC settings after the code, judged on the worst
+     pause. And two things about the test itself: the characters never
+     loot, and they know every spell.
 
 
 ================================================================================
@@ -2685,6 +2958,9 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-12-02, the first baseline with 500 clients, 15% dungeons, 4 world
+  threads (C.19). Not comparable with the runs below
+  c5-base-5                   1.514   6.35     8.69    137    25.4   46.1    159
   2026-12-01, R.2, P.4, D.18 one at a time on pn at 50% dungeons (C.14)
   pn-base-3                   2.846   9.58    24.56    266    30.2   60.1    183
   pn-r2-2                     2.705   9.24    22.30    267    30.3   60.6    279
