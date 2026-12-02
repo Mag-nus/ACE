@@ -290,14 +290,16 @@ measured window.
                       warm-up. Nothing was measured. Runs 100-102 did
                       not start.
   --- queue21: plan-pf.txt, MEM-1's ABBA, pnal, pnx1 (C.17) ---------------
-  100  1st 22:00      pf-base-1                 pn       dungeons  queued
-  101  1st ~23:02     pf-mom-1                  pnmom    dungeons  queued
-  102  2nd ~00:05     pf-mom-2                  pnmom    dungeons  queued
-  103  2nd ~01:07     pf-base-2                 pn       dungeons  queued
-  104  2nd ~02:10     pf-al-1                   pnal     dungeons  queued
-  105  2nd ~03:12     pf-x1-1                   pnx1     dungeons  queued
-  106  2nd ~04:15     pf-base-3                 pn       dungeons  queued
-                      Ends about 05:17. The user set the 22:00 start.
+  100  1st 22:00      pf-base-1                 pn       dungeons  done
+  101  1st 23:02      pf-mom-1                  pnmom    dungeons  done +
+  102  2nd 00:05      pf-mom-2                  pnmom    dungeons  done
+  103  2nd 01:07      pf-base-2                 pn       dungeons  done
+  104  2nd 02:10      pf-al-1                   pnal     dungeons  done
+  105  2nd 03:12      pf-x1-1                   pnx1     dungeons  done
+  106  2nd 04:15      pf-base-3                 pn       dungeons  done
+                      queue21 finished at 05:17 on the 2nd. Result: C.17.
+                      + = one gen0 collection paused 13.3 s, see C.17.
+                      The user set the 22:00 start.
                       All at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
                       user manages what else runs on the VM (29th).
@@ -580,6 +582,14 @@ WORK BETWEEN RUNS
           proposed in C.17. Nothing is running or queued
   20:23   (1st) the user: "start at 10 pm". queue21 (runs 100-106) waits
           for 22:00
+  22:00   queue21 started on time
+  05:17   (2nd) queue21 finished: runs 100-106, seven clean windows
+          (C.17). MEM-1 costs no tick time and takes 235-289 MiB off the
+          peak RSS. pnal: -7.0% allocation and collections. pnx1: -6.4%
+          update, -8.2% cores. Run 101 has one gen0 collection with a
+          13.3 s pause, cause not found. The three PRs are open upstream:
+          #4574 (networking), #4575 (R.2), #4576 (MEM-1). Nothing is
+          queued
 
 
 ================================================================================
@@ -2267,6 +2277,64 @@ C.17 MEM-1's tick time for its PR, then the allocation cuts and the
      today's traces, for the next candidate.
      START: 22:00, the user's time ("start at 10 pm"). They did not say
      how long the VM is free; the queue runs all seven unless stopped.
+     RESULT (queue21, runs 100-106; seven clean windows: outside CPU
+     0.00, outside RAM at most 2,504 MiB):
+                    cores  update  alloc  GCs    pause  total  peak RSS
+                           ms      MB/s          ms/GC  pause  MiB
+       100 pn       2.848  9.569   267.8  1,369  59.4   81.3   8,704
+       101 pnmom    2.827  9.597   264.5  1,350  68.6   92.6   8,393
+       102 pnmom    2.814  9.485   263.5  1,346  57.9   77.9   8,447
+       103 pn       2.831  9.528   265.3  1,355  59.2   80.3   8,716
+       104 pnal     2.789  9.410   247.6  1,265  58.2   73.6   8,547
+       105 pnx1     2.604  8.942   246.5  1,259  57.0   71.8   8,340
+       106 pn       2.830  9.550   266.3  1,358  59.0   80.1   8,626
+     The three baselines span 0.4% in the update and 0.6% in cores;
+     their means are 2.836 cores, 9.549 ms, 266.5 MB/s, 1,361
+     collections, 80.6 s of pause, 8,682 MiB.
+     - MEM-1 COSTS NO TICK TIME. Run 102 against the baselines' mean:
+       -0.8% cores, -0.7% update, -1.1% allocation and collections,
+       -2.3% mean pause (57.9 against 59.2 ms), peak RSS -235 MiB, gen2
+       at most 7.18 GB against 7.36-7.42. Run 101 without its two long
+       pauses reads the same: 57.8 ms a collection, peak RSS -289 MiB,
+       gen2 at most 7.18 GB.
+     - RUN 101'S 13.3 s PAUSE. The 5 s to 23:19:43 held ONE collection,
+       a gen0 (no gen1, no gen2), with 13.27 s of pause. The server's
+       log is silent from 23:19:29.6 to 23:19:43.9 and one world update
+       took 13,840 ms. A second one at 23:49:49: 1.38 s, one gen0.
+       NOT THE VM: probe.py's loop took its usual 68 ms at 23:19:41,
+       in the middle of it; outside CPU 0.00; MemAvailable 4.5 GB; one
+       page swapped in.
+       WHAT IT WAS: not known. Both of the run's traces are taken after
+       the window. The process used 26.5 s of CPU in the 14 s around
+       it, about two cores, where eight GC threads at work would use
+       far more, so it may be the wait for one thread to reach a safe
+       point. That is a guess.
+       IS IT MEM-1? Not shown either way. Against: the same kind of
+       stall (one young collection, seconds long, nothing outside) is
+       in two runs of nb on 29 November, before MEM-1 existed: 1.10 s
+       in nb-base-1 and 4.90 s in run 62. Run 102, the same build, and
+       run 105, which contains MEM-1, have none. For: 13 s is the
+       longest of the four by far, and it is the only run with two.
+       Run 101's means are bent by it (multi-threaded tick 5.19 against
+       4.96-5.01 ms, single-threaded 1.57 against 1.72-1.77), so for
+       tick time MEM-1 rests on run 102 alone.
+     - pnal: -7.1% ALLOCATION, -7.0% COLLECTIONS (247.6 against
+       265.3-267.8 MB/s; 1,265 against 1,355-1,369), total pause -8.7%,
+       update -1.5%, cores -1.7%. One run; the allocation gap is seven
+       times the baselines' spread. The two cuts are not small: worth
+       a PR.
+     - pnx1: -8.2% cores, -6.4% update, multi-threaded tick -8.8%,
+       Monster_Tick -12.9%, allocation and collections -7.5%, total
+       pause -10.9%, peak RSS -342 MiB, gen2 at most 7.06 GB. The parts
+       add up: R.2 -3.5% of the update (C.14), pnal -1.5%, MEM-1 -0.7%.
+     LOGS: 14-16 error lines a run, the usual kinds. Three runs (101,
+     104, 105) have the console serverstatus exception (X.14). No
+     cross-thread warning in any.
+     NEXT, not started, both on the user's word: a GC-events trace over
+     the whole window (dotnet-trace, GC keyword only), so that the next
+     such stall says whether it is the suspension or the collection;
+     and with it MEM-1's A/B again, if a pair without a stall is wanted
+     for #4576.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
