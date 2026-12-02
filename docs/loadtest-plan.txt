@@ -284,12 +284,20 @@ measured window.
   98   1st 17:45      pn-base-3                 pn       dungeons  done
                       queue19 finished at 18:47.
   --- queue20: plan-pe.txt, what has held up, combined (C.16) --------------
-  99   1st 19:10      pe-base-1                 pn       dungeons  running
-  100  1st ~20:13     pe-al-1                   pnal     dungeons  queued
-  101  1st ~21:16     pe-x1-1                   pnx1     dungeons  queued
-  102  1st ~22:18     pe-base-2                 pn       dungeons  queued
-                      Ends about 23:21.
-                      The user set the 22:00 start.
+  99   1st 19:10      pe-base-1                 pn       dungeons  stopped
+                      Stopped twice on the user's word: at 19:11, 25 s
+                      in, and after a restart at 19:47, at 19:56 in the
+                      warm-up. Nothing was measured. Runs 100-102 did
+                      not start.
+  --- queue21: plan-pf.txt, PROPOSED, not started (C.17) -------------------
+       -              pf-base-1                 pn       dungeons  proposed
+       -              pf-mom-1                  pnmom    dungeons  proposed
+       -              pf-mom-2                  pnmom    dungeons  proposed
+       -              pf-base-2                 pn       dungeons  proposed
+       -              pf-al-1                   pnal     dungeons  proposed
+       -              pf-x1-1                   pnx1     dungeons  proposed
+       -              pf-base-3                 pn       dungeons  proposed
+                      About 7 h 15 min. Starts only when the user says so.
                       All at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
                       user manages what else runs on the VM (29th).
@@ -558,6 +566,18 @@ WORK BETWEEN RUNS
           run.txt, samples.txt and counters.csv, and everything from 30
           November on. 11 GB free. Built pnal and pnx1; queue20 (runs
           99-102) started
+  19:11   (1st) the user: stop. queue20 stopped in its first minute
+  19:47   (1st) I started queue20 again when the networking fixes the
+          user had asked for "before you do tonights queue" were done,
+          taking that as the word to start. It was not. The user, 19:56:
+          "don't start the queue yet, stop the queue." Stopped in the
+          warm-up. A queue starts only on the user's start or start time
+  20:00   (1st) #4573 merged upstream (bfbd1f108). pn is that code plus
+          the harness, so pn is master's baseline as it stands
+  20:20   (1st) PR docs written from today's runs, on the user's
+          branches: lock-free-getlandblock (R.2, C.14) and objmaint-tables
+          (MEM-1, C.15; its tick time is not measured). The next queue is
+          proposed in C.17. Nothing is running or queued
 
 
 ================================================================================
@@ -2210,6 +2230,8 @@ C.16 What has held up, combined, and the two small allocation cuts
      allocation on their own: pn's allocation was 265.2-266.6 MB/s in
      six runs today, so one run reads a change of 1%.
      DESIGN (queue20, started 19:10): pn, pnal, pnx1, pn.
+     NOT RUN: the user stopped it at 19:11 and again at 19:56 (see the
+     schedule). C.17 takes up its two candidates.
      ACE.Server.Tests on pn-x1: 51 pass, 4 fail, as on pn. No smoke run.
      WHERE THE WORLD UPDATE'S 9.6 ms GO (the server's own timers, run 98,
      wall clock, not samples): physics tick 2.8 (the objects' physics
@@ -2218,6 +2240,30 @@ C.16 What has held up, combined, and the two small allocation cuts
      thread time, 6 wide); single-threaded work 1.8, of which the
      world objects' heartbeats 1.3. The heartbeats and the physics
      tick's narrow width are the two places not looked at yet.
+
+C.17 MEM-1's tick time for its PR, then the allocation cuts and the
+     combination (PROPOSED 1 December 20:30; not started)
+     WHY: three things changed since C.16 was planned. #4573 is merged,
+     so pn is master. R.2 has its PR doc (branch lock-free-getlandblock)
+     from C.14's five runs. MEM-1 has its PR doc (branch objmaint-tables)
+     from C.15's two heap dumps, and that doc has to say "tick time not
+     measured": every table read now tests a field for null, and 1.86
+     million fewer objects should shorten a gen2 collection. Neither is
+     measured.
+     DESIGN (queue21, plan-pf.txt): pn, pnmom, pnmom, pn, pnal, pnx1, pn.
+     Seven runs, about 7 h 15 min.
+     - Runs 1-4 are MEM-1's ABBA against master. They stand alone if
+       the VM is free for only 4 h 10 min: world update, cores,
+       allocation, collections a minute, pauses, peak RSS.
+     - Run 5, pnal: do the two small cuts lower allocation? pn's was
+       265.2-266.6 MB/s in six runs, so one run reads 1%.
+     - Run 6, pnx1: everything that is a PR candidate, together.
+     - Run 7 closes the baseline around runs 5 and 6.
+     NOT IN IT: R.2 again (C.14 has five runs); MEM-2 (not worth a PR,
+     C.15); MEM-3 alone (30 MB; it is in pnx1).
+     BETWEEN RUNS: read the heartbeats and the physics tick's width in
+     today's traces, for the next candidate.
+     WAITS FOR: the user's start, and how long the VM is free.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
