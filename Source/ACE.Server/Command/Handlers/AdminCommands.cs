@@ -969,31 +969,17 @@ namespace ACE.Server.Command.Handlers
         {
             if (olthoiPositions == null)
             {
-                var weenies = DatabaseManager.World.GetAllWeenies();
-
-                var olthoiWeenies = new List<Database.Models.World.Weenie>();
-
-                foreach (var weenie in weenies)
-                {
-                    var itemType = weenie.WeeniePropertiesInt.FirstOrDefault(r => r.Type == 1)?.Value;
-                    var creatureType = weenie.WeeniePropertiesInt.FirstOrDefault(r => r.Type == 2)?.Value;
-
-                    if (itemType == (int)ItemType.Creature && creatureType == (int)CreatureType.Olthoi)
-                        olthoiWeenies.Add(weenie);
-                }
+                // Not GetAllWeenies: it reads every weenie on the world thread, which takes seconds, and it builds the weenie cache
+                // again, so that every weenie is held twice for as long as an object made from the first copy lives.
+                var landblockInstances = DatabaseManager.World.GetLandblockInstancesByCreatureType(CreatureType.Olthoi);
 
                 var positions = new List<Position>();
 
-                foreach (var olthoiWeenie in olthoiWeenies)
+                foreach (var landblockInstance in landblockInstances)
                 {
-                    var landblockInstances = DatabaseManager.World.GetLandblockInstancesByWcid(olthoiWeenie.ClassId);
+                    var position = new Position(landblockInstance.ObjCellId, landblockInstance.OriginX, landblockInstance.OriginY, landblockInstance.OriginZ, landblockInstance.AnglesX, landblockInstance.AnglesY, landblockInstance.AnglesZ, landblockInstance.AnglesW);
 
-                    foreach (var landblockInstance in landblockInstances)
-                    {
-                        var position = new Position(landblockInstance.ObjCellId, landblockInstance.OriginX, landblockInstance.OriginY, landblockInstance.OriginZ, landblockInstance.AnglesX, landblockInstance.AnglesY, landblockInstance.AnglesZ, landblockInstance.AnglesW);
-
-                        positions.Add(position);
-                    }
+                    positions.Add(position);
                 }
 
                 olthoiPositions = positions;

@@ -466,6 +466,30 @@ namespace ACE.Database
             }
         }
 
+        /// <summary>
+        /// The landblock instances of every creature of one creature type.<para />
+        /// This is one query. It reads no weenie, and it leaves the weenie cache alone.
+        /// </summary>
+        public List<LandblockInstance> GetLandblockInstancesByCreatureType(CreatureType creatureType)
+        {
+            using (var context = new WorldDbContext())
+            {
+                context.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+
+                var creatures = context.WeeniePropertiesInt
+                    .Where(r => r.Type == (ushort)PropertyInt.ItemType && r.Value == (int)ItemType.Creature)
+                    .Select(r => r.ObjectId);
+
+                var wcids = context.WeeniePropertiesInt
+                    .Where(r => r.Type == (ushort)PropertyInt.CreatureType && r.Value == (int)creatureType && creatures.Contains(r.ObjectId))
+                    .Select(r => r.ObjectId);
+
+                return context.LandblockInstance
+                    .Where(i => wcids.Contains(i.WeenieClassId))
+                    .ToList();
+            }
+        }
+
 
         // =====================================
         // PointsOfInterest
