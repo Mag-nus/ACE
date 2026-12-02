@@ -119,6 +119,9 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
            (pn-mem-em)
   pnmpos   pn + MEM-3: WorldObject's two position tables are created on
            first use (pn-mem-pos)
+  pnal     pn + one Animation per animation id + the monster tick list
+           reuses its node, the two small cuts of mball2 (pn-al)
+  pnx1     pn + R.2 + MEM-1 + MEM-3 + pnal's two (pn-x1)
 
 
 ================================================================================
@@ -263,20 +266,29 @@ measured window.
                       queue16 finished at 05:20 on the 1st.
                       * = over the 3,000 MiB line, see C.13.
   --- queue17: plan-pn.txt, R.2, P.4, D.18 one at a time on pn (C.14) -----
-  88   1st 10:00      pn-base-1                 pn       dungeons  queued
-  89   1st ~11:03     pn-r2-1                   pnr2     dungeons  queued
-  90   1st ~12:05     pn-p4-1                   pnp4     dungeons  queued
-  91   1st ~13:08     pn-d18-1                  pnd18    dungeons  queued
-  92   1st ~14:10     pn-base-2                 pn       dungeons  queued
-                      The user set the 10:00 start. Ends about 15:13.
+  88   1st 10:00      pn-base-1                 pn       dungeons  done
+  89   1st 11:02      pn-r2-1                   pnr2     dungeons  done
+  90   1st 12:05      pn-p4-1                   pnp4     dungeons  done
+  91   1st 13:07      pn-d18-1                  pnd18    dungeons  done
+  92   1st 14:10      pn-base-2                 pn       dungeons  done
+                      queue17 finished at 15:13. Result: C.14.
   --- queue18: heap of pn and of three memory candidates (C.15) -----------
-  93   1st ~15:13     mem-pn                    pn       dungeons  queued
-  94   1st ~15:38     mem-pnmom                 pnmom    dungeons  queued
-  95   1st ~16:02     mem-pnmem                 pnmem    dungeons  queued
-  96   1st ~16:27     mem-pnmpos                pnmpos   dungeons  queued
+  93   1st 15:13      mem-pn                    pn       dungeons  done
+  94   1st 15:35      mem-pnmom                 pnmom    dungeons  done
+  95   1st 15:57      mem-pnmem                 pnmem    dungeons  done
+  96   1st 16:20      mem-pnmpos                pnmpos   dungeons  done
                       diag-short.sh: 20 min, a forced gen2, one heap dump,
-                      heapstat. queue18 waits for queue17's end marker.
-                      Ends about 16:52.
+                      heapstat. queue18 finished at 16:42. Result: C.15.
+  --- queue19: plan-pn2.txt, R.2's second pass (C.14) ----------------------
+  97   1st 16:42      pn-r2-2                   pnr2     dungeons  done
+  98   1st 17:45      pn-base-3                 pn       dungeons  done
+                      queue19 finished at 18:47.
+  --- queue20: plan-pe.txt, what has held up, combined (C.16) --------------
+  99   1st 19:10      pe-base-1                 pn       dungeons  running
+  100  1st ~20:13     pe-al-1                   pnal     dungeons  queued
+  101  1st ~21:16     pe-x1-1                   pnx1     dungeons  queued
+  102  1st ~22:18     pe-base-2                 pn       dungeons  queued
+                      Ends about 23:21.
                       The user set the 22:00 start.
                       All at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
@@ -533,6 +545,19 @@ WORK BETWEEN RUNS
           the console serverstatus exception, X.14). Deleted the 24
           remaining cpu.nettrace.etlx (2.3 GB; 2.2 GB were free).
           queue17 (runs 88-92) waits for 10:00
+  06:07   (1st) the user asked for tests of three memory candidates
+          (C.15). Built pnmom, pnmem, pnmpos; queue18 waits for queue17
+  18:47   (1st) queue19 finished. Today: runs 88-98, all clean. R.2
+          confirmed (C.14), P.4 and D.18 no gain, three memory candidates
+          measured (C.15). Nothing is queued
+  19:10   (1st) the user: "delete as many older logs and traces as you
+          need to keep making progress". Deleted the raw files of the 75
+          run folders of 26-29 November: cpu.nettrace (58 of them are
+          also in the exports on the host share), alloc.nettrace,
+          gcwin.nettrace, console.log, perf.data and logs/, 7.8 GB. Kept
+          run.txt, samples.txt and counters.csv, and everything from 30
+          November on. 11 GB free. Built pnal and pnx1; queue20 (runs
+          99-102) started
 
 
 ================================================================================
@@ -1974,6 +1999,136 @@ C.14 R.2, P.4 and D.18 one at a time on master + the lock PR (runs 88-92)
      per candidate will not be told from that in one pass. So a mirrored
      second pass (pnd18, pnp4, pnr2, pn) is to follow for every candidate
      that is not clearly zero, if the VM is free.
+     RUN 88 (pn-base-1, pn): 2.830 cores, world update 9.52 ms (physics
+     tick 2.81, multi-threaded 4.96, single-threaded 1.75), Monster_Tick
+     24.36, 266 MB/s, 30.1 collections a minute, 60.2 ms mean pause,
+     81.7 s total pause (3.0%), worst update 184 ms, worst 5 s of GC
+     pause 283 ms. Peak RSS 8,696 MiB; MemAvailable at least 4,433 MiB.
+     59.2 updates a second. WaitOnEvent 11.5% of the landblock tick's
+     samples.
+     This is the server with both merged-or-pending changes: against
+     last night's pm (10.41 and 10.67 ms, 346 MB/s) it is 9.6% under in
+     the update and 23% under in allocation, on another day.
+     Logs: 14 errors of the usual kinds; 157,765 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,335 MiB.
+     RUN 89 (pn-r2-1, pnr2): 2.678 cores (-5.4% on run 88), world update
+     9.12 ms (-4.2%; physics tick 2.70, -3.9%; multi-threaded 4.71,
+     -5.0%; single-threaded 1.71), Monster_Tick 22.37 (-8.2%),
+     WorldObject physics 3.99 (-11.7%), 266 MB/s, 30.2 collections a
+     minute, 59.5 ms mean pause, 80.8 s total pause (3.0%), worst update
+     188 ms, worst 5 s of GC pause 286 ms. Peak RSS 8,685 MiB;
+     MemAvailable at least 4,394 MiB. 59.3 updates a second.
+     In the trace GetLandblock is 10.4% of the landblock tick's samples
+     in run 88 and under the list's cut-off here; the tick's threads give
+     65,746 samples in 60 s against 70,535.
+     One run against one baseline, and last night's baselines were 2.4%
+     apart: -4.2% is outside that, not by much. Run 92 and the second
+     pass decide.
+     Logs: 13 errors of the usual kinds; 152,759 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,340 MiB.
+     RUN 90 (pn-p4-1, pnp4): 2.793 cores (-1.3% on run 88), world update
+     9.41 ms (-1.2%; physics tick 2.76, multi-threaded 4.93, -0.4%;
+     single-threaded 1.71), Monster_Tick 24.25 (-0.5%), 261 MB/s
+     (-1.6%), 29.7 collections a minute, 57.5 ms mean pause, 76.8 s
+     total pause (-6.0%), worst update 191 ms, worst 5 s of GC pause
+     260 ms. Peak RSS 8,695 MiB; MemAvailable at least 4,428 MiB. 59.2
+     updates a second.
+     In the trace remove_shadows_from_cells is 11.1% of the landblock
+     tick's samples in run 88 and under the list's cut-off here, yet the
+     update moves 1.2%, inside the noise. The tick's threads give 71,651
+     samples against 70,535: no less thread time.
+     A NEW WARNING, ONCE: at 12:09:08, four minutes into the warm-up,
+     five lines within a millisecond: "Landblock 0x... entered
+     AddWorldObjectInternal in a cross-thread operation for a
+     ProjectileSpell." None of the other 77 run folders on the VM has
+     that line, the two runs of the stack (76, 78), which contain P.4,
+     included. Five projectiles of one spell at one instant is one
+     event. Whether P.4 made it possible (it leaves an object where it
+     was in each cell's shadow list instead of moving it to the end, so
+     collisions are found in another order) or it is a rare thing that
+     happened to fall in this run is not known. Not to be put in a PR
+     before that is.
+     Logs: the usual errors plus one console serverstatus exception
+     (X.14); 85,972 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,328 MiB.
+     RUN 91 (pn-d18-1, pnd18): 2.803 cores (-1.0% on run 88), world
+     update 9.43 ms (-1.0%; physics tick 2.74, multi-threaded 4.96, 0.0%;
+     single-threaded 1.72), Monster_Tick 24.50 (+0.5%), 265 MB/s, 30.1
+     collections a minute, 58.9 ms mean pause, 79.9 s total pause (3.0%),
+     worst update 204 ms, worst 5 s of GC pause 267 ms. Peak RSS 8,654
+     MiB; MemAvailable at least 4,479 MiB. 59.2 updates a second.
+     In the trace ZeroMemoryInternal under Transition.Reset is 12.6% of
+     the landblock tick's samples in run 88 and under the cut-off here;
+     the update moves 1.0% and the tick's threads give the same number
+     of samples (70,220 against 70,535).
+     THE PATTERN OF RUNS 89-91: all three take 10-13% of the tick's
+     samples out of the trace. Only R.2 also takes thread time out
+     (65,746 samples against 70,535) and only R.2 moves the update. As
+     with Monitor.Enter in run 78, a share of samples is not a share of
+     time: what R.2 removes is a wait on landblockLock, what P.4 and
+     D.18 remove is where sampled threads happened to be stopped.
+     Logs: the usual errors plus the console serverstatus exception
+     (X.14); 119,551 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,334 MiB.
+     DISK at 14:10: 3.2 GB free. Deleted today's four cpu.nettrace.etlx.
+     RUN 92 (pn-base-2, pn): 2.797 cores, world update 9.45 ms (physics
+     tick 2.80, multi-threaded 4.92, single-threaded 1.73), Monster_Tick
+     24.18, 266 MB/s, 30.2 collections a minute, 58.7 ms mean pause,
+     79.7 s total pause (3.0%), worst update 186 ms, worst 5 s of GC
+     pause 288 ms. Peak RSS 8,637 MiB; MemAvailable at least 4,523 MiB.
+     59.2 updates a second. WaitOnEvent 11.3%.
+     Logs: 13 errors of the usual kinds; 87,855 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,315 MiB.
+     RESULT OF THE FIRST PASS (queue17, five clean windows; the two pn
+     runs are 0.8% apart in the update and 1.2% in cores; against their
+     mean, 2.814 cores and 9.49 ms):
+                    cores    update   multi-thr.  Monster   alloc
+       R.2  (89)    -4.8%    -3.8%    -4.7%       -7.9%     +0.1%
+       P.4  (90)    -0.7%    -0.8%    -0.1%       -0.1%     -1.6%
+       D.18 (91)    -0.4%    -0.6%    +0.4%       +0.9%     -0.2%
+     - R.2 GAINS: 3.8% of the update and 4.8% of the cores for 22 lines
+       in LandblockManager.cs. Nearly all of what the three gave
+       together in the stack (about 4.5 points, C.12).
+     - P.4 AND D.18 DO NOT: inside the 0.8% between the baselines. P.4
+       saves 1.6% of the allocation (the ShadowObj it no longer makes)
+       and its run has the one-off projectile warning (run 90). Neither
+       gets a second pass (the user's rule, C.10).
+     - Why R.2 did nothing on nb (C.10: -0.1% in the update, though
+       -2.2% in cores) and does this here: on nb the tick's threads
+       were queueing on ObjectMaint's lock, and time freed elsewhere
+       was spent in that queue.
+     SECOND PASS (queue19, after the memory runs): pnr2, pn. With runs
+     88, 89 and 92 that is pn, pnr2, pn, pnr2, pn for R.2.
+     RUN 97 (pn-r2-2, pnr2): 2.705 cores, world update 9.24 ms (physics
+     tick 2.76, multi-threaded 4.71, single-threaded 1.77), Monster_Tick
+     22.30, 267 MB/s, 30.3 collections a minute, 60.6 ms mean pause,
+     82.5 s total pause (3.1%), worst update 279 ms, worst 5 s of GC
+     pause 288 ms. Peak RSS 8,611 MiB; MemAvailable at least 4,483 MiB.
+     Logs: 16 errors of the usual kinds; 154,893 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,385 MiB.
+     RUN 98 (pn-base-3, pn): 2.846 cores, world update 9.58 ms (physics
+     tick 2.82, multi-threaded 4.99, single-threaded 1.77), Monster_Tick
+     24.56, 266 MB/s, 30.2 collections a minute, 60.1 ms mean pause,
+     81.8 s total pause (3.0%), worst update 183 ms, worst 5 s of GC
+     pause 270 ms. Peak RSS 8,678 MiB; MemAvailable at least 4,341 MiB.
+     Logs: 17 errors of the usual kinds; 67,461 CurCell=null warnings.
+     Clean window: outside CPU 0.00, outside RAM at most 2,439 MiB.
+     R.2 CONFIRMED (pn, pnr2, pn, pnr2, pn; five clean windows):
+                          pn 88, 92, 98           pnr2 89, 97    change
+       cores              2.830  2.797  2.846     2.678  2.705   -4.7%
+       world update, ms   9.52   9.45   9.58      9.12   9.24    -3.5%
+       multi-thr. tick    4.96   4.92   4.99      4.71   4.71    -5.0%
+       Monster_Tick       24.36  24.18  24.56     22.37  22.30   -8.3%
+     Each pnr2 run against the two pn runs around it: -3.8% and -2.9% in
+     the update, -4.8% and -4.1% in cores. The three baselines span 1.4%
+     in the update.
+     NOT SHOWN: FrostfACE's 6 world threads (R.2 removes a lock wait, so
+     the same caution as for the ObjectMaint copies); a client. Its PR
+     would rest on PR #4573, which it needs to show a gain.
+     DISK at 18:48: 2.6 GB free. Deleted the three cpu.nettrace.etlx of
+     runs 92, 97 and 98; 2.9 GB free. The runs folder is 14 GB of raw
+     traces and console logs; freeing more means deleting some of those,
+     which is the user's call.
 
 C.15 Three memory candidates from D.19 (runs 93-96)
      THE USER, 1 December: "Add a test for the five tables in objectmaint,
@@ -2014,6 +2169,55 @@ C.15 Three memory candidates from D.19 (runs 93-96)
      655,288 Dictionary<PositionType, Position> on pm, D.19).
      NOT MEASURED HERE: tick time. MEM-2 adds a test on every heartbeat
      and MEM-1 a null test on every table read; neither should show.
+     RESULT (queue18, runs 93-96; each dump after a forced gen2 at minute
+     20; all four servers ran with no exception and the usual 13-15
+     error lines):
+                            objects      of them, the type in question
+       mem-pn      5,271 MB  68.9 M
+       mem-pnmom   5,038 MB  65.2 M   Dictionary<uint, PhysicsObj>
+                                      1,633,710 -> 97,930 (124.6 -> 7.5
+                                      MB); DestructionQueue dictionaries
+                                      326,742 -> 31 (24.9 -> 0.0 MB)
+       mem-pnmem   5,164 MB  67.1 M   EnchantmentManagerWithCaching
+                                      323,876 -> 226,201 (74.1 -> 51.8 MB)
+       mem-pnmpos  5,347 MB  70.6 M   Dictionary<PositionType, Position>
+                                      647,752 -> 249,169 (49.4 -> 19.0 MB)
+     READ THE TYPE COUNTS, NOT THE TOTALS: the total moves by 100 MB and
+     more between runs of one build (pm 5,168 MB last night, pn 5,271,
+     pnmpos 5,347 with a change that only removes), because the number
+     of corpses, projectiles and loot alive at minute 20 differs.
+     - MEM-1 SAVES 142 MB and 1.86 million objects (2.7% of both), as
+       D.19 expected: 94% of the tables are never added to.
+     - MEM-2 SAVES 22 MB: seven in ten objects still get a manager
+       within 20 minutes, from callers other than the two heartbeat
+       checks (combat reads modifiers from the creature and from what
+       it wears and wields). To save the rest those callers would have
+       to stop creating it, 176 lines in 39 files. Not worth a PR as it
+       is.
+     - MEM-3 SAVES 30 MB: all 324,000 ephemeralPositions go and 75,000
+       position caches are never made; the 249,169 that remain each
+       hold an entry.
+     - Together 194 MB of 5,271 (3.7%), 2.36 million objects fewer.
+     NOT DONE: a tick-time run of any of them; a run with a client.
+     MEM-1 is in the file of PR #4573 and has to wait for it.
+
+C.16 What has held up, combined, and the two small allocation cuts
+     (runs 99-102)
+     WHY: R.2, MEM-1 and MEM-3 were each measured alone on pn. pnx1 puts
+     them together with the two small allocation cuts that so far ran
+     only inside the stack (C.12), for a 45 min window of everything
+     that is a PR candidate after #4573. pnal measures those two cuts'
+     allocation on their own: pn's allocation was 265.2-266.6 MB/s in
+     six runs today, so one run reads a change of 1%.
+     DESIGN (queue20, started 19:10): pn, pnal, pnx1, pn.
+     ACE.Server.Tests on pn-x1: 51 pass, 4 fail, as on pn. No smoke run.
+     WHERE THE WORLD UPDATE'S 9.6 ms GO (the server's own timers, run 98,
+     wall clock, not samples): physics tick 2.8 (the objects' physics
+     adds up to 4.6 of thread time, so it runs only 1.6 wide);
+     multi-threaded work 5.0 (Monster_Tick 24.6 and RunActions 5.6 of
+     thread time, 6 wide); single-threaded work 1.8, of which the
+     world objects' heartbeats 1.3. The heartbeats and the physics
+     tick's narrow width are the two places not looked at yet.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -2364,6 +2568,14 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-12-01, R.2, P.4, D.18 one at a time on pn at 50% dungeons (C.14)
+  pn-base-3                   2.846   9.58    24.56    266    30.2   60.1    183
+  pn-r2-2                     2.705   9.24    22.30    267    30.3   60.6    279
+  pn-base-2                   2.797   9.45    24.18    266    30.2   58.7    186
+  pn-d18-1                    2.803   9.43    24.50    265    30.1   58.9    204
+  pn-p4-1                     2.793   9.41    24.25    261    29.7   57.5    191
+  pn-r2-1                     2.678   9.12    22.37    266    30.2   59.5    188
+  pn-base-1                   2.830   9.52    24.36    266    30.1   60.2    184
   2026-11-30/12-01, the PR A/Bs on master 8c006611f at 50% dungeons (C.13)
   pa-base-2                   3.075  10.67    31.63    346    39.2   51.3    188
   pa-pos-2                    3.026  10.48    30.79    269    30.6   57.0    217
