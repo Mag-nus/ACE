@@ -335,7 +335,7 @@ measured window.
   --- queue22 (C.20): started 13:30 on the 2nd; the host rebooted at -----
   --- 14:00 and nothing was measured. RESTARTED 09:13 on the 5th on the --
   --- user's word ("start the queue"); queue23 (C.21) is chained. --------
-  108  -              q22-base-1                pq       dungeons  ready
+  108  5th 09:13      q22-base-1                pq       dungeons  done
   109  -              q22-sb-1                  pqsb     dungeons  ready
   110  -              q22-pp-1                  pqpp     dungeons  ready
   111  -              q22-rw-1                  pqrw     dungeons  ready
@@ -2645,9 +2645,17 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
      7,053 times): an object whose transition ends in no cell is tried
      again every physics tick, with a warning each time. Not followed
      yet.
-     THE CAUSE, known on 5 December: Windows rebooted the host for an
-     update (the user). The database went with it at 14:00, and this VM
-     stopped soon after 14:08 and came up again at 08:58 on the 5th.
+     WHAT HAPPENED NEXT, known on 5 December. The database host never
+     came back, and the queue sat in waitdb for 35 hours. This VM ran
+     until 01:41 on 4 December and came up again at 08:58 on the 5th
+     (journalctl --list-boots; runs/hostload.log ends 01:42 on the 4th).
+     The user on the 5th: "Windows rebooted the host for an update." Why
+     the database host stopped answering at 14:00 on the 2nd is not
+     known: this VM was not restarted then. (CORRECTED: this paragraph
+     said the VM stopped soon after 14:08 on the 2nd. That was read off
+     matrix.log's last line and was wrong.)
+     waitdb waits for ever, so a database that stays away stalls a queue
+     without a word.
      NO RUN OF queue22 OR queue23 WAS MEASURED. The three days are gone.
      The builds, the scratch branches and the rigs are as they were. The
      queue scripts are not running, and a start needs the user's word
@@ -2658,6 +2666,30 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
      ready at 09:14:22 and the clients were logging in. Expected: queue22
      to about 19:15, queue23 to about 05:30 on the 6th. THE USER: "We'll
      reassess after queue 23". Nothing is started after queue23.
+     RUN 108, q22-base-1 (pq), window 09:39-10:24 on the 5th. WHAT 20%
+     COSTS ON 16 GB:
+       world update 7.68 ms (physics 2.31, multi-threaded 3.84,
+         single-threaded 1.52), 59.8 updates/s, longest 145 ms
+       1.761 cores, the clients 0.190
+       allocation 159 MB/s; 1,076 collections, 46.9 ms each, 50.5 s in
+         all (1.87%); 7 gen2, all background; no long pause
+       gen2 size 9.02-9.11 GB; heap 9.44 GB and working set 10.44 GB at
+         the end; peak RSS 10,053 MiB; least MemAvailable 1,770 MiB
+       566 landblocks loaded (475 active), 18,760 creatures
+       clients: 500 started, 500 scripts, none closed, no error; 500
+         logged out at the end
+       server: 13 errors (6 "DoPlayerEnterWorld: failed to spawn"),
+         42,546 "avoided CurCell=null" warnings, 1,222 other warnings
+       spell rows after it: 16,420,696, as before
+     So 20% gives 7.7 ms, under the 10-15 ms wanted, with 1.8 GB left at
+     the lowest: near the 1.6 GB under which D.2's blocking gen2s start.
+     There is no room for more load on 16 GB before the memory changes.
+     Its dump is 10,367 MB (q22-base-1-1.dmp, census and typestat beside
+     it): not read yet.
+     OUTSIDE LOAD of this window was NOT RECORDED: hostload.py and
+     probe.py had died with the reboot. Restarted at 10:35. During the
+     window the user and this session worked on another branch on the
+     share: file edits and a few web requests on this VM, no build.
      NOT DONE BEFORE IT: no server was started with pqsb, pqpp or pqrw.
      All three pass the solution's tests and their rigs (D.20 c, e, j);
      their first start is runs 109, 110 and 111.
@@ -3306,6 +3338,19 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
         and save. Without the context cache, the db read/write pressure
         goes up a lot. Some servers do disable the non player biota
         cache." Do not propose it again.
+        THE USER, 5 December: "most larger servers set
+        ShardNonPlayerBiotaCacheTime to 0". The test's Config.js has the
+        default, 11 (minutes); the players' is 31. What the non-player
+        cache holds here is small: run 107's dump has 2,107 cached
+        biotas, about 500 of them players, and outside the players'
+        spell rows 207,000 tracked entries in all. So about 1,600
+        non-player biotas and some tens of MB. With 0 that memory is not
+        held, and every save of a non-player biota reads it from the
+        database first.
+        NOT CHANGED during queue22 and queue23: a setting that changes
+        between a baseline and its candidates mixes the two effects.
+        To decide at the reassessment after queue23: 0 in the test's
+        Config.js from then on.
      NOT CODE: compacting gen2 more often (GCConserveMemory) would give
      back much of the 3.3 GB at the price of blocking collections. The
      user's rule puts GC settings after the code, judged on the worst
@@ -3421,6 +3466,8 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-12-05, queue22: 500 clients, 20% dungeons, 4 world threads (C.20)
+  q22-base-1                  1.761   7.68    10.00    159    23.9   46.9    145
   2026-12-02, the first baseline with 500 clients, 15% dungeons, 4 world
   threads (C.19). Not comparable with the runs below
   c5-base-5                   1.514   6.35     8.69    137    25.4   46.1    159
