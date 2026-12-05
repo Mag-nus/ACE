@@ -141,6 +141,11 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
            and BSPTree adjusts working copies the path keeps (D.21)
            (pq-tr)
   pqm3tr   pqm3 + pqtr's change (pq-m3-tr)
+  pqsu     pqpp + one Setup for each setup id (D.20 j) (pq-setup)
+  pqen     pq + the enchantment heartbeat finds the top layers only when
+           an enchantment is damage or healing over time (D.21) (pq-ench)
+  pqm3en   pqm3 + pqen's change (pq-m3-en)
+  pqm3su   pqm3 + pqsu's change (pq-m3-su)
 
 
 ================================================================================
@@ -327,7 +332,9 @@ measured window.
                       all at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
                       user manages what else runs on the VM (29th).
-  --- queue22 (C.20): starts at 13:30 on the 2nd, the user's time --------
+  --- queue22 (C.20): started 13:30 on the 2nd; the host rebooted at -----
+  --- 14:00 and nothing was measured. RESTARTED 09:13 on the 5th on the --
+  --- user's word ("start the queue"); queue23 (C.21) is chained. --------
   108  -              q22-base-1                pq       dungeons  ready
   109  -              q22-sb-1                  pqsb     dungeons  ready
   110  -              q22-pp-1                  pqpp     dungeons  ready
@@ -2622,6 +2629,35 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
      (614d5e8d at 12:14), and runc.sh writes the md5 into run.txt.
      Kills, and with them corpses, loot and memory, may differ from run
      107 for that reason alone.
+     14:00, RUN 108's FIRST TRY FAILED, not the build: the database
+     host (192.168.206.133) stopped answering 4.5 minutes into the
+     window ("Unable to connect to any of the specified MySQL hosts";
+     from this VM "No route to host", while this VM's own network is
+     up). The server idled for 4 minutes in the connection's retries and
+     then ended with an unhandled RetryLimitExceededException on the
+     world thread (GetCachedQuest, from an emote). matrixc.sh kept the
+     folder as -failed and waits for the database's port before it tries
+     the run again. Nothing to fix on this VM.
+     WHAT ITS 4.5 MINUTES OF WINDOW SHOWED at 20% (not a result): 1.70 to
+     1.82 cores, RSS 10.2-10.3 GB, MemAvailable 2.77-2.93 GB.
+     ALSO SEEN in its log: 16,299 warnings "UpdateObjectInternal -
+     avoided CurCell=null" in 34 minutes, from six objects (one corpse
+     7,053 times): an object whose transition ends in no cell is tried
+     again every physics tick, with a warning each time. Not followed
+     yet.
+     THE CAUSE, known on 5 December: Windows rebooted the host for an
+     update (the user). The database went with it at 14:00, and this VM
+     stopped soon after 14:08 and came up again at 08:58 on the 5th.
+     NO RUN OF queue22 OR queue23 WAS MEASURED. The three days are gone.
+     The builds, the scratch branches and the rigs are as they were. The
+     queue scripts are not running, and a start needs the user's word
+     again.
+     5 DECEMBER, 09:13: RESTARTED. The user: "start the queue". queue22
+     runs its plan from the top (the first try's folder is kept as
+     -failed) and queue23 waits behind it. The server of q22-base-1 was
+     ready at 09:14:22 and the clients were logging in. Expected: queue22
+     to about 19:15, queue23 to about 05:30 on the 6th. THE USER: "We'll
+     reassess after queue 23". Nothing is started after queue23.
      NOT DONE BEFORE IT: no server was started with pqsb, pqpp or pqrw.
      All three pass the solution's tests and their rigs (D.20 c, e, j);
      their first start is runs 109, 110 and 111.
@@ -2630,12 +2666,10 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
      queue of three candidates is base, X, Y, Z, Z, Y, X, base: 8 runs,
      10 hours.
        queue22  this one                          10 h    to ~23:30, 2nd
-       queue23  the three together as the new
-                base (pqm3, built), the physics
-                allocation cut (D.21, pqm3tr,
-                built), one Setup for each setup
-                id (D.20 j), one more that is
-                ready by then                     10 h    to ~09:30, 3rd
+       queue23  C.21: the three together as the
+                new base, the two allocation cuts
+                of D.21, one Setup for each id
+                (all built)                       10 h    to ~09:30, 3rd
        queue24  the three that players bring: the
                 enchantment queries, the biota
                 saves, the send path              10 h    to ~19:30, 3rd
@@ -2646,6 +2680,29 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
      to write than the queue before it takes to run, and for what the
      new dumps show. A candidate that fails its check before a run
      leaves its queue shorter.
+
+C.21 queue23: the new base and three more candidates (2 December; ready,
+     chained: queue23.sh waits for queue22's end marker and reads its
+     plan then; it does not start if the spell-row guard stopped
+     queue22). The user, 12:55: "you'll have 3 days. Learn from what you
+     discover and try more runs and new things if needed".
+       116 q23-base-1  pqm3    + dump   pq + queue22's three
+       117 q23-tr-1    pqm3tr           transitions keep their spheres
+                                        and positions (D.21)
+       118 q23-en-1    pqm3en           the enchantment heartbeat (D.21)
+       119 q23-su-1    pqm3su  + dump   one Setup for each id (D.20 j)
+       120 q23-su-2    pqm3su
+       121 q23-en-2    pqm3en
+       122 q23-tr-2    pqm3tr
+       123 q23-base-2  pqm3
+     10 hours, from about 23:30 on the 2nd to 09:30 on the 3rd.
+     IF queue22 shows that one of its three does not hold, pqm3 and the
+     four builds on it are rebuilt without it before queue23 starts
+     (the plan is read at the start).
+     WHAT IT ANSWERS: the allocation rate, the collections and the
+     pauses with each of the two allocation cuts, against two runs of the
+     new base; the Setup count in the dump; and with q23-base-1 against
+     queue22's runs, what the three together give.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -2984,7 +3041,8 @@ D.19 What is in the heap of master at 50% of the dungeons (run 81's dump,
 D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
      C.19; heapstat-c5-base-5.txt, heapowners-c5-base-5.txt)
      THE ACCOUNT at the window's end (working set 9.67 GB):
-       live data            5.1 GB   the dump after forcegc2
+       live data            5.1 GB   the dump after forcegc2 (4.45 GB
+                                     of it reachable: D.21)
        free space in gen2   3.3 GB   1.7 GB at the window's start
        the rest             1.3 GB   gen1, LOH, gen0's budget, native
      THE LIVE 5.1 GB by groups of types (MB):
@@ -3227,10 +3285,20 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
         - EXPECTED under load: about 100 MB less.
         - Before, a part shared its Position object with the setup's
           copy of the part. Now it has its own.
-        - NOT LOOKED AT YET: one Setup for each setup id, as #4577 did
-          for Animation. 159,905 Setups with their sphere lists are
-          about 60 MB. It needs every reader of a Setup's spheres
-          checked.
+        - ONE SETUP FOR EACH SETUP ID, as #4577 did for Animation. BUILT
+          on top of the parts change: branch pq-setup, builds pqsu and
+          pqm3su. Setup.Get keeps one Setup for an id in a
+          ConcurrentDictionary: 1 file, 9 lines added, 1 removed.
+          CHECKED: nothing in the tree writes to a Setup's spheres or
+          cylspheres (every write to a Center, Radius or LowPoint is to
+          a copy), nothing sets Setup.Owner, and with the parts change a
+          Setup from the dat has no parts. Simple and particle setups
+          are made outside Get and stay one for each object.
+          RIGS: the parts rig gives the same parts for all 16,246
+          objects, and the physics rig (D.21) the same file over
+          1,120,000 moves. One object keeps 216 to 336 B less (human
+          setup 6,184 -> 5,848 B). On run 107's 159,905 objects about
+          40 MB, not the 60 guessed above.
      k. BY DESIGN, not a finding: the cached contexts. The user: "we
         keep the context until the biota is no longer valid. This makes
         the saving much quicker and only the properties changed are
@@ -3305,18 +3373,39 @@ D.21 The physics allocations that still lead, and the first cut (2
      EXPECTED under load: the sites above that it covers are about 22%
      of run 107's allocation (find_collisions, Reset, TransitionalInsert,
      the two caches, transition). Not measured.
+     THE ENCHANTMENT HEARTBEAT (branch pq-ench, builds pqen and pqm3en;
+     2 files, 33 lines added, 2 removed). EnchantmentManager.HeartBeat
+     runs every 5 s for an object that has enchantments. It grouped and
+     sorted them all (GetEnchantmentsTopLayer, LINQ) to hand the top
+     layers to HeartBeat_DamageOverTime, which only looks for damage,
+     nether damage and healing over time. Now it asks first whether any
+     enchantment is one of those three (one pass, no allocation), and
+     skips both calls when none is. That is exact: the top layers are a
+     subset of the enchantments.
+     - RIG (/home/user/ace-ench/rig): 40,000 random registries, none in
+       which the top layers hold an over-time enchantment and the check
+       says no. With 77 enchantments, as these characters have, the top
+       layers cost 24,136 B and 4.0 us; the check 0 B and 46 ns. With 10:
+       5,464 B. With 1: 1,040 B.
+     - EXPECTED under load: GetEnchantmentsTopLayer is 4.3% of run 107's
+       allocation, EnchantmentManager.HeartBeat 6.0% in all.
+     - A mod that patches HeartBeat_DamageOverTime is no longer called
+       on a heartbeat without such an enchantment.
      NOT DONE: CylSphere.IntersectsSphere's copy (a nested transition can
      run while it is in use, so one kept copy is not enough);
      enter_cell_server and GetVisibleObjects (the visibility lists).
-     ALSO FOUND, not followed yet: the creatures and corpses that are
-     nowhere (D.20's census). What refers to them
-     (census-refs-c5-base-5.txt): their own managers, and from outside
-     LinkedListNode<Creature> (1,619 of the 1,785 creatures),
-     LinkedListNode<WorldObject> (968 creatures, 926 corpses), action
-     queue tuples, closures, Creature[] arrays, GeneratorProfile (92).
-     Whether they are reachable or only not collected yet is not known:
-     the dump was taken 23 s after the forced collection, and 23 s of
-     kills are about 600.
+     RETRACTED: that the creatures and corpses that are nowhere (D.20's
+     census) might be held by something. A reachability pass over the
+     same dump (heapcensus REACH=1, 44 s) follows the roots: of the 1,521
+     corpses none is reachable, of the 2,225 spell projectiles none, of
+     the 1,785 creatures 157. The rest died after the forced collection
+     and was not collected yet. What refers to them
+     (census-refs-c5-base-5.txt) is as dead as they are.
+     THE SAME PASS gives the dump's true live size: 58.1 of the 70.1
+     million objects and 4.45 of the 5.09 GB are reachable
+     (typestat-live-c5-base-5.txt lists them by type). D.20's "live data
+     5.1 GB" is the dump's size, 0.64 GB too high. 5,754 of the 101,361
+     items in corpses are dead too.
 
 
 ================================================================================
