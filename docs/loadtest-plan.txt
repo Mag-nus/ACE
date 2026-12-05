@@ -336,16 +336,20 @@ measured window.
   --- 14:00 and nothing was measured. RESTARTED 09:13 on the 5th on the --
   --- user's word ("start the queue"); queue23 (C.21) is chained. --------
   108  5th 09:13      q22-base-1                pq       dungeons  done
-  109  -              q22-sb-1                  pqsb     dungeons  ready
-  110  -              q22-pp-1                  pqpp     dungeons  ready
-  111  -              q22-rw-1                  pqrw     dungeons  ready
-  112  -              q22-rw-2                  pqrw     dungeons  ready
+  109  5th 10:30      q22-sb-1                  pqsb     dungeons  done
+                      109 IS DISTURBED: the database host did not
+                      answer from about 11:15, inside its window, to
+                      12:08. Rerun as 116
+  110  5th 12:10      q22-pp-1                  pqpp     dungeons  done
+  111  5th 13:27      q22-rw-1                  pqrw     dungeons  done
+  112  5th 14:42      q22-rw-2                  pqrw     dungeons  running
   113  -              q22-pp-2                  pqpp     dungeons  ready
   114  -              q22-sb-2                  pqsb     dungeons  ready
   115  -              q22-base-2                pq       dungeons  ready
-                      Runs 108-115: 500 clients and `/loadtest on 20
-                      dungeons`, 4 world threads. 108-111 end with a
-                      heap dump.
+  116  -              q22-sb-1-r                pqsb     dungeons  ready
+                      Runs 108-116: 500 clients and `/loadtest on 20
+                      dungeons`, 4 world threads. 108-111 and 116 end
+                      with a heap dump. 116 reruns 109.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -2591,6 +2595,7 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
        113 q22-pp-2    pqpp
        114 q22-sb-2    pqsb
        115 q22-base-2  pq
+       116 q22-sb-1-r  pqsb  + dump   rerun of 109, added on the 5th
      The two runs of each build are equally far from the middle of the
      queue, so a drift over the night cancels. About 75 min a run, 10
      hours in all: to about 23:30.
@@ -2690,6 +2695,186 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
      probe.py had died with the reboot. Restarted at 10:35. During the
      window the user and this session worked on another branch on the
      share: file edits and a few web requests on this VM, no build.
+     RUN 109, q22-sb-1 (pqsb, characters' spell books), window
+     10:56-11:41; outside load clean (0.22 cores, 2,195 MiB at most).
+     DISTURBED (found at 13:50): THE DATABASE HOST WENT AWAY INSIDE
+     THIS WINDOW. serverstatus answered at 11:11:19. The next three
+     failed at 11:24:41, 11:34:45 and 11:45:51, each after ten retries
+     (3 to 4 minutes). So the host went between 11:11 and about 11:21,
+     and for at least the last 20 of the window's 45 minutes no save
+     reached the database. The server logged nothing else about it.
+     THE PROCESS FIGURES BELOW ARE NOT A MEASURE OF THE CHANGE. Rerun:
+     q22-sb-1-r with a dump, added to the end of queue22's plan (run
+     116; CLAUDE.md's rule for uncertain runs).
+                               108 base    109 spell books
+       cores                   1.761       1.757
+       world update, ms        7.68        7.73
+       longest update, ms      145         1,410
+       allocation, MB/s        159         153
+       collections             1,076       1,247
+       pause each / all        46.9 ms / 50.5 s    50.4 ms / 62.9 s
+       gen2 size, GB           9.02-9.11   8.24-8.34
+       peak RSS, MiB           10,053      9,264
+       least MemAvailable, MiB 1,770       4,001
+     THE CHANGE IS IN THE DUMP as built: a character's biota is 43,289 B
+     where it was 94,938 (offline, 3,988 of them) and 49,904 where it was
+     101,564 (online, 500): 221 MB less. The Dictionary<int, float> entry
+     arrays fall from 285 to 11 MB; 4,488 SortedList and 63 MB of float
+     arrays come.
+     WHAT THIS RUN DOES NOT SHOW (CORRECTED at 13:50; first written
+     without knowing of the outage, with "why is not known"):
+     - The process is 0.8 GB smaller (RSS, gen2) than 108's. That is
+       the outage and not the change: with no save reaching the
+       database, the cached shard biotas ran out after their 11
+       minutes, and 109's dump holds 3,335 contexts where 108's holds
+       22,200. At 45-50 KB a context (run 110, below) that is 0.8-0.9
+       GB. The change itself is the 0.22 GB seen in the dump.
+     - More collections and more pause (the GC gave itself 331 MB
+       between collections where it had 398), and a 1.4 s update that
+       is not a GC pause (the longest pause of the window is under
+       0.25 s): not to be read in a disturbed run. When the 1.4 s
+       update fell was not looked up.
+     - 109's dump was taken WITHOUT the forced collection: forcegc2 did
+       not run (no "Garbage Collection forced" line), probably because
+       the console was still inside the failing serverstatus. It holds
+       34 million dead objects. Its reachability pass found too little
+       at first: the root list had missed a block of static fields
+       (run 110). The corrected pass gives 4,396 MB live, with 3,335
+       contexts: not comparable with 108's 5,766.
+     - 108 was the first start after a boot and has no outside-load
+       record.
+     THE DATABASE HOST WENT AWAY AGAIN between 11:11 and about 11:21,
+     INSIDE 109's window (CORRECTED at 13:50; first written as
+     "11:42-11:46, after 109's window and dump", which is only when it
+     was noticed: see run 109). The server's last saves failed ("Unable
+     to connect to any of the specified MySQL hosts") and it had to be
+     killed; the spell
+     row count after the run could not be taken. From this VM: no answer
+     at 192.168.206.133. The queue waits in waitdb before run 110. Told
+     the user at 11:55.
+     12:08, THE DATABASE ANSWERS AGAIN (the user: "the database is back
+     up, continue the queue"). matrixc.sh went on by itself: run 110,
+     q22-pp-1, started at 12:10:43. The spell rows counted then, after
+     run 109: 4,488 characters, 16,420,696 rows, the same sum. So the
+     saves of pqsb's books changed no row. Six runs are left: queue22
+     to about 19:55, queue23 to about 06:10 on the 6th.
+     RUN 110, q22-pp-1 (pqpp, parts made once), window 12:36-13:21;
+     outside load clean (0.22 cores, 2,187 MiB at most). Its first start
+     in a server: no exception.
+                               108 base    110 parts once
+       cores                   1.761       1.794
+       world update, ms        7.68        7.74
+       longest update, ms      145         129
+       allocation, MB/s        159         158
+       collections             1,076       1,067
+       pause each / all        46.9 ms / 50.5 s    46.8 ms / 49.9 s
+       gen2 size, GB           9.02-9.11   9.15-9.63
+       peak RSS, MiB           10,053      10,625
+       least MemAvailable, MiB 1,770       2,640
+       live heap (dump), MB    5,766       5,989
+     Clients: 500 started, 500 scripts, none closed, no error. Server: 8
+     errors, 47,786 "avoided CurCell=null" warnings. Spell rows after
+     it: 16,420,696.
+     THE CHANGE IS IN THE DUMP as built (reachable objects; both dumps
+     were taken after forcegc2):
+                               108 base           110 parts once
+       PhysicsObj                220,749            208,405
+       PhysicsPart             2,681,600  184 MB  1,319,064   91 MB
+       PhysicsPart[]             441,573   38 MB    222,899   15 MB
+       List<PhysicsPart>         441,572   14 MB    222,899    7 MB
+       parts per PhysicsObj         12.1                6.3
+     123 MB less: 551 B a physics object (1,118 -> 567 B).
+     THE PROCESS IS NOT SMALLER, and the reason is the shard biota
+     cache, not the change. 110's dump holds 29,580 cached contexts
+     where 108's holds 22,200. The EF Core and shard model types take
+     1,385 MB where they took 1,181, and the service and logger
+     dictionaries that each context brings take about 0.1 GB more. The
+     live heap outside the physics parts is 0.35 GB larger: roughly
+     45-50 KB for each added context (by difference between two runs,
+     not measured on one). 109's dump holds 3,335, because of the
+     outage (run 109). So with
+     ShardNonPlayerBiotaCacheTime at its default of 11 minutes, the
+     number of biotas cached at the dump moves the heap by more than
+     any of queue22's changes saves, and one pair's process figures
+     (gen2, RSS) cannot show a change of 0.1-0.2 GB. The dump's type
+     totals can. Why 108 and 110 differ is not known. The 500 online
+     characters hold 28,556 items in both dumps; 108's cache has 21,700
+     biotas besides the characters and 110's 29,080. Whether the cached
+     biotas are those items was not checked.
+     CPU, allocation and pauses: no difference that a pair can show.
+     THE REACHABILITY PASS WAS WRONG FOR THIS DUMP at first. It gave
+     5,287 MB live, without the offline characters' spell books, the
+     dat file index and the GUID queue. ClrMD's root list (1 pinned
+     handle, 48 strong handles, 145 stack roots) had missed one
+     Object[] on the pinned heap, a block of static fields, with 703 MB
+     under it. heapcensus now also walks from every pinned Object[]
+     that the roots did not reach (the old source is kept as
+     Program.cs.pre-statics). On 108's dump that adds one empty array,
+     so its 5,766 MB stands. To check with the corrected pass in the
+     next warm-up: 109's dump (the pass "found too little" there, which
+     may have been this and not the missing forced collection) and run
+     107's (D.21's 4.45 GB).
+     13:52, WITH THE RERUN (run 116) queue22 ends at about 20:55 and
+     queue23 at about 06:50 on the 6th. The user, told of it: "keep the
+     rerun".
+     DONE at 14:50, the corrected pass on the two older dumps: 109's
+     had a missed block too (508 MB under it; 4,396 MB live in all);
+     run 107's had none, so D.21's 4.45 GB stands.
+     RUN 111, q22-rw-1 (pqrw, spell rows not tracked), window
+     13:52-14:37. Its first start in a server: no exception and no
+     failed command (so no database outage).
+                               108 base    111 rows untracked
+       cores                   1.761       1.788
+       world update, ms        7.68        7.69
+       longest update, ms      145         203
+       allocation, MB/s        159         156
+       collections             1,076       1,058
+       pause each / all        46.9 ms / 50.5 s    49.3 ms / 52.1 s
+       gen2 size, GB           9.02-9.11   7.91-7.96
+       peak RSS, MiB           10,053      8,302
+       least MemAvailable, MiB 1,770       3,588
+       live heap (dump), MB    5,766       4,606
+     Clients: 500 started, 500 scripts, none closed, no error. Server: 8
+     errors, 50,558 "avoided CurCell=null" warnings. Spell rows after
+     it: 16,420,696 and the same sum, so saving untracked rows lost
+     none.
+     THE CHANGE IS IN THE DUMP as built (reachable objects):
+                                             108 base         111
+       tracked entries (InternalEntityEntry) 2,808,124     700,339
+       Snapshot<uint, int, object>           1,872,621           0
+       Snapshot<uint, int, float>            1,872,621           0
+       BiotaPropertiesSpellBook rows         1,872,621   1,867,415
+       EF Core and shard model types, MB         1,181         564
+       cached contexts                          22,200      14,888
+     The 500 online characters' 1.87 million spell rows are still there
+     (71 MB) and no longer tracked.
+     HOW MUCH OF THE 1.16 GB IS THE CHANGE: about 0.68 GB (the rig's
+     1.37 MB a character, times 500; the types that only tracking
+     brings add up to the same). About 0.33 GB is the cache again:
+     7,312 fewer contexts at some 46 KB (D.20 k). The last 0.1 GB is
+     other differences between two runs (16,000 fewer physics objects
+     among them). So of the 1.1 GB less gen2 and 1.75 GB less RSS, two
+     thirds at most is the change; the second pair has to say.
+     CPU, allocation: no difference. The pause is 2.4 ms longer each
+     with a smaller heap; a pair cannot say whether that is the run.
+     OUTSIDE LOAD of this window: clean by hostload (0.21 cores, 2,023
+     MiB at most), BUT TWO THINGS:
+     - 165 MB was swapped in during the window (2.4 MB in 110's). This
+       session's dump passes in the warm-up (13:28-13:48: three
+       reachability passes and the unreached-heads pass, which keeps
+       two more sets of 10-80 million addresses) took so much memory
+       that the VM swapped 4.6 GB out between 13:33 and 13:49, part of
+       it the server's.
+     - The speed probe's loop takes 92 ms since 13:34, where it took 64
+       all day. Every vCPU, new processes too. It began in the same
+       minute as that swapping and has not gone back. The server does
+       not show a slower CPU: cores and world update are those of 108
+       and 110. Cause not known; the probe cannot tell this from the
+       host giving less CPU until it goes back.
+     FROM NOW ON: one reachability pass at a time, in the first minutes
+     of a warm-up while the new server is small, and no heads pass while
+     a server runs. (The three passes of 14:43-14:50, in 112's warm-up,
+     still swapped 0.4 GB out.)
      NOT DONE BEFORE IT: no server was started with pqsb, pqpp or pqrw.
      All three pass the solution's tests and their rigs (D.20 c, e, j);
      their first start is runs 109, 110 and 111.
@@ -2718,15 +2903,16 @@ C.21 queue23: the new base and three more candidates (2 December; ready,
      plan then; it does not start if the spell-row guard stopped
      queue22). The user, 12:55: "you'll have 3 days. Learn from what you
      discover and try more runs and new things if needed".
-       116 q23-base-1  pqm3    + dump   pq + queue22's three
-       117 q23-tr-1    pqm3tr           transitions keep their spheres
+       117 q23-base-1  pqm3    + dump   pq + queue22's three
+       118 q23-tr-1    pqm3tr           transitions keep their spheres
                                         and positions (D.21)
-       118 q23-en-1    pqm3en           the enchantment heartbeat (D.21)
-       119 q23-su-1    pqm3su  + dump   one Setup for each id (D.20 j)
-       120 q23-su-2    pqm3su
-       121 q23-en-2    pqm3en
-       122 q23-tr-2    pqm3tr
-       123 q23-base-2  pqm3
+       119 q23-en-1    pqm3en           the enchantment heartbeat (D.21)
+       120 q23-su-1    pqm3su  + dump   one Setup for each id (D.20 j)
+       121 q23-su-2    pqm3su
+       122 q23-en-2    pqm3en
+       123 q23-tr-2    pqm3tr
+       124 q23-base-2  pqm3
+     (The numbers moved up by one on the 5th: 116 is queue22's rerun.)
      10 hours, from about 23:30 on the 2nd to 09:30 on the 3rd.
      IF queue22 shows that one of its three does not hold, pqm3 and the
      four builds on it are rebuilt without it before queue23 starts
@@ -3349,8 +3535,38 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
         database first.
         NOT CHANGED during queue22 and queue23: a setting that changes
         between a baseline and its candidates mixes the two effects.
-        To decide at the reassessment after queue23: 0 in the test's
-        Config.js from then on.
+        DECIDED by the user, 5 December 14:45: "switch the
+        shardnonplayerbiotacachetime 0 after queue23". So from the first
+        run after queue23 every build's Config.js has
+        "ShardNonPlayerBiotaCacheTime": "0" (line 85 of
+        builds/<name>/Config.js); queue22 and queue23 keep 11.
+        CORRECTED, 5 December: "small" above was run 107 only.
+        queue22's dumps hold 22,200 (108), 29,580 (110) and 14,888
+        (111) cached contexts, about 500 of each the characters': 0.7
+        to 1.4 GB, and a difference between two runs of one plan that
+        is larger than any of queue22's changes (C.20, run 110). Why
+        run 107 had a tenth of that is not known.
+        WHAT ONE CACHED BIOTA COSTS, from those three dumps:
+        - 30.6 KB that does not depend on the biota (30,605, 30,616
+          and 30,640 B): 270 types that come a whole number of times
+          for each context. The largest: the context's service scope
+          dictionary 7.9 KB, two method-name dictionaries 3.1 KB, a
+          type dictionary 2.9 KB, ten loggers and their nodes 1 KB,
+          then the state manager, the connection and the rest of EF
+          Core's per-context services.
+        - Its tracked rows: 42 a context in 108's dump (the characters'
+          spell rows left out), at some 370 B each: about 15 KB.
+        About 46 KB together, two thirds of it the context and not the
+        data. (By difference between two dumps: 45-50 KB.)
+        THE USER, 5 December 14:48: "If the non-player cache at its
+        default noise is larger than anything you're looking at now, it
+        sounds like at some point we should look at improving the cache
+        noise (usage/burden) as well so large servers can use the
+        cache". So the cache stays by design, and ITS COST A BIOTA IS
+        NOW A CANDIDATE, for the reassessment after queue23. Not looked
+        at yet: how a save can stay "only the changed properties,
+        without a read" when a cached biota does not own a live
+        context.
      NOT CODE: compacting gen2 more often (GCConserveMemory) would give
      back much of the 3.3 GB at the price of blocking collections. The
      user's rule puts GC settings after the code, judged on the worst
@@ -3451,6 +3667,10 @@ D.21 The physics allocations that still lead, and the first cut (2
      (typestat-live-c5-base-5.txt lists them by type). D.20's "live data
      5.1 GB" is the dump's size, 0.64 GB too high. 5,754 of the 101,361
      items in corpses are dead too.
+     CHECKED on 5 December with the corrected pass (C.20, run 110:
+     ClrMD's root list can miss a block of static fields): none was
+     missed in this dump. 58,103,731 objects and 4,246 MiB, the 4.45
+     GB above, stand.
 
 
 ================================================================================
@@ -3468,6 +3688,10 @@ lb       = loaded landblocks, window average (surface only)
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
   2026-12-05, queue22: 500 clients, 20% dungeons, 4 world threads (C.20)
   q22-base-1                  1.761   7.68    10.00    159    23.9   46.9    145
+  q22-sb-1                    1.757   7.73     9.97    153    27.7   50.4   1410
+    (q22-sb-1 is disturbed: no database from about 11:15. Rerun: -r)
+  q22-pp-1                    1.794   7.74     9.84    158    23.7   46.8    129
+  q22-rw-1                    1.788   7.69     9.94    156    23.5   49.3    203
   2026-12-02, the first baseline with 500 clients, 15% dungeons, 4 world
   threads (C.19). Not comparable with the runs below
   c5-base-5                   1.514   6.35     8.69    137    25.4   46.1    159
