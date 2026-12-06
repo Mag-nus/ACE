@@ -395,13 +395,15 @@ measured window.
                       117 runs after 122's: q23-en-1-r2 below. The
                       first run with the database at
                       192.168.206.132 (C.22, 12:05 on the 6th)
-  122  6th 14:41      q23-base-1-r2             pqm3     dungeons  running
-                      122's third attempt, with a dump, and that
-                      label's second start. The first, begun at
-                      13:26, was lost at 14:09, 18 minutes into the
-                      window: the database stopped answering at
-                      192.168.206.132 too, to 14:39 (C.22, 14:09 on
-                      the 6th)
+  122  -              q23-base-1-r2             pqm3     dungeons  waiting
+                      122's third attempt, with a dump. The label
+                      has been started twice and lost the database
+                      at 192.168.206.132 both times: begun 13:26,
+                      lost at 14:09, 18 minutes into the window;
+                      begun 14:41, lost at 14:50 in the warm-up
+                      (C.22, 14:09 and 14:50 on the 6th). matrixc
+                      starts it a third and last time when the
+                      database answers
   123  -              q23-en-1-r2               pqm3en   dungeons  ready
                       123 again
   124  -              q23-mx-2                  pqm3mx   dungeons  ready
@@ -3144,7 +3146,9 @@ C.22 queue24: every option once, then the second runs (5 December)
      the first runs end at about 14:40 on the 6th, the second runs
      at about 00:30 on the 7th. With q23-en-1-r2: about 15:55 and
      about 01:50 on the 7th. After the outage of 14:09-14:39: about
-     17:10 and about 03:05 on the 7th.)
+     17:10 and about 03:05 on the 7th. From 14:50 the queue waits
+     again: ten runs are left, 12.5 hours from the minute the
+     database answers and stays.)
      17:09, THE HANDOVER WENT AS PLANNED: queue22 finished after 113,
      queue24 started 114 (q22-sb-1-r) at 17:10:08.
      17:14, pqm3v ADDED: built and checked in 114's warm-up (D.21). Its
@@ -4131,6 +4135,23 @@ C.22 queue24: every option once, then the second runs (5 December)
        152 MB/s. Three pieces of a run are not a run, but they
        agree, and no first run of a candidate stands out from them
        in CPU (su 1.745, np0 1.738, vis 1.775, mx 1.730).
+     14:50 on the 6th, AND AGAIN, TEN MINUTES AFTER IT CAME BACK: the
+     eighth time. q23-base-1-r2's second start (14:41:54) is lost in
+     its warm-up:
+       14:39:54   the database answers again (above)
+       14:50:03   the last save that went through
+       14:54:18   the server process ends, this time on the read in
+                  GetCachedQuest from a creature's heartbeat emote
+                  (the other of the two places, as on the 2nd and
+                  at 21:06 on the 5th); rc=3
+     - THE LABEL HAS ONE START LEFT: matrixc tries a label three
+       times. If the third is lost too it goes on to q23-en-1-r2
+       without a base; the base is then written into the plan
+       again under a new label at matrixc's place.
+     - A DATABASE THAT COMES AND GOES costs a start each time: the
+       queue's check takes the first answer on port 3306, waits 120
+       s and starts. It has no way to know that the database will
+       stay.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
