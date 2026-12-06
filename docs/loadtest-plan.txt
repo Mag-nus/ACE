@@ -146,6 +146,18 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
            an enchantment is damage or healing over time (D.21) (pq-ench)
   pqm3en   pqm3 + pqen's change (pq-m3-en)
   pqm3su   pqm3 + pqsu's change (pq-m3-su)
+  pqm3np0  pqm3's files with "ShardNonPlayerBiotaCacheTime": "0" in
+           Config.js (5 December; D.20 k)
+  pqm3mx   pqm3 + a save runs the biota cache's maintenance too
+           (D.20 k) (pq-mx on pq-src, pq-m3-mx merged). Only
+           ACE.Database.dll differs from pqm3 (md5 7f122d3a), so the
+           run's dll_md5, which is ACE.Server.dll's, is pqm3's.
+  pqm3v    pqm3 + three physics allocation cuts: the cylinder copy, the
+           cell object list, the occlusion set (D.21) (pq-vis on pq-src,
+           pq-m3-vis merged; md5 483ef7dc)
+  pqm3v2   pqm3v + Distinct's set in GetVisibleObjects kept for each
+           thread (D.21) (pq-vis2 on pq-vis, pq-m3-vis2 merged; md5
+           65edaa44). Built and checked on 6 December; in no queue
 
 
 ================================================================================
@@ -339,17 +351,71 @@ measured window.
   109  5th 10:30      q22-sb-1                  pqsb     dungeons  done
                       109 IS DISTURBED: the database host did not
                       answer from about 11:15, inside its window, to
-                      12:08. Rerun as 116
+                      12:08. Rerun as 114
   110  5th 12:10      q22-pp-1                  pqpp     dungeons  done
   111  5th 13:27      q22-rw-1                  pqrw     dungeons  done
-  112  5th 14:42      q22-rw-2                  pqrw     dungeons  running
-  113  -              q22-pp-2                  pqpp     dungeons  ready
-  114  -              q22-sb-2                  pqsb     dungeons  ready
-  115  -              q22-base-2                pq       dungeons  ready
-  116  -              q22-sb-1-r                pqsb     dungeons  ready
-                      Runs 108-116: 500 clients and `/loadtest on 20
-                      dungeons`, 4 world threads. 108-111 and 116 end
-                      with a heap dump. 116 reruns 109.
+  112  5th 14:42      q22-rw-2                  pqrw     dungeons  done
+  113  5th 15:55      q22-pp-2                  pqpp     dungeons  done
+  --- queue24 (C.22): the user, 16:15 on the 5th: one run of every -------
+  --- option before any second run. What was left of queue22 and all ----
+  --- of queue23, in a new order -----------------------------------------
+  114  5th 17:10      q22-sb-1-r                pqsb     dungeons  done
+  115  5th 18:26      q23-base-1                pqm3     dungeons  done
+                      115 IS NOT COMPARABLE: the load grew all through
+                      its window (C.22, RUN 115). Rerun as 122
+  116  5th 19:42      q23-tr-1                  pqm3tr   dungeons  done
+  117  5th 22:43      q23-en-1                  pqm3en   dungeons  done
+                      117 IS NOT COMPARABLE: the creature fight spread
+                      over the north-west from 23:25, in its window
+                      (C.22, RUN 117). Rerun as 123. It was the second
+                      attempt: in the first, begun at 20:55, the
+                      database host stopped answering in the warm-up
+                      (C.22, 21:06)
+  118  5th 23:56      q23-su-1                  pqm3su   dungeons  done
+  119  6th 01:10      q23-np0-1                 pqm3np0  dungeons  done
+  120  6th 02:25      q23-vis-1                 pqm3v    dungeons  done
+  121  6th 07:13      q23-mx-1                  pqm3mx   dungeons  done
+                      The second attempt. The first, begun at 03:38,
+                      ended at 04:44: the database host stopped
+                      answering at 04:35, 31 minutes into the
+                      window, and answered again at 07:11 (C.22,
+                      04:40 on the 6th)
+  122  6th 10:41      q23-base-1-r              pqm3     dungeons  not valid
+                      The second attempt: the database host stopped
+                      answering at 11:42, 36 minutes into the
+                      window, and there is no dump (C.22, 11:42 on
+                      the 6th). The first, begun at 08:28, lost it
+                      at 09:27 (C.22). A third attempt runs after
+                      123: q23-base-1-r2 below
+  123  6th 12:11      q23-en-1-r                pqm3en   dungeons  done
+                      123 IS NOT COMPARABLE EITHER: the creature fight
+                      spread over the mainland from 12:27, in the
+                      warm-up, to 54,500-77,900 creatures in the
+                      window (C.22, RUN 123). A third attempt of
+                      117 runs after 122's: q23-en-1-r2 below. The
+                      first run with the database at
+                      192.168.206.132 (C.22, 12:05 on the 6th)
+  122  6th 14:41      q23-base-1-r2             pqm3     dungeons  running
+                      122's third attempt, with a dump, and that
+                      label's second start. The first, begun at
+                      13:26, was lost at 14:09, 18 minutes into the
+                      window: the database stopped answering at
+                      192.168.206.132 too, to 14:39 (C.22, 14:09 on
+                      the 6th)
+  123  -              q23-en-1-r2               pqm3en   dungeons  ready
+                      123 again
+  124  -              q23-mx-2                  pqm3mx   dungeons  ready
+  125  -              q23-vis-2                 pqm3v    dungeons  ready
+  126  -              q23-su-2                  pqm3su   dungeons  ready
+  127  -              q23-en-2                  pqm3en   dungeons  ready
+  128  -              q23-tr-2                  pqm3tr   dungeons  ready
+  129  -              q23-base-2                pqm3     dungeons  ready
+  130  -              q22-sb-2                  pqsb     dungeons  ready
+  131  -              q22-base-2                pq       dungeons  ready
+                      Runs 108-131: 500 clients and `/loadtest on 20
+                      dungeons`, 4 world threads. Heap dumps end
+                      108-111, 114, 115, 118, 119, 121 and 122. 114
+                      reruns 109, 122 reruns 115, 123 reruns 117.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -2596,6 +2662,8 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
        114 q22-sb-2    pqsb
        115 q22-base-2  pq
        116 q22-sb-1-r  pqsb  + dump   rerun of 109, added on the 5th
+     (MOVED at 16:18 on the 5th: these three run in queue24, C.22, as
+     124, 125 and 114.)
      The two runs of each build are equally far from the middle of the
      queue, so a drift over the night cancels. About 75 min a run, 10
      hours in all: to about 23:30.
@@ -2724,11 +2792,14 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
      WHAT THIS RUN DOES NOT SHOW (CORRECTED at 13:50; first written
      without knowing of the outage, with "why is not known"):
      - The process is 0.8 GB smaller (RSS, gen2) than 108's. That is
-       the outage and not the change: with no save reaching the
-       database, the cached shard biotas ran out after their 11
-       minutes, and 109's dump holds 3,335 contexts where 108's holds
-       22,200. At 45-50 KB a context (run 110, below) that is 0.8-0.9
-       GB. The change itself is the 0.22 GB seen in the dump.
+       the biota cache and not the change: 109's dump holds 3,335
+       contexts where 108's holds 22,200. At 45-50 KB a context (run
+       110, below) that is 0.8-0.9 GB. The change itself is the 0.22
+       GB seen in the dump. (CORRECTED at 18:40: first put down to
+       the outage, "the cached biotas ran out with no save reaching
+       the database". The cache dropped its login entries at
+       11:08:52, before the database went, and the rerun shows the
+       same with the database there: run 114, and D.20 k for why.)
      - More collections and more pause (the GC gave itself 331 MB
        between collections where it had 398), and a 1.4 s update that
        is not a GC pause (the longest pause of the window is under
@@ -2791,8 +2862,8 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
      dictionaries that each context brings take about 0.1 GB more. The
      live heap outside the physics parts is 0.35 GB larger: roughly
      45-50 KB for each added context (by difference between two runs,
-     not measured on one). 109's dump holds 3,335, because of the
-     outage (run 109). So with
+     not measured on one). 109's dump holds 3,335 (not the outage's
+     doing, as first written here: D.20 k). So with
      ShardNonPlayerBiotaCacheTime at its default of 11 minutes, the
      number of biotas cached at the dump moves the heap by more than
      any of queue22's changes saves, and one pair's process figures
@@ -2867,14 +2938,108 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
        it the server's.
      - The speed probe's loop takes 92 ms since 13:34, where it took 64
        all day. Every vCPU, new processes too. It began in the same
-       minute as that swapping and has not gone back. The server does
-       not show a slower CPU: cores and world update are those of 108
-       and 110. Cause not known; the probe cannot tell this from the
-       host giving less CPU until it goes back.
+       minute as that swapping and has not gone back. THE VM IS NOT
+       SLOWER (found at 15:11; the user: "nothing changed on the host
+       around 13:34"). A fresh copy of /usr/bin/python3.14 runs the
+       same loop in 64-68 ms, next to the installed one's 91-94, in
+       turns. So it is the installed binary's cached pages since the
+       swapping (how exactly was not looked into), and the probe reads
+       92 on an unchanged CPU. The server agrees: cores and world
+       update are those of 108 and 110. Until the probe is restarted
+       from its own copy of the binary (after run 112's window), 92 is
+       its normal value.
      FROM NOW ON: one reachability pass at a time, in the first minutes
      of a warm-up while the new server is small, and no heads pass while
      a server runs. (The three passes of 14:43-14:50, in 112's warm-up,
      still swapped 0.4 GB out.)
+     RUN 112, q22-rw-2 (pqrw, the second), window 15:08-15:53; outside
+     load clean (0.23 cores, 2,078 MiB at most; 67 MB swapped in); no
+     failed command.
+                               108 base    111 rw-1    112 rw-2
+       cores                   1.761       1.788       1.825
+       world update, ms        7.68        7.69        7.99
+       longest update, ms      145         203         133
+       allocation, MB/s        159         156         156
+       collections             1,076       1,058       1,056
+       pause each, ms          46.9        49.3        48.8
+       gen2 size, GB           9.02-9.11   7.91-7.96   8.62-8.82
+       peak RSS, MiB           10,053      8,302       9,331
+     Clients: 500 of 500, no error. Server: 6 errors, 82,899 "avoided
+     CurCell=null" warnings (50,558 in 111). Spell rows after it:
+     16,420,696, the same sum.
+     THE TWO RUNS OF ONE BUILD DIFFER BY 1.0 GB of peak RSS and 0.8 GB
+     of gen2. 112 has no dump, so how many contexts it had cached is
+     not known; 111 had 14,888, the fewest of the three dumps. Against
+     108 the build is 0.7 to 1.75 GB smaller by RSS; the change's own
+     share is the 0.68 GB that the dump shows. 131 (q22-base-2) gives
+     the second baseline.
+     15:56, THE PROBE RUNS FROM ITS OWN COPY of the binary
+     (tools/probe-python): 61.9 ms at once.
+     RUN 113, q22-pp-2 (pqpp, the second), window 16:21-17:06; outside
+     load clean (0.20 cores, 2,049 MiB at most; probe 62-77 ms; 0.9 MB
+     swapped in); no failed command.
+                               108 base    110 pp-1    113 pp-2
+       cores                   1.761       1.794       1.764
+       world update, ms        7.68        7.74        7.59
+       longest update, ms      145         129         129
+       allocation, MB/s        159         158         157
+       collections             1,076       1,067       1,068
+       pause each, ms          46.9        46.8        46.0
+       gen2 size, GB           9.02-9.11   9.15-9.63   9.01-9.18
+       peak RSS, MiB           10,053      10,625      10,183
+     Clients: 500 of 500, no error. Spell rows after it: 16,420,696,
+     the same sum.
+     PARTS MADE ONCE, both runs: nothing at the level of the process
+     (within what 108, 110 and 113 differ by, which is the cache), no
+     cost in CPU or pauses, and 123 MB less in the dump. 131 (base-2)
+     is still to come.
+     RUN 114, q22-sb-1-r (pqsb again, in queue24), window 17:35-18:20;
+     outside load clean (0.23 cores, 2,076 MiB at most; probe 61-76
+     ms; 0.5 MB swapped in); no failed command: the database was
+     there throughout.
+                               108 base    109 (lost)  114 rerun
+       cores                   1.761       1.757       1.763
+       world update, ms        7.68        7.73        7.56
+       longest update, ms      145         1,410       126
+       allocation, MB/s        159         153         156
+       collections             1,076       1,247       1,270
+       pause each, ms          46.9        50.4        48.5
+       pause in all, s         50.5        62.9        61.6
+       GC heaps                6           5           5
+       gen2 size, GB           9.02-9.11   8.24-8.34   9.01-9.23
+       peak RSS, MiB           10,053      9,264       10,116
+       live at the dump, MB    5,766       4,396       4,388
+     Clients: 500 of 500, no error. Spell rows after it: 16,420,696,
+     the same sum.
+     NO COST IN CPU OR IN THE UPDATE, and 109's 1.4 s update did not
+     come back.
+     MORE COLLECTIONS, AND THE REASON IS THE GC'S HEAP COUNT, NOT THE
+     ALLOCATION. The GC (DATAS) ran both spell-book runs on 5 heaps
+     and the five other runs of the day on 6. A heap's gen0 budget is
+     67.1 MB in all seven, so 335 MB go between two collections where
+     402 did: 18% more collections for the same allocation, and 62-63
+     s of pause in the window where the others have 49-52. The worst
+     pauses are the same (114 against 108: gen0 58 against 57 ms, gen1
+     85 against 88). The count does not move inside a window: every
+     tuning sample of 108 and 114 says "no change", at 1.85% of the
+     time in pauses on 6 heaps and 2.26% on 5. So it is settled in the
+     warm-up. (WRONG AS A RULE: run 116 lost a heap 29 minutes into
+     its window, C.22.) WHY 5 WITH THIS BUILD: not the spell-book
+     change itself, because pqm3 has it and ran on 6 (run 115). It is
+     D.10 again: the GC holds the pauses near 2% of the time with the
+     heap count, and 108's 1.86% on 6 heaps is at the edge of it.
+     Which side a run falls on there is chance. Collections and pause
+     totals of two runs compare only at the same heap count, and each
+     run's entry gives it from here on.
+     (tools/traceanalyzer with GCHIST=1 and GCDYN=1 on a run's
+     gcwin.nettrace.)
+     THE PROCESS IS NOT SMALLER IN THE WINDOW, AND THE DUMP IS 1.4 GB
+     SMALLER THAN 108's. That is the biota cache again, and now it is
+     understood (D.20 k): it holds what the logins put into it until
+     something reads a biota. Here that came at 18:12:07, 36 minutes
+     into the window, so the peak is the base's and the dump is not.
+     In 109 it came at 11:08:52, 12 minutes into the window. The
+     change's own share is the 0.22 GB of the spell books.
      NOT DONE BEFORE IT: no server was started with pqsb, pqpp or pqrw.
      All three pass the solution's tests and their rigs (D.20 c, e, j);
      their first start is runs 109, 110 and 111.
@@ -2913,6 +3078,9 @@ C.21 queue23: the new base and three more candidates (2 December; ready,
        123 q23-tr-2    pqm3tr
        124 q23-base-2  pqm3
      (The numbers moved up by one on the 5th: 116 is queue22's rerun.)
+     (MOVED AGAIN at 16:18 on the 5th: queue23.sh was stopped before it
+     ran anything. Its eight runs are in queue24, C.22, as 115-118 and
+     120-123.)
      10 hours, from about 23:30 on the 2nd to 09:30 on the 3rd.
      IF queue22 shows that one of its three does not hold, pqm3 and the
      four builds on it are rebuilt without it before queue23 starts
@@ -2921,13 +3089,1057 @@ C.21 queue23: the new base and three more candidates (2 December; ready,
      pauses with each of the two allocation cuts, against two runs of the
      new base; the Setup count in the dump; and with q23-base-1 against
      queue22's runs, what the three together give.
+C.22 queue24: every option once, then the second runs (5 December)
+     THE USER, 16:15, while run 113 (q22-pp-2) was 20 minutes into its
+     warm-up: "Save all the second runs until you've done 1 run of all
+     the options/ideas first."
+     DONE AT 16:18. Run 113 was left to finish: it is a second run, but
+     its 20 minutes would have been lost and it has to be run anyway.
+     queue23.sh was stopped before it ran anything. queue22 skips its
+     last three labels (empty done files) and ends after 113.
+     queue24.sh waits for its end marker, removes those files and runs
+     plan-q24.txt:
+       FIRST RUNS
+       114 q22-sb-1-r  pqsb     + dump   spell books; 109 lost the
+                                         database in its window
+       115 q23-base-1  pqm3     + dump   pq + queue22's three
+       116 q23-tr-1    pqm3tr            transitions (D.21)
+       117 q23-en-1    pqm3en            the enchantment heartbeat
+       118 q23-su-1    pqm3su   + dump   one Setup for each id (D.20 j)
+       119 q23-np0-1   pqm3np0  + dump   pqm3, non-player cache time 0
+       120 q23-vis-1   pqm3v             three physics allocation cuts
+                                         (D.21), added at 17:14
+       121 q23-mx-1    pqm3mx   + dump   a save runs the biota cache's
+                                         maintenance (D.20 k), added
+                                         at 18:35
+       122 q23-base-1-r pqm3    + dump   115 again: its load grew (RUN
+                                         115 below), added at 19:50
+       123 q23-en-1-r  pqm3en            117 again: its load grew too
+                                         (RUN 117 below), added at
+                                         00:00 on the 6th
+       122 q23-base-1-r2 pqm3   + dump   122 a third time: both
+                                         attempts lost the database
+                                         (11:42 on the 6th below),
+                                         added at 11:55 on the 6th
+       123 q23-en-1-r2 pqm3en            123 again: its load grew as
+                                         117's did (RUN 123 below),
+                                         added at 13:29 on the 6th
+       SECOND RUNS, the first runs' order turned round
+       124 q23-mx-2    pqm3mx
+       125 q23-vis-2   pqm3v
+       126 q23-su-2    pqm3su
+       127 q23-en-2    pqm3en
+       128 q23-tr-2    pqm3tr
+       129 q23-base-2  pqm3
+       130 q22-sb-2    pqsb
+       131 q22-base-2  pq
+     About 76 min a run: the first runs end at about 04:35 on the 6th,
+     the second runs at about 14:45. (As planned at 19:50. After the
+     database outage of 21:02-22:41, 21:06 below, and with 123 added:
+     the first runs end at about 07:35 on the 6th, the second runs at
+     about 17:40. After the outage of 04:35-07:11 on the 6th, and at
+     the 74 min a run takes: about 10:55 and about 20:50. After the
+     outage of 09:27-10:39: about 13:10 and about 23:00. With the
+     database at 192.168.206.132 from 12:11 and 122's third attempt:
+     the first runs end at about 14:40 on the 6th, the second runs
+     at about 00:30 on the 7th. With q23-en-1-r2: about 15:55 and
+     about 01:50 on the 7th. After the outage of 14:09-14:39: about
+     17:10 and about 03:05 on the 7th.)
+     17:09, THE HANDOVER WENT AS PLANNED: queue22 finished after 113,
+     queue24 started 114 (q22-sb-1-r) at 17:10:08.
+     17:14, pqm3v ADDED: built and checked in 114's warm-up (D.21). Its
+     two lines were written into plan-q24.txt behind the place matrixc
+     had read to (offset 659; the plan's first 659 bytes are as they
+     were), and a second gcwatch waits for its two labels.
+     18:29, EVERY WARM-UP FROM 115 ON HAS A GC TRACE
+     (scripts/gcwarm.sh -> gcwarm.nettrace in the run's folder): the GC
+     keyword only, as gcwatch has it for the window. It ends 21
+     minutes after the server's start, 3.5 minutes or more before the
+     window; 115's began 3 minutes after the start. It is for the
+     GC's heap count (run 114; 116 lost a heap in its window too).
+     18:35, pqm3mx ADDED BY THIS SESSION, and the user may drop it:
+     121 and 124. It comes from 114's dump (D.20 k): the biota cache
+     runs its maintenance only when a biota is read. Built and tested
+     in 115's warm-up. Its two lines went in behind matrixc's place
+     (offset 790), with a gcwatch and a gcwarm of their own.
+     ADDED BY THIS SESSION, and the user may drop it: 119. pqm3np0 is a
+     copy of the pqm3 build with one line of Config.js changed,
+     "ShardNonPlayerBiotaCacheTime": "0" (every other file has the same
+     md5). It is the setting the user wants after queue23 (D.20 k), here
+     once against 115, so that what the switch does to memory and to
+     the saves is measured before every run has it. No second run of it
+     is planned.
+     NOT IN IT, because not built: C.20's old queue24 (the enchantment
+     queries beyond the heartbeat, the biota saves, the send path),
+     D.20 b and d, D.21's "not done", and what one cached biota costs
+     (D.20 k). A candidate that is built and passes its checks while
+     the first runs go is put before the second runs.
+     19:50, 115 IS NOT COMPARABLE AND IS RUN AGAIN: q23-base-1-r, with
+     a dump, written into plan-q24.txt after 121 (behind matrixc's
+     place, offset 856; its own gcwatch and gcwarm). It is a first run,
+     so it goes before the second runs, which move one place.
+     RUN 115, q23-base-1 (pqm3), window 18:51-19:36; outside load
+     clean (0.22 cores, 2,093 MiB at most; probe 61-77 ms; 0.5 MB
+     swapped in); no failed command.
+     NOT COMPARABLE: THE LOAD GREW ALL THROUGH THE WINDOW.
+                             reset  19:01  19:11  19:21  19:31  end
+       creatures             19,096 21,358 24,106 22,887 29,465 27,292
+       dormant landblocks    179    393    789    752    1,509  1,651
+       active landblocks     523    571    614    620    891    661
+     The seven other runs of the 5th: 17,000-20,100 creatures and at
+     most 249 dormant landblocks at any status line.
+     What it measured, none of it the build's figure: 1.899 cores,
+     world update 8.78 ms (its single-threaded part 2.18 against
+     1.52-1.72), monster 9.91, 161 MB/s, 1,099 collections at 49.9 ms
+     (54.8 s), 6 GC heaps, longest update 137 ms, gen2 7.89-8.26 GB,
+     peak RSS 9,149 MiB, MemAvailable at least 4,194 MiB.
+     WHAT GREW (tools/lbcensus <dump>: players and creatures by
+     landblock, what the awake ones attack):
+                                             108 base    115
+       landblocks loaded                     673         2,363
+         dormant                             154         1,762
+         with a player                       93          88
+       creatures on a landblock              19,467      27,786
+         in a dungeon cell                   17,976      17,646
+         outdoors                            1,491       10,140
+           no player on or next to it        1,178       10,026
+             awake                           928         5,507
+             attacking a creature            926         5,480
+       outdoor landblocks like that          129         1,606
+       players outdoors                      3           1
+     In 115 they are 1,597 landblocks of the mainland (x 60-BF, y
+     4E-C0) with no player anywhere near: 499 players stand in dungeon
+     cells and one on Marae Lassel. In 108 they are 128 landblocks on
+     Marae Lassel (x 10-2F), around its 3 outdoor players.
+     WHY, read in the code (scratch clone, branch pq-src):
+     - With `/loadtest` on, every creature is every other creature's
+       foe: Creature.PotentialFoe returns true (Creature_Combat.cs,
+       "if (Program.LoadTestOn)"). That is how the harness makes its
+       load, and it holds on every loaded landblock, not only in the
+       dungeons it loads.
+     - A creature that crosses a landblock border loads the new
+       landblock's eight neighbours: RelocateObjectForPhysics calls
+       GetLandblock(id, true) for any object. Their creatures spawn
+       and join in. Outdoors the fight feeds itself and needs no
+       player once it has begun.
+     - The clients cannot walk. After 600 s with nothing in reach a
+       client calls /teletoolthoi, which puts it at a random Olthoi
+       spawn anywhere in the world. (Nearly always in a dungeon, and
+       not what begins the spread: RUN 117.)
+     On Marae Lassel, an island, it stays small in every run. In 115
+     it began on the mainland: the first far landblock in the server
+     log is B57E at 18:48:16 (a camp generator's failed spawn), 32 by
+     18:57, 65 by 19:00, then west and south to x 70 by the end, wider
+     and faster than anything that walks.
+     WHAT BEGAN IT, found with run 117 (RUN 117 below): a character
+     went through its dungeon's surface portal. Client 110's stood at
+     cell 5D4E010E; that dungeon's "Surface Portal" at 5D4E0113 leads
+     to B7800013, two landblocks from B57E. It had nothing in reach
+     from 18:47:48 and moved on at 18:57:48, so at the dump no player
+     stood on the mainland's surface. (Retracted: "not known", and
+     the 19 idle teleports of 18:38-18:44 as the place to look.)
+     NOT THE BUILD, as far as can be said now: pqm3's three changes
+     (spell books, physics parts, tracked rows) each ran alone in
+     109-114 without it, and it began at one place 22 minutes into the
+     warm-up. Run 116 (pqm3tr) ran without it and 117 (pqm3en) had
+     it: RUN 117 below on what can be said about the build.
+     WHAT IT MEANS FOR THE OTHER RUNS:
+     - Any run can be hit: two of the 5th's nine were. After every
+       run: its status lines (creatures, dormant landblocks). A run
+       that is hit is run again.
+     - The same fight at small scale is in every run (1,200 outdoor
+       creatures in 108) and is part of what two runs differ by.
+     - THE LOAD DESIGN STAYS. The user, about 22:30 on the 5th:
+       /teletoolthoi's mix of dungeons and surface is wanted, because
+       it gives a random mix of what is loaded, and dungeons only
+       would leave the surface landblocks untested. So the spread is
+       a property of the load: check every run for it and run a hit
+       run again. (Retracted: this session's idea of teleport targets
+       in dungeons only, or of no idle teleport.)
+     STILL OF USE FROM 115:
+     - The GC ran on 6 heaps, with the spell-book change in the build.
+       So 5 heaps (109, 114) is not that change's doing.
+     - Warm-up GC trace (from 3.3 min after the start): 8 heaps while
+       the clients log in, 6 from 18:33:29 (2 min 20 s after
+       `/loadtest on`) and from then on.
+     - The biota cache at the dump: 2,369 entries, last maintenance
+       5.6 min earlier (D.20 k: what runs it).
+     Logs: 7 errors of the usual kinds; 56,780 CurCell=null warnings.
+     Clients: 500 of 500, no error. Spell rows after it: 16,420,696,
+     the same sum.
+     RUN 116, q23-tr-1 (pqm3tr: transitions keep their spheres and
+     positions, D.21), window 20:08-20:53; outside load clean (0.23
+     cores, 2,013 MiB at most; probe 61-74 ms; 3.2 MB swapped in); no
+     failed command. No sign of 115's spread (scripts/farcheck.py: no
+     far landblock).
+     NO VALID BASE YET: 115 is not comparable and 122 runs it again.
+     Beside 108 (pq, without queue22's three changes) and 115:
+                               108 pq      115 pqm3    116 pqm3tr
+       creatures, average      18,762      24,034      17,438
+       dormant landblocks      6-195       179-1,651   0
+       cores                   1.761       1.899       1.715
+       world update, ms        7.68        8.78        7.33
+       physics tick, ms        2.31        2.41        2.18
+       monster tick, ms        10.00       9.91        9.65
+       allocation, MB/s        159         161         112
+       collections             1,076       1,099       819
+       pause, ms each          46.9        49.9        54.8
+       total pause, s          50.5        54.8        44.9
+       longest update, ms      145         137         140
+       gen2, GB                9.02-9.11   7.89-8.26   7.21-7.33
+       peak RSS, MiB           10,053      9,149       8,302
+     ALLOCATION: 112 MB/s against 153-159 in the seven runs before
+     115: 29% less than 108. The load was the lightest of the day too
+     (no outdoor fight at all: 0 dormant landblocks at every status
+     line, 17,400 creatures against 18,200-19,200), so some of that
+     is the load: by creature it is 24% less than 108. Expected: 22%
+     of run 107's (D.21). The base's rerun (122) and 128 settle it.
+     CPU AND UPDATE: the lowest of the day (1.715 against 1.757-1.825,
+     7.33 against 7.56-7.99 ms), under the lightest load. Not to be
+     read before 122.
+     THE GC: FEWER COLLECTIONS, EACH ONE LONGER, AND ONE HEAP FEWER
+     (gcwin traces; share = pauses as a share of the time):
+                           heaps  /min   share   gen0 ms       gen1 ms
+                                                 mean / max    mean / max
+       108 pq              6      23.8   1.86%   41.4 / 56.7   68.5 /  88.1
+       114 pqsb            5      28.1   2.27%   43.2 / 57.9   67.9 /  85.1
+       115 pqm3, heavier   6      24.2   2.00%   43.6 / 56.9   73.6 /  90.8
+       116 to 20:37        6      16.9   1.50%   47.2 / 58.8   88.7 / 110.3
+       116 from 20:37      5      20.3   1.93%   50.9 / 64.7   91.0 / 106.2
+     - With 30% less allocation the collections come 3.56 s apart, not
+       2.5 s, and each one has more to copy: a gen0 promotes 47 MB and
+       a gen1 194 MB, against 38 and 135 in 108. In all less is
+       promoted (19.6 MB/s against 23.0). So the pauses are fewer and
+       longer: a gen1 takes 89 ms where it took 69, and the longest
+       110 ms where it was 88.
+     - THE GC TOOK A HEAP AWAY IN THE WINDOW, at 20:37:04, 29 minutes
+       into it: 6 -> 5, and the collections came 2.97 s apart. The
+       five lines together are D.10 with clients: the GC (DATAS) holds
+       the pauses near 2% of the time with the heap count. At 1.50% it
+       gave a heap back and was at 1.93%.
+     - WHAT THAT MEANS FOR JUDGING A CHANGE: under DATAS a cut in
+       allocation shows as fewer heaps, and so a smaller gen0 (67 MB a
+       heap), not as a smaller pause total. The pause total and the
+       number of collections are steered. What a change does is to be
+       read from the allocation, the CPU, one collection's pause and
+       the worst ones. And less allocation alone makes one pause
+       longer, not shorter: what shortens it is less to promote and
+       fewer cards to mark (D.4).
+     - THE ALLOCATION COUNTER READ 0 FOR 8.5 MINUTES after the heap
+       went (102 samples from 20:37:10) while the collections went on
+       at their pace. The numbers fit this, which is not read in the
+       runtime's source: the total loses what the removed heap had
+       counted (about a sixth of 360 GB), and the counter waits until
+       the total has passed its old value. summarize.py leaves zero
+       samples out already; runreport's "MB/GC per 3 min" shows them
+       (392 210 0 0 180 325). A hole like that in a run's allocation
+       counter is a heap taken away at its start.
+     Warm-up GC trace (the whole warm-up): 8 heaps from 3 s after the
+     start, 6 from 19:46:22 (3.5 min after the start, during the
+     logins) to the window.
+     gen2 7.21-7.33 GB, peak RSS 8,302 MiB, MemAvailable at least
+     5,146 MiB: the smallest process of the day. No dump, so whether
+     that is the cache again (D.20 k) is not known.
+     Logs: 6 errors of the usual kinds; 31,382 CurCell=null warnings.
+     Clients: 500 of 500, no error. Spell rows after it: 16,420,696,
+     the same sum.
+     21:06, THE DATABASE HOST STOPPED ANSWERING AGAIN, the third time
+     (the 2nd at 14:00; the 5th at 11:48, in run 109's window). Run
+     117 (q23-en-1) was 10 minutes into its warm-up, 5 minutes after
+     `/loadtest on`. The server's last ordinary log line is at
+     21:02:13. At 21:05:48 the process ended on an unhandled
+     RetryLimitExceededException (10 retries, "Unable to connect to
+     any of the specified MySQL hosts"). No window was measured; the
+     attempt is in runs/20261205-2055-q23-en-1-failed. matrixc
+     waited for the database port from 21:07:26; it answered at
+     22:41:08 and 117 began again at 22:43:08, by itself. Why the
+     host goes away is not known: it is the user's machine, and
+     nothing on the VM shows a cause. gcwarm had spent its turn for
+     this label on the first attempt, so a second gcwarm was started
+     for the second (22:41).
+     - NOT THE BUILD: the exception came up through a creature's
+       heartbeat emote, not through the enchantment code pqm3en
+       changes (Creature.Heartbeat -> EmoteManager.ExecuteEmoteSet ->
+       Replace -> QuestManager.GetNextSolveTime ->
+       WorldDatabaseWithEntityCache.GetCachedQuest).
+     - SEEN IN PASSING, from that stack only and not looked into: a
+       quest name that is not in the cache yet is read from the world
+       database on the world thread, and when that read fails for
+       good nothing catches it, so the whole server process ends.
+     - THIS SESSION SAW THE OUTAGE ONLY AT 22:34. Its waiter looked
+       for the run's end line, and a queue that waits for the
+       database writes nothing more. From now on every waiter also
+       ends on a new "waiting for database" line.
+     RUN 117, q23-en-1 (pqm3en: the enchantment heartbeat, D.21),
+     second attempt, window 23:08-23:53; outside load clean; no failed
+     command. NOT COMPARABLE, as 115: the creature fight spread over
+     the north-west of the mainland from 23:25:44, 17 minutes into
+     the window.
+       status line     creatures   dormant landblocks
+       22:53           18,925         0
+       23:03-23:23     18,630-19,049  35-77   (four lines)
+       23:33           22,622       478
+       23:43           23,653       539
+       23:53           23,174       580
+     farcheck: far 0 to 23:20, then 43-55 in each 10 minutes; 65 far
+     landblocks in all, x 2B-4A, y DE-F8. About a third of 115's
+     growth (27,300 creatures, 1,651 dormant).
+     For the record, not for comparison: 1.825 cores, world update
+     8.22 ms, physics tick 2.36, monster 10.07, 154.5 MB/s, 1,049 GCs
+     at 49.9 ms (52.3 s, 1.94%), longest update 163 ms, 21,010
+     creatures on average, peak RSS 9,809 MiB, MemAvailable at least
+     3,576 MiB. 6 GC heaps for the whole window (23.2 GCs a minute;
+     gen0 43.9 / 58.9 ms and gen1 76.6 / 99.9 ms, mean / max).
+     Warm-up: 8 heaps from 3 s, 6 at 271-317 s, 8 again, 6 from 670 s
+     (22:54:18) on. Logs: 6 errors of the usual kinds; 47,389
+     CurCell=null warnings. Clients: 500 of 500, no error. Spell rows
+     after it: the same sum.
+     RERUN: q23-en-1-r (run 123), put into plan-q24.txt at 00:00 on
+     the 6th behind matrixc's place (offset 1051), after q23-base-1-r
+     and before the second runs (the user: every option's first run
+     before any second run). No dump, as 117. It has a gcwatch and a
+     gcwarm of its own.
+     WHAT BEGINS THE SPREAD (115 and 117): A CHARACTER GOES THROUGH
+     ITS DUNGEON'S SURFACE PORTAL. From the logs and from 115's dump
+     (tools/lbcensus with TELE=1, POS=1 or PORTAL=1):
+     - 117: client 257's character stood at cell 002B0101 from
+       22:45:59. That dungeon's two "Surface" portals, one of them
+       at 002B0100, lead to 43F70015. At 23:25:44 the server log
+       names landblocks 40F5-44F7 for the first time (generators
+       that could not place a spawn, as on a landblock just loaded).
+       At 23:26:45 that character killed a Ruschk Laktar whose id
+       (8029E4A8) was given out in the seconds after those lines;
+       the same landblocks log a Ruschk camp generator. It had
+       nothing in reach from 23:27:01 and moved on at 23:37:01.
+     - 115: client 110's character, 5D4E010E to B780 (RUN 115).
+     - NOT TRACED: how a character that does not walk gets into the
+       portal. Neither the server nor the client logs it. A guess,
+       not read in the code: the server moves a character towards
+       its melee target. (After run 123: the targets it happened at
+       lie 3.6-7.2 m from the portal, and loadtest.lua attacks only
+       what is within 4 m, where by its comment "the server strikes
+       without it having to" walk.)
+     - NOT DEATH: every character's lifestone (Sanctuary) is
+       8C0401AD, a cell indoors, and no character in 115's dump has
+       a LastOutsideDeath position.
+     - NOT /teletoolthoi's SURFACE TARGETS. The command has 7,668
+       targets: 7,621 in dungeon cells on 114 landblocks and 47
+       outdoors on 8 (seven on Marae Lassel, x 19-22 y B0-BF, and
+       E6D3 in the north-east). Every client calls it once at its
+       start, and 22-35 calls a run are idle moves (520-531 calls a
+       run). Outdoor landings as the clients log them, runs 108-111,
+       114-121 and 123: 5, 5, 3, 5, 3, 2, 0, 4, 4, 6, 2, 3, 4, all at
+       those landblocks.
+       (Retracted, RUN 115: "a random Olthoi spawn anywhere in the
+       world". It is nearly always a dungeon.)
+     - WHAT THAT SAYS ABOUT 116: it had no outdoor landing at all,
+       which fits its load, the day's lightest (17,400 creatures, no
+       dormant landblock at any status line). The outdoor fight
+       around the landings is about 1,200 creatures in 108. So a
+       part of 116's lower figures is the missing outdoor fight.
+     - THE BUILD? NO, as far as the runs show. (Rewritten after run
+       123, and CORRECTED: this bullet had 112 as "stayed in" and
+       the pq family as never hit. The far check had not been run
+       on 112 and 113. In 112 client 271's character went out from
+       5D4E010E at 15:07:40, in the window's first minute: the log
+       names B87F and 11 more landblocks around B780 to 15:11, the
+       client has nothing in reach from 15:07:49, and no spread
+       follows: 18,400-19,800 creatures to the run's end.)
+       The cells a character has gone out from are 5D4E010E,
+       5D4E0113, 002B0101 and 011A02FB. Every arrival of a client
+       at one of them, in all attempts of runs 108-123:
+         112 pqrw     5D4E010E   out, no spread
+         112 pqrw     011A02FB   stayed in
+         113 pqpp     011A02FB   stayed in (two clients)
+         115 pqm3     5D4E010E   out, spread
+         117 pqm3en   002B0101   out, spread
+         118 pqm3su   002B0101   stayed in
+         121 pqm3mx   002B0101   stayed in (the first attempt)
+         121 pqm3mx   5D4E0113   out, no spread
+         122 pqm3     002B0101   stayed in (the second attempt)
+         122 pqm3     011A02FB   stayed in (the second attempt)
+         123 pqm3en   011A02FB   out, spread
+       Out in 1 of 4 arrivals in the pq family and in 4 of 8 in the
+       pqm3 family; three of the cells give both outcomes; of the 5
+       characters that went out, 3 began a spread, and B780 gave
+       both. pqm3en was hit in both of its runs, at two different
+       dungeons (002B and 011A). By these counts that is bad luck
+       and no sign of the build; the change's code was not read for
+       it.
+     - HOW OFTEN, from run 121's dump (tools/lbcensus with NEAR=1,
+       new: every /teletoolthoi target that has a loaded portal
+       leading outdoors within 20 m; runs/near-q23-mx-1.txt). The
+       dump has such portals on 70 of the 114 dungeon landblocks
+       with targets, which hold 5,554 of the 7,621 dungeon targets.
+       Targets by their distance from the portal:
+                         it leads to         it leads
+                         Marae Lassel        elsewhere
+         within 5 m      4                   2
+         within 8 m      7                   14
+         within 10 m     23                  17
+         within 20 m     67                  100
+       The four cells above are 6 of those 14: 5D4E0113 at 3.6 m,
+       011A02FB (three targets) at 5.7-5.8 m, 5D4E010E at 7.0 m and
+       002B0101 at 7.2 m. The other 8: 5D490385 (three targets, to
+       1293), 577601A4 and 577601A7 (to 0DB9), 57720411 (to D2B6),
+       57730411 (to BBBF), 00640101 and 00C80101 (to 43F7, where
+       002B's portal leads). Clients arrived at their cells 16 times
+       in these runs and no exit is known; it was not looked for in
+       the three runs that spread, and the far check does not see
+       1293 and 0DB9, which lie west of x 2A.
+       With about 525 draws a run from 7,668 targets, a client is
+       put on one of the 14 about once a run (more with the 44
+       landblocks the dump does not cover). A character went out
+       to the mainland in 5 of the 18 runs and attempts that
+       reached their window, and 3 of those spread: about one run
+       in six is lost to it. Every run to come is checked.
+     - THE USER'S TO DECIDE, at the reassessment: the harness and
+       the script are theirs. Nothing is changed in the queue; a hit
+       run is run again. For that decision: the exits come from
+       the dungeon targets beside a portal (HOW OFTEN above), not
+       from the surface targets and not from the idle move as such.
+     RUN 118, q23-su-1 (pqm3su: one Setup for each setup id, D.20 j),
+     window 00:21-01:06 on the 6th; outside load clean (0.23 cores,
+     2,077 MiB at most; probe 61-73 ms; 3.2 MB swapped in); no failed
+     command. COMPARABLE: no far landblock (farcheck); 18,200-19,100
+     creatures and 39-74 dormant landblocks at the six status lines
+     from 00:21 to 01:06. 4 outdoor landings, all on Marae Lassel
+     (1ABC twice, 1BBC, 20BF); the dump has those 4 players there.
+     NO VALID BASE YET (122). Beside 108 (pq) and 116:
+                               108 pq      116 pqm3tr  118 pqm3su
+       creatures, average      18,762      17,438      18,162
+       dormant landblocks      6-195       0           39-74
+       cores                   1.761       1.715       1.745
+       world update, ms        7.68        7.33        7.52
+       physics tick, ms        2.31        2.18        2.24
+       monster tick, ms        10.00       9.65        9.79
+       allocation, MB/s        159         112         152
+       collections             1,076       819         1,034
+       pause, ms each          46.9        54.8        44.8
+       total pause, s          50.5        44.9        46.3
+       longest update, ms      145         140         118
+       gen2, GB                9.02-9.11   7.21-7.33   7.72-7.98
+       peak RSS, MiB           10,053      8,302       8,883
+     WHAT THE DUMP SAYS ABOUT THE CHANGE (live objects, heapcensus
+     REACH=1; 110 is pqpp, the parts change without this one):
+                                    110 pqpp           118 pqm3su
+       PhysicsObj                   208,405            195,787
+       Setup                        208,442  17.5 MB    16,992  1.4 MB
+       Sphere                       658,153  20.1      150,438  4.6
+       List<Sphere>, <CylSphere>    387,970  11.8        4,282  0.1
+       Sphere[], CylSphere[]        101,308   5.4        1,372  0.1
+       CylSphere                     30,765   1.2          408  0.0
+       Setup.Get's dictionary                            2,131  0.1
+       together                              56.0 MB            6.4 MB
+       for each PhysicsObj                   282 B              34 B
+     - ONE SETUP FOR EACH ID, AS BUILT: 2,131 Setups are in the
+       dictionary. The other 14,861 are, by the count only, the
+       simple and particle setups that stay one for each object.
+     - ABOUT 250 B LESS FOR EACH OBJECT, 46 MB on 118's 195,787. D.20
+       j expected 216-336 B, and about 40 MB on run 107's 159,905.
+     - Not looked at: whose the 150,438 Spheres left are.
+     THE WHOLE HEAP: 43.4 million live objects, 3,398 MB. 108 (pq):
+     79.8 million, 5,766 MB. 115 (pqm3, under its heavier load): 60.6
+     million, 4,528 MB. This change is about 50 MB of that. What the
+     rest is (115's load, the biota cache) is for 122's dump to say.
+     The cache at the dump: 750 entries, 500 of them players (115:
+     2,369); last maintenance 17.5 min before the dump, and 5
+     non-player entries older than their 11 minutes (D.20 k).
+     THE GC: 6 heaps for the whole window; 22.9 collections a minute,
+     1.70% of the time; gen0 39.8 / 54.9 ms and gen1 67.1 / 83.5 ms,
+     mean / max (108: 41.4 / 56.7 and 68.5 / 88.1); a gen0 promotes
+     37 MB and a gen1 136, 20.9 MB/s in all (108: 38, 135, 23.0). No
+     hole in the allocation counter. Warm-up: 8 heaps from 4 s after
+     the start, 6 from 218 s (during the logins, before `/loadtest
+     on`) to the trace's end at 21 minutes.
+     WHAT CAN BE READ NOW, against 108 and under 3% fewer creatures:
+     - The four changes together (queue22's three and this one)
+       allocate 4% less, and the process is about 1.2 GB smaller
+       (gen2 and peak RSS).
+     - Cores (1.745) and world update (7.52 ms) are just under
+       queue22's lowest (1.757, 7.56), by less than two runs of one
+       build differed there (0.04 cores, 0.3 ms).
+     - One collection's pause, 44.8 ms: queue22's 6-heap runs had
+       46.0-49.3.
+     - The longest update, 118 ms, is the shortest of the queue's
+       runs so far (126-203 in the others, 109 apart). One run.
+     What this change alone gives: 122 (the base) and 126.
+     Logs: 6 errors of the usual kinds; 48,692 CurCell=null warnings.
+     Clients: 500 of 500, no error. Spell rows after it: 16,420,696,
+     the same sum.
+     RUN 119, q23-np0-1 (pqm3np0: pqm3 with
+     "ShardNonPlayerBiotaCacheTime": "0"), window 01:36-02:21; outside
+     load clean (0.22 cores, 2,060 MiB at most; probe 61-73 ms; 0.7 MB
+     swapped in). COMPARABLE: no far landblock; 17,800-18,800
+     creatures and 3-126 dormant landblocks at the six status lines
+     from 01:36 to 02:21. 6 outdoor landings (5 on Marae Lassel, 1 at
+     E6D3). One console command failed, after the window: the
+     harness's `serverstatus` at 02:22:51 (NullReferenceException at
+     AdminStatCommands.cs:101, bugs-command.txt X.14). The next one
+     answered.
+     ITS BASE IS 122. Beside 118, which is pqm3 with the default 11
+     minutes and a change that takes about 50 MB:
+                               118 pqm3su  119 pqm3np0
+       creatures, average      18,162      18,220
+       cores                   1.745       1.738
+       world update, ms        7.52        7.52
+       physics tick, ms        2.24        2.21
+       monster tick, ms        9.79        9.76
+       allocation, MB/s        152         153
+       collections             1,034       1,043
+       pause, ms each          44.8        46.6
+       total pause, s          46.3        48.6
+       longest update, ms      118         121
+       gen2, GB                7.72-7.98   5.59-5.79
+       peak RSS, MiB           8,883       6,741
+       MemAvailable, least     4,540       6,623
+     MEMORY: THE PROCESS IS 2.1 GB SMALLER, AND WHAT IS GONE IS THE
+     LOGINS' ENTRIES THAT THE CACHE DOES NOT DROP (D.20 k). What a
+     background gen2 found alive in the window (gcwin traces), and
+     how long it ran (beside the program: not a pause):
+       108 pq           7 of them   5,870-6,075 MB   1.08-1.23 s
+       118 to 00:49     5           5,145-5,253 MB   0.91-0.93 s
+       118 from 00:56   3           3,553-3,604 MB   0.61-0.70 s
+       119              10          3,547-3,759 MB   0.56-0.65 s
+     - 118's cache ran its maintenance at 00:51:08, 29 minutes into
+       the window (its dump's cache has that time), and 1.6 GB went.
+       At 00:51:08 client 487 made an idle move to landblock 586B:
+       a landblock load reads its saved objects (D.20 k). The idle
+       move before that one was at 00:17, and by the gen2 figures
+       no pass dropped anything from 00:24 to 00:49. From 00:56 on
+       118 holds what 119 holds. Its process did not get smaller:
+       gen2 and RSS stayed.
+     - With 0 none of that is ever held. With 11 the cost here is
+       the missing maintenance, not the cache. Run 121 (pqm3mx) is
+       that test: the cache on, the maintenance run by the saves.
+     - At the dump 119's cache has 500 entries, every one a
+       character. Live heap: 45.7 million objects, 3,508 MB (118,
+       after its pass: 43.4 million, 3,398 MB).
+     CPU, UPDATE, ALLOCATION AND PAUSES: as 118, within what two runs
+     of one build differ by. 6 GC heaps for the whole window (23.0
+     collections a minute, 1.79%; gen0 41.5 / 55.2 ms and gen1 70.1 /
+     88.2 ms, mean / max; 21.4 MB/s promoted). Warm-up: 8 heaps from
+     4 s after the start, 6 from 175 s on.
+     WHAT 0 COSTS IN SAVES IS NOT MEASURED BY THIS RUN: THE
+     CHARACTERS' ITEMS HAVE RUN OUT OF MANA, and with that the saves
+     the setting makes dearer are nearly gone. The items a character
+     wields, in six dumps (tools/lbcensus with MANA=1):
+       dump of run          with mana   empty   mana held
+       108  5th 10:28       2,425           0   74%
+       111  5th 14:40       2,708         154   47%
+       114  5th 18:23       2,708         386   19%
+       115  5th 19:39       2,708       1,345   11%
+       118  6th 01:09       2,708       2,646    4%
+       119  6th 02:24       2,708       2,655    3%
+     (2,210 of the 2,708 are clothing and armour, 498 are weapons.
+     115's dump has 219 objects the tool could not read.)
+     - WHY, read in the code: Player.ManaConsumersTick burns mana on
+       every wielded item whose spells are active, and the item is
+       saved with its character every 5 minutes because it changed.
+       At 0 HandleManaDepleted takes the item's spells off the
+       character and the item is never touched again. Nothing in
+       the load refills it, and the characters are the same ones in
+       every run.
+     - THE COUNTS FIT: 114's cache has 2,227 clothing entries, and
+       all but 11 of its entries were seen in the last 5 minutes
+       (2,210 clothing items with mana). 118's has 61 wielded
+       entries (62 weapons with mana left) and 250 entries that are
+       not characters, where 115's had 1,869.
+     - SO THE LOAD CHANGED OVER THE DAY, between about 18:00 on the
+       5th and run 118: in runs 108-114 about 2,500 item biotas are
+       saved every 5 minutes and the characters have their items'
+       spells; from 118 on next to none are saved and the spells
+       are gone. 115-117 are in between.
+     - WHAT IT DOES TO THE FIGURES IS NOT MEASURED YET. The second
+       runs of queue22's builds do it: 108 against 131 (pq) and 109
+       or 114 against 130 (pqsb) are one build before and after.
+       The pqm3 family is not touched by it where it matters: its
+       base (122) and every comparable first and second run but 116
+       are after.
+     - FOR THIS RUN: with 0 every save of an item reads it from the
+       database first. Here few items are saved, and no cost shows
+       on the server's side (1.738 cores against 1.745). With items
+       that burn mana it is about 2,500 reads every 5 minutes for
+       500 characters. The database's side is on another machine
+       and is not measured at all. So this run says what 0 saves in
+       memory, and not what it costs.
+     - THE USER'S: the characters and what they wear are the
+       harness's. Not changed; for the reassessment.
+     Logs: 8 errors (the usual kinds and the `serverstatus` one);
+     62,771 CurCell=null warnings. Clients: 500 of 500, no error; 47
+     idle moves (22-35 in the runs before). Spell rows after it:
+     16,420,696, the same sum.
+     RUN 120, q23-vis-1 (pqm3v: three physics allocation cuts, D.21),
+     window 02:50-03:35; outside load clean (0.22 cores, 2,147 MiB at
+     most; probe 60-73 ms; 0.7 MB swapped in). COMPARABLE: no far
+     landblock; 17,800-19,800 creatures and 16-230 dormant landblocks
+     at five status lines from 02:50 to 03:35. The sixth, at 02:55:51,
+     failed: the harness's `serverstatus` again, this time with the
+     IndexOutOfRangeException at AdminStatCommands.cs:95 (the other
+     form of bugs-command.txt X.14). 2 outdoor landings (E6D3, 20BF).
+     ITS BASE IS 122. Beside 118 and 119:
+                               118 pqm3su  119 pqm3np0  120 pqm3v
+       creatures, average      18,162      18,220       18,522
+       cores                   1.745       1.738        1.775
+       world update, ms        7.52        7.52         7.68
+       physics tick, ms        2.24        2.21         2.30
+       monster tick, ms        9.79        9.76         9.91
+       allocation, MB/s        152         153          148
+       collections             1,034       1,043        1,005
+       pause, ms each          44.8        46.6         48.8
+       total pause, s          46.3        48.6         49.0
+       longest update, ms      118         121          119
+       gen2, GB                7.72-7.98   5.59-5.79    7.30-7.37
+       peak RSS, MiB           8,883       6,741        8,354
+       MemAvailable, least     4,540       6,623        5,021
+     ALLOCATION: TWO OF THE THREE CUTS ARE IN THE TRACE, AND THE THIRD
+     HAD NOTHING TO CUT HERE. The 30 s allocation traces taken after
+     the windows of 119 (pqm3's code) and 120, in MB/s (traceanalyzer
+     ALLOC=1; runs/alloc-q23-np0-1.txt and alloc-q23-vis-1.txt):
+                                               119      120
+       CylSphere                               2.08     0
+       PhysicsObj[]                            6.86     1.86
+       Entry[PhysicsObj][], a set's entries    2.89     3.21
+       all types                               156.3    153.4
+     - THE CYLINDER COPY AND THE CELL OBJECT LIST ARE GONE: 7.1 MB/s,
+       4.5% of 119's trace. In the window 120 allocates 148 MB/s
+       against 153 and 152: 3% less, under 2% more creatures.
+     - THE SET WAS NEVER EXCEPT'S (D.21 read it so in run 107's
+       trace). 119's stacks for it (ALLOC_STACKS=<type>, new in the
+       tool) are HashSet.Resize <- DistinctIterator.ToList <-
+       enter_cell_server: it is Distinct's set in GetVisibleObjects.
+       That frame is missing in pqm3, most likely because its
+       `return ... .ToList()` is a tail call (the JIT's code was not
+       read). In pqm3v the return sits in a try and the frame is
+       there. None of 119's stacks has Except in it:
+       handle_visible_cells is the players', and in this load
+       players stand and fight and seldom change cell.
+     - WHAT IS LEFT THERE: GetVisibleObjects allocates 5.5 MB/s in
+       120's trace, 3.6% of all: Distinct's set and its buckets 4.2,
+       the list it returns 0.6, LINQ's objects the rest. Nearly all
+       of it is monsters entering a cell
+       (handle_visible_cells_non_player calls it up to three times).
+       Not built: D.21's NOT DONE.
+     - FOR READING THESE TRACES: the "first ACE frame" of an
+       allocation moves between builds with tail calls and inlining.
+       (Another one: TargetManager.SendVoyeurUpdate has 3.8 MB/s in
+       120 and nothing in 119, and its types, Position and
+       TargetInfo, are as they were.) Compare builds by type, and
+       read a frame only with its stacks.
+     CPU AND UPDATE: 2% over 118 and 119, under 2% more creatures.
+     Nothing can be read from one run; 122 (the base) and 125.
+     MEMORY: THE CACHE'S PASS CAME IN THE WARM-UP THIS TIME. What a
+     background gen2 found alive (gcwarm and gcwin traces):
+       02:37            4,904 MB
+       02:43            3,932 MB
+       in the window    3,571-3,800 MB, 11 of them
+     - 33 idle moves came at 02:36-02:40, 11 to 15 minutes after the
+       server's start, when the logins' entries were 11 minutes old,
+       and more at 02:43, 02:48, 02:53 (2), 02:58 and 03:06. A move
+       that loads a landblock with saved objects on it reads, and a
+       read runs the pass (D.20 k). 118's 30 idle moves came at
+       00:07-00:17 and dropped nothing that the gen2 figures show;
+       its pass came at 00:51 (RUN 119).
+     - So 120's window holds what 119's holds with time 0 (3,547-3,759
+       MB), while gen2 (7.3 GB) and peak RSS (8,354 MiB) are what
+       the warm-up reached: the process does not give it back.
+     - FOR COMPARING RUNS WITH THE CACHE ON: gen2's size and peak RSS
+       say when the pass came, not what a build holds (116: 7.2-7.3
+       GB and 8,302 MiB; 118: 7.7-8.0 and 8,883; 120: 7.3-7.4 and
+       8,354). What a background gen2 finds alive after the pass,
+       and a dump's live size, are the figures to compare.
+     THE GC: 6 heaps for the whole window; 22.2 collections a minute,
+     1.81% of the time; gen0 43.6 / 57.2 ms and gen1 73.1 / 89.7 ms,
+     mean / max (119: 41.5 / 55.2 and 70.1 / 88.2); a gen0 promotes 40
+     MB and a gen1 144, 21.7 MB/s in all. 3.6% fewer collections than
+     119, each 4.7% longer: the total pause is 119's (D.10). Warm-up: 8
+     heaps from 4 s after the start (6 for 4 s at 18 s), 6 from 435 s.
+     Logs: 8 errors (the usual kinds and the `serverstatus` one);
+     71,788 CurCell=null warnings. Clients: 500 of 500, no error; 40
+     idle moves. Spell rows after it: 16,420,696, the same sum.
+     04:40 on the 6th, THE DATABASE HOST STOPPED ANSWERING, the fourth
+     time. Run 121 (q23-mx-1, pqm3mx) was 31 minutes into its window
+     (04:03:56 on). (CORRECTED at 09:40: it stopped at 04:35, not at
+     04:40. A save takes 5 to 6 minutes to fail, so the last save
+     that succeeds gives the time, and the first error does not.)
+       04:34:55  the last save that succeeds
+       04:40:49  a save begun then fails after 355 s (command
+                 timeout, then 10 retries); the server disconnects
+                 the character (BiotaSaveFailed)
+       04:42:16  the harness's `serverstatus` fails: "Unable to
+                 connect to any of the specified MySQL hosts"
+       04:44:19  the process ends on an unhandled
+                 RetryLimitExceededException
+       04:46:02  matrixc waits for the database port
+       07:11:31  the port answers again, after 2 h 36 min
+       07:13:31  matrixc begins 121 again
+     The first attempt is in runs/20261206-0338-q23-mx-1-failed; it
+     has no dump. gcwarm and gcwatch had both spent their turn for
+     this label, so a second pair was started at 04:48; its gcwarm
+     traces the second attempt's warm-up from 07:13:32. Every run
+     after it moves by 3 h 35 min: the 67 minutes lost and 2 h 28 of
+     waiting. The queue ends at about 20:50 on the 6th.
+     - NOT THE BUILD, as far as the VM shows: the port does not answer
+       the queue's own check either (a TCP connect, made after the
+       server process was gone), and the three outages before it had
+       three other builds.
+     - WHAT ENDED THE PROCESS, a second place of the kind seen at
+       21:06: the disconnected character's logout reads the database
+       on the world thread (Player.FinalizeLogout ->
+       PlayerManager.SwitchPlayerFromOnlineToOffline -> OfflinePlayer's
+       constructor), and when that read fails for good nothing
+       catches it. From the stack only.
+     - WHAT THE ATTEMPT SHOWS, 04:04-04:40, not a run, and the last 5
+       of those minutes without a database: 1.761 cores, 153 MB/s,
+       6 GC heaps, gen2 7.0 GB, RSS at most 8,042 MiB: a pqm3 run
+       as the others. What a background gen2 found alive:
+       4,737 MB at 03:51 (12.5 minutes after the start), 3,787 at
+       03:56, and 3,579-3,761 MB in the window, 9 of them. That is
+       what D.20 k expects of the change, and it is also what 120
+       did without it: this attempt had 30 idle moves at 03:49-03:59.
+       So it does not tell the change from chance. The second
+       attempt's dump will: the cache's last maintenance must lie in
+       its last minute.
+     RUN 121, q23-mx-1, the second attempt (pqm3mx: a save runs the
+     biota cache's maintenance, D.20 k), window 07:39-08:24; outside
+     load clean (0.21 cores, 2,176 MiB at most; probe 61-71 ms; 2.1
+     MB swapped in); no failed command and no database error.
+     COMPARABLE, AND A LIGHT LOAD, as 116's: 17,600-17,800 creatures
+     and 0-7 dormant landblocks at the six status lines from 07:39 to
+     08:24. 3 outdoor landings (19B0, E6D3, 1FBC), with 0-3 creatures
+     in 40 m.
+     - ONE CHARACTER WENT OUT THROUGH A SURFACE PORTAL AND NOTHING
+       SPREAD, by the signs of 115 and 117 (the passage itself is
+       not logged). farcheck names 2 far landblocks, B77F and B97F,
+       at 07:34:57, in the warm-up: the place 115's spread began at
+       (B780). Client 282's character had stood at cell 5D4E0113
+       since 07:16:36, in the dungeon 115's character left. Then it
+       had nothing in 4 m for 600 s and moved on at 07:45:06, to
+       cell 5776017D. 443 landblocks were active at 07:39 and 07:44
+       against 434 before and from 07:54 on, and the window's first
+       status line has about 190 creatures more than the others.
+       That is all of it.
+     ITS BASE IS 122. Beside 119 and 120:
+                               119 pqm3np0  120 pqm3v  121 pqm3mx
+       creatures, average      18,220       18,522     17,444
+       cores                   1.738        1.775      1.730
+       world update, ms        7.52         7.68       7.42
+       physics tick, ms        2.21         2.30       2.24
+       monster tick, ms        9.76         9.91       9.73
+       allocation, MB/s        153          148        151
+       collections             1,043        1,005      1,030
+       pause, ms each          46.6         48.8       45.7
+       total pause, s          48.6         49.0       47.0
+       longest update, ms      121          119        123
+       gen2, GB                5.59-5.79    7.30-7.37  7.15-7.25
+       peak RSS, MiB           6,741        8,354      8,172
+       MemAvailable, least     6,623        5,021      5,137
+     THE CHANGE DOES WHAT IT WAS BUILT FOR: THE SAVES RUN THE PASS.
+     The dump's cache (tools/cachecensus):
+                               118 pqm3su      121 pqm3mx
+       entries                 750             659
+       of them characters      500             500
+       last maintenance        17.5 min        42 s before the
+                               before          newest entry
+       others older than 11    5               1, of 11.4 min
+     - The last maintenance is at 08:25:19. A landblock load is the
+       one thing known to read in this load (D.20 k): the last idle
+       move was at 08:18:22, and no generator line of the server
+       log names an outdoor landblock after 07:35 (they come when
+       one loads). 12 characters were saved from 08:25:15 to
+       08:25:19. So a save ran it. (The pass runs once a minute at
+       most: MaintenanceInterval.)
+     - Of the 159 entries that are not characters, 156 were seen in
+       the last 3 minutes: 124 that nobody holds and 32 wielded
+       items. The 3 others are wielded items.
+     - No save failed (server log), and a character's save takes
+       what it took in 120: 12 ms at the median, by the log's own
+       figure for the window's last minutes. Spell rows after it:
+       16,420,696, the same sum.
+     WHAT IT GIVES IN MEMORY HERE: WHAT A LUCKY RUN HAS, EVERY TIME,
+     AND NOT WHAT TIME 0 HAS. What a background gen2 found alive:
+       07:24:08, 10.6 min after the start   4,863 MB
+       07:30:40                             3,676 MB
+       in the window, 10 of them            3,470-3,544 MB
+     - The window holds what 119 holds with time 0 (3,547-3,759 MB,
+       with 4% more creatures) and what 120 held by chance. Live
+       heap at the dump: 43.5 million objects, 3,371 MB (119: 45.7
+       million, 3,508 MB).
+     - This run does not show the change against chance by those
+       figures: 32 idle moves came at 07:24-07:28, 11 to 15 minutes
+       after the start, as in 120 and in the first attempt, and a
+       read would have run the pass then too. The dump shows it.
+     - GEN2 AND PEAK RSS ARE 120's, NOT 119's: 7.2 GB and 8,172 MiB
+       against 5.7 GB and 6,741 MiB with time 0. The logins' entries
+       are all alive until they are 11 minutes old (4.9 GB at
+       07:24), and the process keeps what that reached (RUN 120).
+       No pass can change that; only the retention time does.
+     - SO, FOR THE REASSESSMENT: the change takes the chance out
+       (108, 110 and 111 held 0.5-1.2 GB of old entries for the
+       whole window, 118 for 29 minutes of it). The peak after a
+       wave of logins is the retention time's, and time 0 is the
+       one thing here that lowered it. What time 0 costs in saves
+       is not measured (RUN 119).
+     CPU AND UPDATE: the lowest of the three, under 4-6% fewer
+     creatures. Nothing can be read before 122 (the base) and 124.
+     THE GC: 6 heaps for the whole window; 22.7 collections a minute,
+     1.73% of the time; gen0 40.9 / 54.6 ms and gen1 68.1 / 81.0 ms,
+     mean / max; a gen0 promotes 37 MB and a gen1 134, 20.6 MB/s in
+     all. Warm-up: 8 heaps from 8 s after the start, 6 from 213 s.
+     The allocation trace after the window: 155 MB/s, by type as
+     119's (it is pqm3's code): PhysicsObj[] 6.3 MB/s, CylSphere 2.0.
+     The wielded items: 2,670 of the 2,708 that had mana are empty,
+     2% of the mana held (RUN 119's table).
+     Logs: 6 errors of the usual kinds; 63,165 CurCell=null warnings.
+     Clients: 500 of 500, no error; 37 idle moves.
+     09:27 on the 6th, THE DATABASE HOST STOPPED ANSWERING, the fifth
+     time, 2 h 16 min after it had come back. Run 122 (q23-base-1-r,
+     pqm3) was 33 minutes into its window (08:53:33 on).
+       09:27:02  the last save that succeeds
+       09:31:48  the harness's `serverstatus`, sent at 09:28:33,
+                 fails: "Unable to connect to any of the specified
+                 MySQL hosts"
+       09:32:21  a save begun at 09:27:02 fails after 320 s; the
+                 server disconnects the character (BiotaSaveFailed)
+       09:35:52  the process ends on the unhandled
+                 RetryLimitExceededException, at the place of 04:44
+                 (the logout's OfflinePlayer)
+       09:37:38  matrixc waits for the database port
+       10:39:21  the port answers again, after 1 h 12 min
+       10:41:21  matrixc begins 122 again
+     The first attempt is in runs/20261206-0828-q23-base-1-r-failed;
+     it has no dump. A second gcwarm and gcwatch for the label were
+     started at 09:36; that gcwarm traces the second attempt's
+     warm-up from 10:41:22. Every run after it moves by another 2 h
+     13 min: the queue ends at about 23:00 on the 6th.
+     - NOT THE BUILD, as far as the VM shows: as at 04:40. This one is
+       the base, and the four outages before it had four other
+       builds.
+     - WHAT THE ATTEMPT SHOWS, 08:54-09:27, not a run: 1.731 cores,
+       151 MB/s, 6 GC heaps; 17,900-18,200 creatures and 0-23
+       dormant landblocks at four status lines; no far landblock; 3
+       outdoor landings, all at 20BF.
+     - IT ALSO SHOWS THE BASE'S CACHE THE UNLUCKY WAY, without 121's
+       change. What a background gen2 found alive:
+         08:38, 10.3 min after the start      4,804 MB
+         08:44                                5,264 MB
+         08:58, 09:03 and 09:10 (the window)  5,116-5,431 MB
+         09:16 to 09:28, four of them         3,562-3,664 MB
+       24 idle moves came at 08:39-08:42, 11 to 15 minutes after the
+       start, and dropped nothing that these figures show; one more
+       came at 08:51 and none after it. The pass came between 09:10
+       and 09:16, 16 to 22 minutes into the window. What read then
+       is not known: no idle move, and the outdoor fight around the
+       landings loaded landblocks all the while (generator lines
+       name 32-66 outdoor landblocks in every 10 minutes). gen2 was
+       7.9-8.2 GB and RSS reached 9,064 MiB. 121, where the saves
+       ran the pass 11 to 12 minutes after the logins, had 7.2 GB
+       and 8,172 MiB; 120, where a read happened to, 7.3-7.4 and
+       8,354. So against this attempt the change is 0.9 GB of peak
+       RSS. The second attempt (11:42 below) had a late pass too,
+       and 8,272 MiB.
+     11:42 on the 6th, THE DATABASE HOST STOPPED ANSWERING, the sixth
+     time, 1 h 03 min after it had come back. Run 122's second attempt
+     was 36 minutes into its window (11:06:44 on), AND THE HARNESS
+     TOOK THE RUN FOR DONE: the process outlived the window's end.
+       11:42:25  the last save that succeeds
+       11:49:21  a save begun then fails after 415 s; the server
+                 disconnects the character (BiotaSaveFailed)
+       11:51:44  the window ends for the harness
+       11:52:52  the process ends on the unhandled
+                 RetryLimitExceededException (the logout's
+                 OfflinePlayer again), before the allocation trace
+                 and the dump: there is no dump
+       11:53:51  runc ends with rc=0; the spell rows cannot be
+                 counted
+       11:54:35  matrixc waits for the database port, before 123
+     - 122 IS NOT VALID AND IS RUN A THIRD TIME: label q23-base-1-r2,
+       with a dump, written into plan-q24.txt at 11:55 behind
+       matrixc's place (offset 2044), after q23-en-1-r and before the
+       second runs; a gcwarm and a gcwatch of its own. matrixc gives
+       a label that ended with rc=0 no further attempt.
+     - WHY rc=0: runc looks at the process, not at the database. From
+       the last save that succeeds to the process's end it takes 9
+       to 10 minutes here, so an outage that begins in a window's
+       last 10 minutes leaves a run that looks whole. Every run is
+       checked for it by hand (the time of its last save). The
+       scripts are not changed while the queue runs.
+     - THE WINDOW'S FIGURES ARE NOT A RUN'S. Its two parts:
+                                 11:06:44-11:42:25  11:42:25-11:51:44
+         cores                   1.751              1.345
+         allocation, MB/s        151                114
+         collections a minute    22.9               17.2
+       With the database gone the server does a quarter less. The
+       update and tick times are counted over the whole window, and
+       its longest update is 1,069 ms: not usable.
+     - WHAT THE FIRST 36 MINUTES SHOW, not a run: 1.751 cores, 151
+       MB/s, 6 GC heaps, 45.2 ms a pause; 18,000-18,900 creatures
+       and 3-117 dormant landblocks at five status lines; no far
+       landblock; 2 outdoor landings (1ABC, 19B0). Outside load
+       clean. With the first attempt's 1.731 cores and 151 MB/s
+       (18,000 creatures) that is where 118-121 are (1.730-1.775
+       cores, 148-153 MB/s): no first run of a pqm3 change stands
+       out from the base in CPU, and pqm3v allocates 2% less.
+     - THE CACHE THE UNLUCKY WAY AGAIN, AND IT DID NOT SHOW IN RSS.
+       What a background gen2 found alive:
+         10:50, 8.8 min after the start       4,652 MB
+         10:56 and 11:02                      4,697 and 4,682 MB
+         in the window, 8 of them             4,713-4,799 MB
+       No pass dropped the logins' entries to the window's end (31
+       idle moves at 10:52-11:02, one at 11:36). That is 1.25 GB
+       more alive than in 121 (3,470-3,544 MB). But gen2 was
+       7.14-7.32 GB and RSS at most 8,272 MiB, as in 121 (7.15-7.25
+       and 8,172). What the process takes goes by the most that was
+       alive at one time: 4.8 GB here, 4.9 in 121 (at 07:24, before
+       its pass), 5.4 in the first attempt (9,064 MiB). Why this
+       attempt stayed at 4.8 and the first went on to 5.4 is not
+       known: there is no dump of either.
+     - SO: a late pass does not always cost peak RSS. With 121's
+       change: 8,172 MiB. Without it: 8,272 (this attempt, no pass),
+       8,354 (120, an early pass), 8,883 (118, a pass 29 minutes
+       into the window), 9,064 (the first attempt). What the change
+       makes the same in every run is what is alive in the window:
+       3.5 GB, against 3.5 to 5.4.
+     12:05 on the 6th, THE DATABASE MOVES, TO 192.168.206.132 IN THE
+     END. THE USER: "change your database config to point to
+     192.168.206.162 and try that".
+     - CHANGED: the three MySql hosts in the Config.js of every build
+       under builds/ (58 files; nothing else in them), and the
+       default host of scripts/waitdb.sh. spellcount.sh reads the
+       host from builds/pq. Not changed: Source/ACE.Server/Config.js
+       on the share, which the queue does not use.
+     - THE QUEUE: matrixc keeps its host from its start, so queue24
+       was stopped at 12:07 while it waited for the old one, before
+       123, and scripts/queue24b.sh took over with plan-q24b.txt:
+       the ten lines that were left, in their order (123, 122's
+       third attempt, the eight second runs). The gcwatch and
+       gcwarm processes go on; the labels are the same. queue24b
+       holds, and runs nothing, if the database answers but has
+       fewer than 500 characters or cannot be counted: matrixc would
+       fail every run of the plan in turn.
+     - AT 12:07 THE NEW HOST DOES NOT ANSWER: "No route to host" from
+       the VM (192.168.206.131, the same /24), and no ARP answer from
+       .162 or from .133. queue24b waits for its port 3306.
+     - 12:10, THE USER: "try .132". 192.168.206.132:3306 answers, and
+       it has the old host's data: 4,488 characters, 16,420,696
+       spell rows, the same sum of spell ids as after run 121. The
+       configs and waitdb.sh now name .132; queue24b was started
+       again at 12:11:29 and began 123 at 12:11:36 (server ready
+       after 25 s, clients logging in, no database error).
+     - FROM HERE ON THE DATABASE IS ANOTHER MACHINE, or the old one
+       at another address: which, and what it runs on, is not known
+       on the VM. 123 and every run after it have it; 108-121 had
+       192.168.206.133. Whether the server's figures move with it
+       is for 122's third attempt and the second runs to show
+       (129 against 122; 124-128 against 116-121).
+     RUN 123, q23-en-1-r (pqm3en, 117 again), window 12:37-13:22, the
+     first run with the database at 192.168.206.132: no database
+     error, and the last save came 2 minutes after the window.
+     Outside load clean (0.21 cores, 2,206 MiB at most; probe 61-95
+     ms; 5.4 MB swapped in, 11.8 MB out).
+     NOT COMPARABLE: THE THIRD RUN THAT IS HIT, AND THE HARDEST. The
+     creature fight spread over the mainland from 12:27:16, ten
+     minutes before the window. At the status lines:
+       12:22     18,336 creatures        0 dormant landblocks
+       12:32     48,055              1,627
+       12:37     62,904              2,711
+       12:42     63,813              2,942
+       12:52     76,245              4,411
+       13:02     54,498              2,260
+       13:12     77,891              4,590
+       13:22     72,112              3,819
+     (115 went to 27,300 creatures and 117 to 23,700.)
+     - HOW: as in 115 and 117. Client 360 was put at cell 011A02FB
+       at 12:15:19, 5.7 m from that dungeon's "Surface Portal" at
+       011A02FC, which leads to 4452001D (35.9S 47.2W). At 12:27:16
+       the server log names landblocks 4353, 4451, 4452, 454E and
+       454F for the first time (Virindi camp generators that could
+       not place a spawn): 40 far landblocks in that minute, 91 in
+       the next. The client has nothing in reach from 12:27:24 and
+       moves on at 12:37:24. A second client (381) stood at
+       011A02FA from 12:15:30 and fought there to the end.
+     - THE SAME CELL DID NOT LEAD OUT in 112, in 113 (twice) and in
+       122's second attempt. The tally over all runs, a correction
+       for 112, and how many targets lie beside such a portal: "THE
+       BUILD?" and "HOW OFTEN" under RUN 117 above.
+     - RERUN: q23-en-1-r2, written into plan-q24b.txt at 13:29 at
+       matrixc's place (offset 610), after 122's third attempt and
+       before the second runs, with a gcwarm and a gcwatch of its
+       own. The second runs begin about 75 minutes later for it.
+     For the record, not for comparison: 2.310 cores, world update
+     33.6 ms, physics tick 5.03, monster 28.28, 225 MB/s, 2,857 GCs
+     at 48.0 ms (137 s, 5.1%), longest update 3,791 ms, 67,900
+     creatures on average, peak RSS 12,039 MiB, MemAvailable at
+     least 1,575 MiB. 4 outdoor landings (1FBC three times, 19B0),
+     22 idle moves. Logs: 8 errors of the usual kinds; 10,433
+     CurCell=null warnings. Clients: 500 of 500, no error. Spell
+     rows after it: 16,420,696, the same sum.
+     WHAT IT SHOWS ANYWAY: A DUNGEON RUN CAN GET TO D.2. At 90%
+     memory load the GC made six blocking, compacting gen2
+     collections in the window (runs/gchist-q23-en-1-r.txt; each
+     begun by a small allocation with the load at 90%):
+       12:42:18    2.65 s    6,880 MB survived
+       12:52:26    3.31 s    7,675
+       12:55:36    1.07 s    6,751
+       13:08:16    3.02 s    6,865
+       13:14:23    2.98 s    7,287
+       13:20:21    3.11 s    7,703
+     and the longest world update is 3.8 s. The GC ran 8 heaps for
+     the whole window (64 collections a minute, 5.1% of the time;
+     gen0 36 / 83 ms and gen1 61 / 145 ms, mean / max). Warm-up: 8
+     heaps from 7 s, 6 from 12:19:34, 8 again from 12:31:21, four
+     minutes after the spread began. Background gen2s found 6.3-7.8
+     GB alive in the window (3.5-5.4 in the runs that were not hit).
+     So one character through a surface portal takes this run from
+     about 8.5 GB and 45 ms pauses to 12 GB and 3 s stops: the
+     load's doing, and why a hit run cannot be compared.
+     14:09 on the 6th, THE DATABASE STOPPED ANSWERING AT THE NEW
+     ADDRESS TOO: the seventh time in all, the first at
+     192.168.206.132, two hours after the move. 122's third attempt
+     (q23-base-1-r2, begun 13:26:40, window from 13:52:04) is lost:
+       14:09:45   the last save that went through, 17.7 minutes
+                  into the window
+       14:15:08   the first error: a save fails after 323 s
+                  ("Unable to connect to any of the specified MySQL
+                  hosts")
+       14:19:04   the server process ends on the unhandled
+                  RetryLimitExceededException in OfflinePlayer's
+                  constructor (a logout, as at 04:44, 09:35 and
+                  11:52); rc=3
+       14:20:09   matrixc waits for 192.168.206.132:3306
+       14:39:54   it answers again. THE USER: "the database is back
+                  up, continue the queue"
+       14:41:54   matrixc starts q23-base-1-r2 again (server ready
+                  after 25 s, no database error)
+     - SO THE MOVE DID NOT CURE IT. What takes the database away is
+       not known on the VM: nothing here looks at that host but the
+       queue's own check of its port 3306.
+     - THE QUEUE waits and runs the same label again by itself when
+       the database answers (a second gcwarm and gcwatch are
+       started for it), then q23-en-1-r2 and the second runs.
+     - THE 17.7 MINUTES BEFORE IT, not a run: 1.714 cores, 151.9
+       MB/s, 22.8 collections a minute (gen0 40.3 ms, gen1 68.1), 6
+       GC heaps; 17,570-17,677 creatures and no dormant landblock
+       at the status lines, no far landblock, 4 outdoor landings
+       (E6D3 twice, 20BF twice); gen2 7.73-7.78 GB, peak RSS 8,631
+       MiB. Alive at a background gen2: 5,113 MB at 13:43, 5,115 at
+       13:56, 3,512-3,551 from 14:02 on. The one idle move between
+       those two came at 14:01:21: the cache's pass again came with
+       a read, 9 minutes into the window (D.20 k).
+     - THE BASE'S THREE PARTIAL WINDOWS (08:53-09:27, 11:06-11:42
+       and this one): 1.731, 1.751 and 1.714 cores; 151, 151 and
+       152 MB/s. Three pieces of a run are not a run, but they
+       agree, and no first run of a candidate stands out from them
+       in CPU (su 1.745, np0 1.738, vis 1.775, mx 1.730).
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
      cores: world update 25.1 ms against a 16.7 ms budget. (S.1)
 D.2  When the working set reaches ~12.5 GB, the GC does a blocking compacting
      gen2 that stops the world for 1.3-4.3 s, up to eight times in 45 min. The
-     dungeon load never got there. On a surface run that loaded ~10% more
+     dungeon load never got there, but for run 123, whose fight spread over
+     the mainland: six of 1.1-3.3 s (C.22). On a surface run that loaded ~10%
+     more
      landblocks (run 11) they chained: up to 5 blocking gen2s in 15 s, 8.3 s
      of pause, and a 10.9 s world update. In the .NET 10 GC source the
      trigger is free memory, not process size: at 90% memory load
@@ -3545,7 +4757,94 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
         (111) cached contexts, about 500 of each the characters': 0.7
         to 1.4 GB, and a difference between two runs of one plan that
         is larger than any of queue22's changes (C.20, run 110). Why
-        run 107 had a tenth of that is not known.
+        run 107 had a tenth of that: see FOUND below.
+        FOUND, 5 December 18:30: WHY THE COUNT MOVES. THE CACHE RUNS ITS
+        MAINTENANCE ONLY WHEN A BIOTA IS READ. TryPerformMaintenance
+        has one caller, GetBiota(context, id)
+        (ShardDatabaseWithCaching.cs:94). SaveBiota does not call it. A
+        login reads the character and all it holds, and every one of
+        those is cached. Once everybody is in, nothing reads, so
+        nothing leaves the cache, whatever the retention time says:
+        only the next read, whenever it comes, drops what is too old.
+        From six dumps (tools/cachecensus <dump>: each entry's last
+        seen time and the cache's own time of its last maintenance):
+                         entries  seen in the  60-90 min  maintenance,
+                                  last 6 min   old        min before
+          107 2 Dec       2,107    2,107            0     21
+          108 base       22,199    3,083       19,116     59
+          109 sb          3,335    3,325            0      9
+          110 pp         29,579    3,288       26,235     67
+          111 rw         14,887    3,218       11,621     59
+          114 sb rerun    3,008    2,997            0     11
+        (The few entries between the two columns are left out.) The
+        last 6 minutes are the same everywhere: 500 characters and
+        about 5 of each one's items, saved every 5 minutes. (Those
+        are the wielded items that burn mana. By run 118 they are
+        out of mana and are no longer saved: C.22, RUN 119.) The old
+        entries are the logins': 108, 110 and 111 ran their last
+        maintenance 6 to 14 minutes after the server's start, while
+        the clients logged in, and never again in the 59-67 minutes to
+        the dump. What was younger than 11 minutes at that pass stayed
+        for the whole run: 11,621 to 26,235 item biotas, 0.5 to 1.2 GB
+        at 46 KB each. In 107, 109 and 114 something read a biota in
+        the window (26, 12 and 36 minutes into it) and the pass
+        dropped them. What read it is not known; it is chance, and
+        that is the difference between two runs of one build.
+        ONE THING THAT READS, found with run 115: loading a landblock.
+        GetStaticObjectsByLandblock and GetDynamicObjectsByLandblock
+        call GetBiota for every saved object that lies on it (houses
+        and their parts, things on the ground), and BaseDatabase is
+        the caching database. A landblock with nothing saved on it
+        reads nothing. In 115 landblocks loaded all window long (C.22)
+        and the cache held 2,369 entries, the pass 5.6 min before the
+        dump. Whether that is what read in 107, 109 and 114 is not
+        checked.
+        READ FROM 110's DUMP: all 26,235 old entries are items that a
+        character contains or wields (of the 29,079 entries that are
+        not characters: 24,964 contained, 3,945 wielded, 170 neither).
+        The four other dumps were not read for that. On a live shard
+        logins keep coming and each one runs the pass, so the cost
+        there is what the last login left behind in a quiet hour: not
+        measured.
+        THE CANDIDATE (branch pq-mx, build pqm3mx, run 121 with a
+        dump): SaveBiota runs the maintenance too, inside the lock it
+        already takes, after it has marked the entry it is saving as
+        seen. 7 lines added, 3 removed, one file.
+        - CHECKED: the pass has no other caller and needs only that
+          lock. The entry being saved is marked before the pass, so the
+          pass cannot drop it. A dropped entry's next save takes the
+          path of a biota that is not cached (read, compare, save,
+          cache again), which every run takes today for whatever a
+          pass has dropped. Saves of one biota do not overlap. The
+          solution's tests are as on the base (50/4, 18/6, 0/7, 23/23).
+        - NOT CHECKED: a save against the database, before run 121
+          (ACE.Database.Tests cannot run here). The queue counts the
+          spell rows after it as after every run.
+        - EXPECTED: the logins' entries leave 11 to 12 minutes after
+          the logins, inside the warm-up. The window then holds about
+          3,000 entries in every run: up to 1.2 GB less than a run
+          that keeps them, and two runs of one build alike. The dump
+          should show a maintenance in its last minute and next to
+          nothing older than 12 minutes.
+        - It does not touch the design: a biota that is seen keeps its
+          context as before. With the non-player time at 0 it matters
+          only for characters' biotas.
+        - RUN 121 (C.22): AS EXPECTED. The dump's cache ran its last
+          maintenance 42 s before its newest entry and 7 minutes
+          after the last idle move; 659 entries, 500 of them
+          characters, and one of the others older than 11 minutes
+          (11.4). No save failed. The window holds what time 0 holds
+          (3.5 GB alive). The process is as large as a lucky run's
+          and not as small as with time 0: the logins' entries are
+          all alive until they are 11 minutes old, and gen2 and RSS
+          stay where that left them (7.2 GB and 8,172 MiB; time 0:
+          5.7 and 6,741). The base's attempt of 08:28, whose pass
+          came 41 to 48 minutes after the start, had 7.9-8.2 GB and
+          9,064 MiB when the database went away (C.22, 09:27 on the
+          6th); its attempt of 10:41, with no pass in 70 minutes,
+          7.1-7.3 GB and 8,272 MiB (C.22, 11:42). So peak RSS does
+          not say what the change does; what is alive in the window
+          does (3.5 GB against 3.5 to 5.4). 124 is the second run.
         WHAT ONE CACHED BIOTA COSTS, from those three dumps:
         - 30.6 KB that does not depend on the biota (30,605, 30,616
           and 30,640 B): 270 types that come a whole number of times
@@ -3652,9 +4951,80 @@ D.21 The physics allocations that still lead, and the first cut (2
        allocation, EnchantmentManager.HeartBeat 6.0% in all.
      - A mod that patches HeartBeat_DamageOverTime is no longer called
        on a heartbeat without such an enchantment.
-     NOT DONE: CylSphere.IntersectsSphere's copy (a nested transition can
-     run while it is in use, so one kept copy is not enough);
-     enter_cell_server and GetVisibleObjects (the visibility lists).
+     THREE MORE CUTS (5 December; branch pq-vis, builds pqm3v = pqm3 +
+     them; 4 files, 98 lines added, 21 removed). In run 107's trace
+     they are about 8% of the allocation: CylSphere 2.37, the
+     PhysicsObj[] of GetVisibleObjects 2.76, the set and its buckets in
+     enter_cell_server 2.57, a PhysicsObj[] there 0.35.
+     (CORRECTED by run 120, C.22: the set and the PhysicsObj[] in
+     enter_cell_server are not what the third cut removes. They are
+     Distinct's set and the list that GetVisibleObjects returns,
+     which are not cut. The first two cuts are about 5% of that
+     trace; the third is next to nothing under this load.)
+     - CylSphere.IntersectsSphere made a scaled copy of the cylinder
+       for every check. The copy now comes from a stack of spares on
+       the SpherePath and goes back in a finally. A stack, because a
+       step up or down runs the transition again and takes another
+       while the first is in use. CHECKED: CylSphere.cs hands `this`
+       to nothing; a pooled Transition and its path belong to one
+       thread.
+     - ObjectMaint.GetVisibleObjects(EnvCell) put every object of the
+       cell and of the cells it sees into a new list, then filtered.
+       The unfiltered list is now one that each thread keeps
+       ([ThreadStatic], taken while in use so that a nested call makes
+       its own, emptied in a finally). The filter and the list that is
+       returned are as they were.
+     - handle_visible_cells (a player entering a cell) did
+       GetVisibleObjectsValues().Except(visible).ToList(): a copy of
+       the values and a new HashSet of everything visible. Now
+       ObjectMaint.GetVisibleObjectsValuesExcept does Except's own
+       steps under the read lock, with a set that each thread keeps.
+     THE RIG GOT PLAYERS for this: RIG_PLAYERS=8 gives every 8th object
+     a player's guid (PhysicsObj.IsPlayer goes by the guid), so it
+     takes the player's path through enter_cell_server and keeps a
+     list of what it sees. Every line then also has the count and the
+     guid sum of what the object sees and of the players that know it,
+     and its visible-target count.
+     A FLAW IN THE RIG, FOUND AND MENDED: it kept its world objects in
+     a local list that the optimised loop no longer counted as used. A
+     PhysicsObj holds its world object weakly, so a collection let
+     them go, and objects then dropped their "stale" players: two runs
+     of ONE build differed for a few rounds, at a round that moved.
+     GC.KeepAlive at the end of the run mends it. The runs without
+     players were not touched by it: pqm3 today gives the file of the
+     2nd.
+     RESULT, 1,120,000 moves (183,858 change cell), pqm3 against pqm3v:
+     identical with players and identical without; pqm3 twice with
+     players is identical too. A move allocates 1,216 B where it
+     allocated 1,646 with players, 1,150 where 1,562 without: a
+     quarter less. The solution's tests are as on the base (50/4,
+     18/6, 0/7, 23/23).
+     LIMITS: the rig's "players" are GenericObjects with a player's
+     guid, not Players; there are no monsters in it, so the
+     attack-target filter runs on empty results. The filter code
+     itself is not changed.
+     NOT DONE: the list that GetVisibleObjects returns and Distinct's
+     set (run 120's trace: 5.5 MB/s, 3.6% of the allocation; C.22);
+     GetKnownPlayersValues' copy for every cell entry.
+     DISTINCT'S SET, BUILT AND NOT QUEUED (6 December, after run 120;
+     branch pq-vis2 on pq-vis, build pqm3v2 = pqm3v + it; 1 file, 25
+     lines added, 1 removed). GetVisibleObjects(EnvCell) ended in
+     ApplyFilter(...).Where(...).Distinct().ToList(). It now walks the
+     filter's results once and adds to the list what a set has not
+     seen yet. The set is one that each thread keeps, taken while in
+     use and emptied in a finally. The same objects in the same
+     order; the list that is returned is still a new one.
+     - RIG: identical to pqm3 and to pqm3v, with players and without.
+       A move allocates 1,132 B with players (pqm3v 1,216) and 1,091
+       without (1,150). ACE.Server.Tests are as on the base (50/4);
+       the other test projects were not run.
+     - EXPECTED under load, from run 120's trace: the set and its
+       buckets, 4.2 MB/s, and a part of LINQ's 0.6: nearly 3% of the
+       allocation. The rig understates it: it has no monsters, so
+       the monsters' filter gives empty results there.
+     - NOT IN QUEUE24: the trace and the rig say what it cuts, and a
+       PR's numbers come from a fresh A/B anyway. For the
+       reassessment.
      RETRACTED: that the creatures and corpses that are nowhere (D.20's
      census) might be held by something. A reachability pass over the
      same dump (heapcensus REACH=1, 44 s) follows the roots: of the 1,521
@@ -3686,12 +5056,40 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-12-05/06, queue24: pqm3 (pq + queue22's three changes) and what
+  is built on it, same load (C.22)
+  q23-base-1                  1.899   8.78     9.91    161    24.4   49.9    137
+    (q23-base-1 is not comparable: its load grew in the window, 19,100
+    to 27,300 creatures. 6 GC heaps. Rerun: -r)
+  q23-tr-1                    1.715   7.33     9.65    112    18.2   54.8    140
+    (q23-tr-1: 6 GC heaps to 20:37, then 5. The lightest load of the day)
+  q23-en-1                    1.825   8.22    10.07    155    23.3   49.9    163
+    (q23-en-1 is not comparable: its load grew in the window, 19,000
+    to 23,700 creatures. 6 GC heaps. Rerun: -r)
+  q23-su-1                    1.745   7.52     9.79    152    23.0   44.8    118
+    (q23-su-1: 6 GC heaps. Its base is q23-base-1-r2)
+  q23-np0-1                   1.738   7.52     9.76    153    23.2   46.6    121
+    (q23-np0-1: non-player biota cache time 0. 6 GC heaps. Peak RSS
+    6,741 MiB against 8,883 in q23-su-1)
+  q23-vis-1                   1.775   7.68     9.91    148    22.3   48.8    119
+    (q23-vis-1: 6 GC heaps. Its base is q23-base-1-r2)
+  q23-mx-1                    1.730   7.42     9.73    151    22.9   45.7    123
+    (q23-mx-1: 6 GC heaps. 17,400 creatures, the lightest load with
+    q23-tr-1's. The second attempt: C.22, 04:40 on the 6th)
+  q23-en-1-r                  2.310  33.61    28.28    225    63.5   48.0   3791
+    (q23-en-1-r is not comparable: its load grew from the warm-up on,
+    54,500 to 77,900 creatures in the window. 8 GC heaps, and six
+    blocking gen2s of 1.1 to 3.3 s. Rerun: -r2)
   2026-12-05, queue22: 500 clients, 20% dungeons, 4 world threads (C.20)
   q22-base-1                  1.761   7.68    10.00    159    23.9   46.9    145
   q22-sb-1                    1.757   7.73     9.97    153    27.7   50.4   1410
     (q22-sb-1 is disturbed: no database from about 11:15. Rerun: -r)
   q22-pp-1                    1.794   7.74     9.84    158    23.7   46.8    129
   q22-rw-1                    1.788   7.69     9.94    156    23.5   49.3    203
+  q22-rw-2                    1.825   7.99     9.93    156    23.5   48.8    133
+  q22-pp-2                    1.764   7.59     9.83    157    23.7   46.0    129
+  q22-sb-1-r                  1.763   7.56    10.00    156    28.2   48.5    126
+    (the two spell-book runs: 5 GC heaps; every other run of the day: 6)
   2026-12-02, the first baseline with 500 clients, 15% dungeons, 4 world
   threads (C.19). Not comparable with the runs below
   c5-base-5                   1.514   6.35     8.69    137    25.4   46.1    159
