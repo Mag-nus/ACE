@@ -395,15 +395,16 @@ measured window.
                       117 runs after 122's: q23-en-1-r2 below. The
                       first run with the database at
                       192.168.206.132 (C.22, 12:05 on the 6th)
-  122  -              q23-base-1-r2             pqm3     dungeons  waiting
-                      122's third attempt, with a dump. The label
-                      has been started twice and lost the database
-                      at 192.168.206.132 both times: begun 13:26,
-                      lost at 14:09, 18 minutes into the window;
-                      begun 14:41, lost at 14:50 in the warm-up
-                      (C.22, 14:09 and 14:50 on the 6th). matrixc
-                      starts it a third and last time when the
-                      database answers
+  122  6th 15:11      q23-base-1-r2             pqm3     dungeons  running
+                      122's third attempt, with a dump, and that
+                      label's third start: the first run after the
+                      VM's restart and with the database at
+                      192.168.144.129 (C.22, 14:58 on the 6th). The
+                      first two lost the database at
+                      192.168.206.132: begun 13:26, lost at 14:09,
+                      18 minutes into the window; begun 14:41, lost
+                      at 14:50 in the warm-up (C.22, 14:09 and 14:50
+                      on the 6th)
   123  -              q23-en-1-r2               pqm3en   dungeons  ready
                       123 again
   124  -              q23-mx-2                  pqm3mx   dungeons  ready
@@ -3146,9 +3147,9 @@ C.22 queue24: every option once, then the second runs (5 December)
      the first runs end at about 14:40 on the 6th, the second runs
      at about 00:30 on the 7th. With q23-en-1-r2: about 15:55 and
      about 01:50 on the 7th. After the outage of 14:09-14:39: about
-     17:10 and about 03:05 on the 7th. From 14:50 the queue waits
-     again: ten runs are left, 12.5 hours from the minute the
-     database answers and stays.)
+     17:10 and about 03:05 on the 7th. After the outage of 14:50
+     and the VM's restart, queue24c from 15:11: about 17:40 and
+     about 03:35 on the 7th.)
      17:09, THE HANDOVER WENT AS PLANNED: queue22 finished after 113,
      queue24 started 114 (q22-sb-1-r) at 17:10:08.
      17:14, pqm3v ADDED: built and checked in 114's warm-up (D.21). Its
@@ -4152,6 +4153,41 @@ C.22 queue24: every option once, then the second runs (5 December)
        queue's check takes the first answer on port 3306, waits 120
        s and starts. It has no way to know that the database will
        stay.
+     14:58 on the 6th, THE VM RESTARTS, AND THE DATABASE MOVES AGAIN,
+     TO 192.168.144.129. THE USER, 15:10: "The database IP is now
+     192.168.144.129. Try that and continue the run."
+     - THE VM went down at 14:58:41 and came up at 15:04:56 (the boot
+       history), on another network: its address is 192.168.144.128
+       now and was 192.168.206.131. The cause is the host's and is
+       not known on the VM. queue24b, matrixc, the gcwarm and
+       gcwatch processes and the two outside-load probes went with
+       it; no run was under way (the queue had waited for the
+       database since 14:55).
+     - CHANGED: the three MySql hosts in the Config.js of every build
+       under builds/ (58 files, nothing else in them) and the
+       default host of scripts/waitdb.sh. The servers listen on
+       0.0.0.0 and the clients connect to 127.0.0.1: the VM's own
+       new address changes nothing.
+     - 192.168.144.129:3306 ANSWERS, with the same data: 4,488
+       characters, 16,420,696 spell rows, the same sum of spell ids.
+     - THE QUEUE: scripts/queue24c.sh with plan-q24c.txt, the ten
+       lines that were left in their order (122's third attempt,
+       123's second, the eight second runs), started at 15:11:34.
+       It began q23-base-1-r2 at 15:11:42: server ready after 27 s,
+       clients logging in, no database error. matrixc is a new
+       process, so the label has three starts again. One gcwarm and
+       one gcwatch hold all ten labels; hostload.py and probe.py
+       were started again at 15:10 (their logs have a hole from
+       14:58 to 15:10).
+     - DISK: 2.8 GB were free. The cpu.nettrace.etlx of all 16 runs
+       that still had one are deleted (they can be made again from
+       cpu.nettrace): 4.6 GB free.
+     - FOR COMPARING: every run from here on is on a VM started at
+       15:05 (no swap in use; 691 MB were in use before it) and has
+       the database at a third address. Whether the server's
+       figures move with either is for the base (122, against its
+       three partial windows before the restart) and the second
+       runs to show (124-128 against 116-121).
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
