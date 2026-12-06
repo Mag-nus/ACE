@@ -395,16 +395,17 @@ measured window.
                       117 runs after 122's: q23-en-1-r2 below. The
                       first run with the database at
                       192.168.206.132 (C.22, 12:05 on the 6th)
-  122  6th 15:11      q23-base-1-r2             pqm3     dungeons  running
+  122  6th 15:57      q23-base-1-r2             pqm3     dungeons  running
                       122's third attempt, with a dump, and that
-                      label's third start: the first run after the
-                      VM's restart and with the database at
-                      192.168.144.129 (C.22, 14:58 on the 6th). The
-                      first two lost the database at
-                      192.168.206.132: begun 13:26, lost at 14:09,
-                      18 minutes into the window; begun 14:41, lost
-                      at 14:50 in the warm-up (C.22, 14:09 and 14:50
-                      on the 6th)
+                      label's fourth start, after the VM's second
+                      restart (C.22, 15:55 on the 6th). The first
+                      three lost the database: begun 13:26, lost at
+                      14:09, 18 minutes into the window; begun
+                      14:41, lost at 14:50 in the warm-up (both at
+                      192.168.206.132; C.22, 14:09 and 14:50 on the
+                      6th); begun 15:11 after the VM's restart, lost
+                      at 15:38, 1.5 minutes into the window (at
+                      192.168.144.129; C.22, 15:38 on the 6th)
   123  -              q23-en-1-r2               pqm3en   dungeons  ready
                       123 again
   124  -              q23-mx-2                  pqm3mx   dungeons  ready
@@ -3149,7 +3150,9 @@ C.22 queue24: every option once, then the second runs (5 December)
      about 01:50 on the 7th. After the outage of 14:09-14:39: about
      17:10 and about 03:05 on the 7th. After the outage of 14:50
      and the VM's restart, queue24c from 15:11: about 17:40 and
-     about 03:35 on the 7th.)
+     about 03:35 on the 7th. After the outage of 15:38 and the VM's
+     second restart, queue24c again from 15:57: about 18:25 and
+     about 04:20 on the 7th.)
      17:09, THE HANDOVER WENT AS PLANNED: queue22 finished after 113,
      queue24 started 114 (q22-sb-1-r) at 17:10:08.
      17:14, pqm3v ADDED: built and checked in 114's warm-up (D.21). Its
@@ -4188,6 +4191,63 @@ C.22 queue24: every option once, then the second runs (5 December)
        figures move with either is for the base (122, against its
        three partial windows before the restart) and the second
        runs to show (124-128 against 116-121).
+     15:38 on the 6th, THE DATABASE IS GONE AT THE THIRD ADDRESS TOO,
+     28 minutes after it first answered there: the ninth time.
+     q23-base-1-r2's third start (15:11:42, window from 15:37:08) is
+     lost:
+       15:10:52   192.168.144.129:3306 answers for the first time
+       15:38:36   the last save that went through, 1.5 minutes
+                  into the window
+       15:43:54   the first error: a save fails after 318 s
+       15:48:08   the server process ends in OfflinePlayer's
+                  constructor (a logout); rc=3
+       15:49:14   matrixc waits for 192.168.144.129:3306
+     - WHAT THE VM SEES, of itself only: "No route to host", and its
+       neighbour table has 192.168.144.129 as FAILED: no machine
+       answers for that address on the network at all. That is not
+       a database that is down on a machine that is up. The VM's
+       own network was whole all the time: link up since 15:05,
+       its DHCP lease renewed at 15:20 and 15:35, the gateway
+       reachable.
+     - HOW LONG THE DATABASE STAYED EACH TIME, today, from its first
+       answer to the last save:
+         .133   07:11 - 09:27    2 h 16 min
+         .133   10:39 - 11:42    1 h 03 min
+         .132   12:10 - 14:09    1 h 59 min
+         .132   14:39 - 14:50    10 min
+         .129   15:10 - 15:38    28 min
+       (The first answer is the queue's or this session's first
+       connect: the machine may have been up before it.)
+     - A GUESS, NOT CHECKED, since nothing on the VM can check it:
+       the times look like an address that is lost, or a machine
+       that goes to sleep, more than like load. This network's
+       DHCP leases last 30 minutes (the VM renews its own every
+       15), and two of the five stays are close to 30 minutes and
+       to 2 hours; the other three are not. Whether the database
+       machine keeps its lease, or sleeps, is for the user to look
+       at on that machine.
+     - THE QUEUE waits and starts the label again by itself (a
+       second gcwarm and gcwatch are started for it). matrixc has
+       two starts left for it.
+     - NOTHING TO READ FROM THE ATTEMPT: 1.5 minutes of window. At
+       the three status lines of the warm-up: 18,701, 18,857 and
+       19,035 creatures; 0, 79 and 106 dormant landblocks.
+     15:55 on the 6th, THE VM RESTARTS A SECOND TIME (down 15:54:51,
+     up 15:55:49, the boot history; the same address,
+     192.168.144.128), while the queue waited for the database. THE
+     USER, 15:56: "The database is back up, continue the queue".
+     - 192.168.144.129:3306 answers at 15:56:46 with the same data
+       (4,488 characters, 16,420,696 spell rows, the same sum).
+       Nothing in the configs had to change.
+     - STARTED AGAIN: hostload.py and probe.py (a hole in their logs
+       from 15:54 to 15:57), one gcwarm and one gcwatch for the ten
+       labels, and scripts/queue24c.sh with the same plan at
+       15:56:59. It began q23-base-1-r2 at 15:57:06: server ready
+       after 29 s, no database error. matrixc is new again: three
+       starts for a label.
+     - TWO RESTARTS OF THE VM IN AN HOUR (14:58 and 15:54), each
+       while the database was away. Both are the host's doing and
+       nothing on the VM says why.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
