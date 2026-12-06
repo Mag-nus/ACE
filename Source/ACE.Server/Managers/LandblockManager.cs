@@ -38,6 +38,12 @@ namespace ACE.Server.Managers
         private static readonly Landblock[,] landblocks = new Landblock[255, 255];
 
         /// <summary>
+        /// The landblocks in landblocks whose Init() has finished, read without the lock by GetLandblock.
+        /// Written with Volatile.Write under landblockLock: set after Init() returns, cleared when the landblock is unloaded.
+        /// </summary>
+        private static readonly Landblock[,] readyLandblocks = new Landblock[255, 255];
+
+        /// <summary>
         /// A lookup table of all the currently loaded landblocks
         /// </summary>
         private static readonly HashSet<Landblock> loadedLandblocks = new HashSet<Landblock>();
@@ -84,6 +90,11 @@ namespace ACE.Server.Managers
         /// DestructionQueue is concurrent because it can be added to by multiple threads at once, publicly via AddToDestructionQueue()
         /// </summary>
         private static readonly ConcurrentBag<Landblock> destructionQueue = new ConcurrentBag<Landblock>();
+
+        /// <summary>
+        /// Set on server shutdown: every landblock is unloaded, active or not
+        /// </summary>
+        private static volatile bool unloadingAllLandblocks;
 
         /// <summary>
         /// Permaloads a list of configurable landblocks if server option is set
@@ -483,12 +494,21 @@ namespace ACE.Server.Managers
         /// </summary>
         public static Landblock GetLandblock(LandblockId landblockId, bool loadAdjacents, bool permaload = false)
         {
+            if (!loadAdjacents && !permaload)
+            {
+                var ready = Volatile.Read(ref readyLandblocks[landblockId.LandblockX, landblockId.LandblockY]);
+
+                if (ready != null)
+                    return ready;
+            }
+
             Landblock landblock;
 
             landblockLock.EnterUpgradeableReadLock();
             try
             {
                 bool setAdjacents = false;
+                bool initialized = false;
 
                 landblock = landblocks[landblockId.LandblockX, landblockId.LandblockY];
 
@@ -516,6 +536,7 @@ namespace ACE.Server.Managers
                     landblock.Init();
 
                     setAdjacents = true;
+                    initialized = true;
                 }
 
                 if (permaload)
@@ -534,6 +555,11 @@ namespace ACE.Server.Managers
                 // cache adjacencies
                 if (setAdjacents)
                     SetAdjacents(landblock, true, true);
+
+                // only the call that loaded the landblock publishes it, after Init() has returned.
+                // re-entrant lookups made during Init() take the lock and must not publish it early.
+                if (initialized)
+                    Volatile.Write(ref readyLandblocks[landblockId.LandblockX, landblockId.LandblockY], landblock);
             }
             finally
             {
@@ -752,6 +778,9 @@ namespace ACE.Server.Managers
             {
                 if (destructionQueue.TryTake(out Landblock landblock))
                 {
+                    if (!unloadingAllLandblocks && !landblock.CanUnload)
+                        continue;
+
                     landblock.Unload();
 
                     bool unloadFailed = false;
@@ -763,6 +792,7 @@ namespace ACE.Server.Managers
                         if (loadedLandblocks.Remove(landblock))
                         {
                             landblocks[landblock.Id.LandblockX, landblock.Id.LandblockY] = null;
+                            Volatile.Write(ref readyLandblocks[landblock.Id.LandblockX, landblock.Id.LandblockY], null);
 
                             // remove from landblock group
                             for (int i = landblockGroups.Count - 1; i >= 0 ; i--)
@@ -835,6 +865,8 @@ namespace ACE.Server.Managers
         /// </summary>
         public static void AddAllActiveLandblocksToDestructionQueue()
         {
+            unloadingAllLandblocks = true;
+
             landblockLock.EnterWriteLock();
             try
             {
