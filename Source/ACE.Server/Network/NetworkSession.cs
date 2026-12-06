@@ -82,6 +82,19 @@ namespace ACE.Server.Network
         /// </summary>
         private readonly ConcurrentQueue<ServerPacket> packetQueue = new ConcurrentQueue<ServerPacket>();
 
+        /// <summary>
+        /// The ConnectRequest that answered the client's LoginRequest. It is kept so that it can be sent again.
+        /// </summary>
+        private ServerPacket connectRequest;
+        private bool connectRequestSent;
+        private volatile bool resendConnectRequest;
+
+        /// <summary>
+        /// True once this session has taken a LoginRequest.<para />
+        /// The client repeats its LoginRequest every 2 seconds until it sees a ConnectRequest, and only the first one starts a login.
+        /// </summary>
+        public bool LoginRequestReceived { get; private set; }
+
         public readonly SessionConnectionData ConnectionData = new SessionConnectionData();
 
         /// <summary>
@@ -175,8 +188,24 @@ namespace ACE.Server.Network
             {
                 if (packetLog.IsEnabled(LogLevel.Debug))
                     packetLog.LogDebug("[{LoggingIdentifier}] Enqueuing Packet {HashCode}", session.LoggingIdentifier, packet.GetHashCode());
+
+                if (packet is PacketOutboundConnectRequest)
+                    connectRequest = packet;
+
                 packetQueue.Enqueue(packet);
             }
+        }
+
+        /// <summary>
+        /// Sends this session's ConnectRequest again, unchanged, on the next Update.<para />
+        /// This is the answer to a LoginRequest that the client repeats while the session waits for its ConnectResponse.
+        /// </summary>
+        public void ResendConnectRequest()
+        {
+            // The client is still there, so the handshake gets its full time again
+            TimeoutTick = DateTime.UtcNow.AddSeconds(AuthenticationHandler.DefaultAuthTimeout).Ticks;
+
+            resendConnectRequest = true;
         }
 
         /// <summary>
@@ -251,6 +280,15 @@ namespace ACE.Server.Network
                     SendBundle(bundleToSend, group);
                     nextSend = DateTime.UtcNow.AddMilliseconds(minimumTimeBetweenBundles);
                 }
+            }
+
+            if (resendConnectRequest)
+            {
+                resendConnectRequest = false;
+
+                // If the first one has not gone out yet, FlushPackets sends it below and that is enough
+                if (connectRequestSent && session.State == SessionState.AuthConnectResponse)
+                    SendPacketRaw(connectRequest);
             }
 
             FlushPackets();
@@ -479,6 +517,7 @@ namespace ACE.Server.Network
             {
                 if (packetLog.IsEnabled(LogLevel.Debug))
                     packetLog.LogDebug("[{LoggingIdentifier}] LoginRequest", session.LoggingIdentifier);
+                LoginRequestReceived = true;
                 AuthenticationHandler.HandleLoginRequest(packet, session);
                 return;
             }
@@ -747,9 +786,12 @@ namespace ACE.Server.Network
                     ConnectionData.PacketSequence = new Sequence.UIntSequence(1);
 
                 bool isNak = packet.Header.Flags.HasFlag(PacketHeaderFlags.RequestRetransmit);
+                bool isRejectRetransmit = packet.Header.Flags.HasFlag(PacketHeaderFlags.RejectRetransmit);
 
                 // If we are only ACKing, then we don't seem to have to increment the sequence
-                if (packet.Header.Flags == PacketHeaderFlags.AckSequence || isNak)
+                // The same goes for a NAK and for the reject of one: with a cleartext checksum they take no key,
+                // and the client takes the next key with every new sequence number
+                if (packet.Header.Flags == PacketHeaderFlags.AckSequence || isNak || isRejectRetransmit)
                     packet.Header.Sequence = ConnectionData.PacketSequence.CurrentValue;
                 else
                     packet.Header.Sequence = ConnectionData.PacketSequence.NextValue;
@@ -757,10 +799,13 @@ namespace ACE.Server.Network
                 packet.Header.Iteration = 0x01;
                 packet.Header.Time = (ushort)Timers.PortalYearTicks;
 
-                if (packet.Header.Sequence >= 2u && !isNak)
+                if (packet.Header.Sequence >= 2u && !isNak && !isRejectRetransmit)
                     cachedPackets.TryAdd(packet.Header.Sequence, packet);
 
                 SendPacket(packet);
+
+                if (packet == connectRequest)
+                    connectRequestSent = true;
             }
         }
 
