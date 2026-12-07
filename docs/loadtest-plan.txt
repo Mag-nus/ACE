@@ -454,25 +454,23 @@ measured window.
   141  7th 02:58      prab-4584-1               pr4584   dungeons  done
                       NOT COMPARABLE.
                       Its load spread over the mainland in the
-                      window's last 19 minutes (C.23). The A/B of
-                      #4584 (140 to 143) is run again as 150 to 153
+                      window's last 19 minutes (C.23). One run of
+                      #4584 makes it up: 147
   142  7th 04:12      prab-4584-2               pr4584   dungeons  done
   143  7th 05:25      prab-m-3                  abm      dungeons  done
   144  7th 06:41      prab-4585-1               pr4585   dungeons  running
-  145  -              prab-4585-2               pr4585   dungeons  ready
+  145  -              prab-4586-1               pr4586   dungeons  ready
   146  -              prab-m-4                  abm      dungeons  ready
-  147  -              prab-4586-1               pr4586   dungeons  ready
-  148  -              prab-4586-2               pr4586   dungeons  ready
-  149  -              prab-m-5                  abm      dungeons  ready
-  150  -              prab-m-2-r                abm      dungeons  ready
-  151  -              prab-4584-1-r             pr4584   dungeons  ready
-  152  -              prab-4584-2-r             pr4584   dungeons  ready
-  153  -              prab-m-3-r                abm      dungeons  ready
-                      150-153: the A/B of #4584 again, after 149
-                      (the rule: one run of an A/B that does not
-                      count sends all four to the queue's end)
+  147  -              prab-4584-1-r             pr4584   dungeons  ready
+  148  -              prab-4585-2               pr4585   dungeons  ready
+  149  -              prab-4586-2               pr4586   dungeons  ready
+                      145-149: PUT IN THE USER'S ORDER on the 7th
+                      at 07:03 (C.23): every PR's first run before
+                      any second run. Out: prab-m-5 and the
+                      four-run rerun of #4584. End about 14:15.
                       137-149: about 74 min each, 16 hours in all.
-                      143-149 end with a heap dump. 137-140 take
+                      143-146, 148, 149 end with a heap dump.
+                      137-140 take
                       the place of 132-135 (the same A/B, with the
                       PR's own commit). Started on the user's word.
                       New client and script, and other characters
@@ -4830,13 +4828,11 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
        runs' traces. So the change does in the server what the rig
        said. What it is worth by creature has to come from runs that
        count.
-     - BY THE RULE THE WHOLE A/B OF #4584 IS RUN AGAIN after 149, as
-       150 to 153: prab-m-2-r, prab-4584-1-r, prab-4584-2-r,
-       prab-m-3-r (no dumps). The four lines are appended to
-       scripts/plan-q26.txt (matrixc reads on from there), with a
-       second pair of GC tracers for their labels. About 4.9 hours
-       more: the queue's end moves from about 14:15 to about 19:10
-       on the 7th. The database has to stay as it is until then.
+     - ONE RUN OF #4584 MAKES IT UP in the second round: 147
+       (prab-4584-1-r), see ORDER below. (At 04:14 I had appended a
+       four-run rerun of the whole A/B, 150 to 153. It was taken
+       out at 07:03.) The database has to stay as it is until the
+       queue's end, about 14:15 on the 7th.
      RUN 142 (prab-4584-2, #4584) begun 04:12:02, ready after 28 s
      (PlayerManager 17.4 s). Window 04:37:29 to 05:22:30, ended
      05:24:36. IT COUNTS AS A RUN: the database answered to the end
@@ -4859,13 +4855,13 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
        the bytes, against 5.45% and 6.29%. Sphere 18.1%, Position
        12.3%.
      - BY CREATURE, against the master runs 137, 140 and 143
-       (context only: the A/B of #4584 is 150 to 153): allocation
+       (context only: #4584's second run is 147): allocation
        8.53 kB/s against 8.74, 8.69 and 8.74, 1.8 to 2.4% less;
        cores 99.7 ucores against 95.5, 95.1 and 95.8, 4.1 to 4.8%
        MORE. The change only skips work (no top-layer list unless
        the creature has an over-time enchantment), so I do not read
        that as its cost. CAUSE NOT FOUND. The split by creature is
-       mine. NOT SETTLED: the rerun will say.
+       mine. NOT SETTLED: 147 will say more.
      - The heartbeat's own allocation, from the traces: 9.0, 10.4
        and 10.0 MB/s in the master runs 137, 140 and 143 (its share
        times the trace's rate), 0.3 MB/s here.
@@ -4922,32 +4918,47 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
      dll_md5 is ACE.Server.dll's, and for #4585 it is master's
      (6808a966): the change is in ACE.Database.dll (405733a6
      against 8e7bb0d3). The server process runs from builds/pr4585.
-     ORDER (scripts/plan-q26.txt, scripts/queue26.sh): each PR in ABBA
-     order (master, PR, PR, master), and the master run between two
-     PRs serves both. 13 runs of about 74 min: 16 hours.
-       137 prab-m-1       abm
-       138 prab-4583-1    pr4583
-       139 prab-4583-2    pr4583
-       140 prab-m-2       abm
-       141 prab-4584-1    pr4584
-       142 prab-4584-2    pr4584
-       143 prab-m-3       abm      dump
-       144 prab-4585-1    pr4585   dump
-       145 prab-4585-2    pr4585   dump
-       146 prab-m-4       abm      dump
-       147 prab-4586-1    pr4586   dump
-       148 prab-4586-2    pr4586   dump
-       149 prab-m-5       abm      dump
-     - Four separate ABBAs would be 16 runs and 20 hours. The five
-       master runs also give master's own spread over the 16 hours.
+     ORDER (scripts/plan-q26.txt, scripts/queue26.sh). AS I PLANNED
+     IT: each PR in ABBA order (master, PR, PR, master), the master
+     run between two PRs serving both. THAT WAS THE WRONG ORDER. The
+     user on the 7th: "You're still not running them in the correct
+     order. It sould be master, PR1, PR2, PR3, PR4, master, heap
+     dump, PR1, PR2, PR3, PR4. This order gives us first run results
+     for all PRs quicker which is more valuable". It is the rule of
+     the 5th (every option's first run before any second run), and
+     it holds for the A/Bs of PRs too. At 07:03, with 144 in its
+     warm-up, the runs still to come were put in that order:
+       137 prab-m-1       abm               round 1, master
+       138 prab-4583-1    pr4583            round 1
+       139 prab-4583-2    pr4583            its second run, early
+       140 prab-m-2       abm               a master run, early
+       141 prab-4584-1    pr4584            did not count
+       142 prab-4584-2    pr4584            round 1
+       143 prab-m-3       abm      dump     a master run, early
+       144 prab-4585-1    pr4585   dump     round 1
+       145 prab-4586-1    pr4586   dump     round 1
+       146 prab-m-4       abm      dump     round 2, master
+       147 prab-4584-1-r  pr4584            round 2
+       148 prab-4585-2    pr4585   dump     round 2
+       149 prab-4586-2    pr4586   dump     round 2
+     - Out: prab-m-5 (the closing master run) and the four-run
+       rerun of #4584 (150 to 153). #4583 has its two runs. The
+       end: about 14:15 on the 7th, not 19:10.
+     - How it was done with the queue running: the unread part of
+       plan-q26.txt was rewritten in place from the reader's offset
+       (matrixc's fd 0 stood at byte 2063; backup
+       plan-q26.txt.pre-reorder), and one new pair of GC tracers
+       took the place of the two old ones, which take their labels
+       in order.
+     - #4586 IS NO LONGER LAST: if its first run loses spell rows,
+       matrixc stops the queue at 145, before the second round.
      - 137-140 take the place of queue25's 132-135: the same A/B, on
        scratch branch ab-tr, which lacks the PR's two comment lines.
-     - #4586 is last: if a run of it loses spell rows, matrixc stops
-       the queue, and the other three A/Bs are done by then.
      WHAT EACH A/B HAS TO SHOW. A PR's two runs are set against the
-     master run before them and the one after. A gain counts when
-     both PR runs are beyond both master runs. Inside the master
-     runs' own spread it is "not shown".
+     queue's master runs (137, 140, 143, 146; as planned: the one
+     before them and the one after). A gain counts when both PR
+     runs are beyond all of them. Inside the master runs' own
+     spread it is "not shown".
      #4583: its text says 1,562 -> 617 B a move on the rig, and no
        gain in time.
        - Allocation, in MB/s and by creature: expected 22-29% less
@@ -6057,7 +6068,7 @@ lb       = loaded landblocks, window average (surface only)
     heaps. Rerun: -r)
   prab-4584-2                 1.734   7.23     9.59    148    22.4   45.9    117
     (prab-4584-2: #4584. 6 GC heaps. 17,400 creatures, the fewest.
-    Its A/B is the rerun: -r)
+    Its second run: prab-4584-1-r)
   prab-m-3                    1.792   7.63    10.02    164    24.6   45.6    115
     (prab-m-3: master. 6 GC heaps. 18,700 creatures. Heap dump)
   2026-12-05/06, queue24: pqm3 (pq + queue22's three changes) and what
