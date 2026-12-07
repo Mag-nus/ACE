@@ -409,8 +409,10 @@ measured window.
                       VALID, THE BASE'S FIRST RUN (C.22, RUN 122).
                       Another session's build ran in the window's
                       last 5.7 minutes: 136 reruns it by the rule
-  123  6th 17:11      q23-en-1-r2               pqm3en   dungeons  running
-                      123 again
+  123  6th 17:11      q23-en-1-r2               pqm3en   dungeons  done
+                      123 again. VALID, pqm3en's first run and the
+                      last of the first runs (C.22, RUN 123, THE
+                      THIRD ATTEMPT). The queue ended at 18:24:59
   124  -              q23-mx-2                  pqm3mx   dungeons  held
   125  -              q23-vis-2                 pqm3v    dungeons  held
   126  -              q23-su-2                  pqm3su   dungeons  held
@@ -3179,7 +3181,7 @@ C.22 queue24: every option once, then the second runs (5 December)
      about 04:22 on the 7th, queue25's A/B at about 09:20 and 136 at
      about 10:35. THE USER, 17:39: "ok, stop after all the first runs
      are done": the queue ends with 123, at about 18:26, and 124-136
-     are held.)
+     are held. It ended at 18:24:59.)
      17:09, THE HANDOVER WENT AS PLANNED: queue22 finished after 113,
      queue24 started 114 (q22-sb-1-r) at 17:10:08.
      17:14, pqm3v ADDED: built and checked in 114's warm-up (D.21). Its
@@ -4324,13 +4326,18 @@ C.22 queue24: every option once, then the second runs (5 December)
        under them. The clients' CPU is lower too: 0.220 cores against
        0.223-0.228 in 116 to 121. The loop probe is not (67.3 ms
        against 63.1-67.0). Between them the VM restarted twice and
-       the database moved to its third address. Which of those it is,
-       or whether it is one run's spread, is not known.
+       the database moved to its third address. NOT THOSE: the next
+       run in the same session (123's third attempt, below) is back
+       at 1.737 and 0.227. It is this run: every part of its update
+       is the lowest of the seven runs on pqm3 (physics 2.14 ms
+       against 2.18-2.30, monsters 9.46 against 9.65-9.91, actions
+       2.03 against 2.09-2.15) at a middling number of creatures. Why
+       is not known.
      - SO 116 TO 121 CANNOT BE READ AGAINST THIS BASE IN CPU OR UPDATE
-       TIME: all of them ran before the restarts, and they sit where
-       the base's own partial windows sat (1.715-1.775 against
-       1.714-1.751). The second runs (124-129) are the comparison, if
-       the VM stays up through them.
+       TIME. The base's own four windows span 1.673 to 1.751 cores,
+       4.5%, and the candidates' first runs sit inside that span
+       (1.715-1.745) but for 120 (1.775, with the most creatures). A
+       difference under about 5% needs second runs (124-129, held).
      - ALLOCATION HOLDS ACROSS THE RESTARTS AND CAN BE READ: 151.6 MB/s
        here, 151-152 in the three partial windows.
        tr: 112, 26% less (by creature 24% less: 6.42 against 8.43
@@ -4410,6 +4417,59 @@ C.22 queue24: every option once, then the second runs (5 December)
      - The first runs are done when pqm3en has a comparable run. If
        123 is hit or loses the database, it is run again before the
        stop.
+     RUN 123, THE THIRD ATTEMPT: q23-en-1-r2 (pqm3en: the enchantment
+     heartbeat, D.21), window 17:37-18:22 on the 6th. VALID, and the
+     last of the first runs. The database answered to the end (last
+     save 18:24:15), no far landblock, 1-139 dormant landblocks and
+     17,975-19,087 creatures at the window's status lines. Outside
+     load clean (0.23 cores, 2,602 MiB at most; probe 64-70 ms). 5
+     landings on the surface; 33 idle moves, 28 of them at 17:22-17:26
+     and 4 in the window. Four clients arrived beside an exit portal
+     (57720411, 002B0101, 5D4E010E, 5D490385) and none went out.
+     Beside 122, the base, the run before it in the same session:
+                               122 pqm3    123 pqm3en
+       creatures, average      17,974      18,303
+       dormant landblocks      4-179       1-139
+       cores                   1.673       1.737
+       world update, ms        7.29        7.47
+       physics tick, ms        2.14        2.24
+       monster tick, ms        9.46        9.74
+       allocation, MB/s        151.6       144.2
+       collections             1,031       978
+       pause, ms each          45.0        47.0
+       total pause, s          46.4        46.0
+       longest update, ms      225         117
+       gen2, GB                7.45-7.54   7.80-8.10
+       peak RSS, MiB           8,393       8,981
+     - ALLOCATION: 4.9% less with 1.8% more creatures, by creature
+       6.6% less (7.88 against 8.43 kB/s). Expected: 4.3% of run
+       107's for GetEnchantmentsTopLayer, 6.0% for the heartbeat in
+       all (D.21). It is there.
+     - CPU AND UPDATE: NO GAIN SHOWS. 3.8% and 2.5% over 122, which is
+       the low one of the base's four windows (RUN 122), and inside
+       their span (1.673-1.751). One run cannot say more.
+     - THE CACHE'S PASS DID NOT COME IN THIS RUN: a background gen2
+       found 5,108 and 5,268 MB alive in the warm-up and 5,169-5,345
+       in the window (7 of them), against 3,540-3,793 in 122. So gen2
+       and the peak RSS are 0.3-0.6 GB over 122's and the pauses a
+       little longer (a gen0 41.7 ms against 40.0, a gen1 71.3
+       against 67.6, 146 MB promoted a gen1 against 139): the cache
+       (D.20 k), not the change.
+     - THE GC: 6 heaps throughout, 21.6 collections a minute, pauses
+       1.69% of the time. Warm-up: 8 heaps from 22 s after the start,
+       6 from 7.9 min.
+     Logs: 6 errors of the usual kinds; 65,253 CurCell=null warnings.
+     Clients: 500 of 500 logged out, no error. Spell rows after it:
+     16,420,696, the same sum.
+     18:24:59, THE QUEUE ENDED ("queue24: finished"), as the user
+     asked at 17:39. ALL ELEVEN OPTIONS HAVE A COMPARABLE FIRST RUN:
+     pq 108, pqsb 114, pqpp 110, pqrw 111, pqm3 122, pqm3tr 116,
+     pqm3en 123 (the third attempt), pqm3su 118, pqm3np0 119, pqm3v
+     120, pqm3mx 121. Nothing is running: no server, no queue script
+     and no tracer (the two that still held the second runs' labels
+     are ended). hostload.py and probe.py go on. 124-136 are held:
+     asked at 17:41 whether the A/B starts after the first runs, the
+     user said "leave it held".
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -5362,6 +5422,9 @@ lb       = loaded landblocks, window average (surface only)
   q23-base-1-r2               1.673   7.29     9.46    152    22.9   45.0    225
     (q23-base-1-r2: THE BASE, after the VM's two restarts. 6 GC heaps.
     Another session's build in its last 5.7 minutes: C.22, RUN 122)
+  q23-en-1-r2                 1.737   7.47     9.74    144    21.7   47.0    117
+    (q23-en-1-r2: 6 GC heaps. The cache's pass did not come: 5.2-5.3
+    GB alive in the window against 3.5-3.8 in q23-base-1-r2)
   2026-12-05, queue22: 500 clients, 20% dungeons, 4 world threads (C.20)
   q22-base-1                  1.761   7.68    10.00    159    23.9   46.9    145
   q22-sb-1                    1.757   7.73     9.97    153    27.7   50.4   1410
