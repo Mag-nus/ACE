@@ -442,25 +442,41 @@ measured window.
                       108-111, 114, 115, 118, 119, 121 and 122. 114
                       reruns 109, 122 reruns 115, 123 reruns 117.
   --- queue26 (C.23): the A/B of the four PRs of the 6th against -------
-  --- master, each in ABBA order. READY, NOT STARTED ---------------------
-  137  -              prab-m-1                  abm      dungeons  ready
-  138  -              prab-4583-1               pr4583   dungeons  ready
-  139  -              prab-4583-2               pr4583   dungeons  ready
-  140  -              prab-m-2                  abm      dungeons  ready
-  141  -              prab-4584-1               pr4584   dungeons  ready
-  142  -              prab-4584-2               pr4584   dungeons  ready
-  143  -              prab-m-3                  abm      dungeons  ready
-  144  -              prab-4585-1               pr4585   dungeons  ready
+  --- master, each in ABBA order. Started 21:41 on the 6th ---------------
+  137  6th 22:05      prab-m-1                  abm      dungeons  done
+                      The second attempt. The first, begun 21:41,
+                      was stopped at 21:53 in its warm-up: the
+                      database host stopped answering at 21:51, and
+                      the VM restarted at 22:02 (C.23)
+  138  6th 23:18      prab-4583-1               pr4583   dungeons  done
+  139  7th 00:32      prab-4583-2               pr4583   dungeons  done
+  140  7th 01:45      prab-m-2                  abm      dungeons  done
+  141  7th 02:58      prab-4584-1               pr4584   dungeons  done
+                      NOT COMPARABLE.
+                      Its load spread over the mainland in the
+                      window's last 19 minutes (C.23). The A/B of
+                      #4584 (140 to 143) is run again as 150 to 153
+  142  7th 04:12      prab-4584-2               pr4584   dungeons  done
+  143  7th 05:25      prab-m-3                  abm      dungeons  done
+  144  7th 06:41      prab-4585-1               pr4585   dungeons  running
   145  -              prab-4585-2               pr4585   dungeons  ready
   146  -              prab-m-4                  abm      dungeons  ready
   147  -              prab-4586-1               pr4586   dungeons  ready
   148  -              prab-4586-2               pr4586   dungeons  ready
   149  -              prab-m-5                  abm      dungeons  ready
+  150  -              prab-m-2-r                abm      dungeons  ready
+  151  -              prab-4584-1-r             pr4584   dungeons  ready
+  152  -              prab-4584-2-r             pr4584   dungeons  ready
+  153  -              prab-m-3-r                abm      dungeons  ready
+                      150-153: the A/B of #4584 again, after 149
+                      (the rule: one run of an A/B that does not
+                      count sends all four to the queue's end)
                       137-149: about 74 min each, 16 hours in all.
                       143-149 end with a heap dump. 137-140 take
                       the place of 132-135 (the same A/B, with the
-                      PR's own commit). The queue starts only on
-                      the user's word (C.23)
+                      PR's own commit). Started on the user's word.
+                      New client and script, and other characters
+                      in the database than in 107-123 (C.23)
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -4545,7 +4561,7 @@ C.22 queue24: every option once, then the second runs (5 December)
        started: 124-136 stay held.
 
 C.23 queue26: the A/B of the four PRs of the 6th against master (6
-     December; READY, NOT STARTED: it starts on the user's word)
+     December; started 21:41 on the 6th on the user's word)
      THE USER, 20:07 on the 6th: "We created 4 PR's tonight [...]
      Create a load test plan tonight that does A/B testing for all of
      these to verify their results". The four, each one commit on
@@ -4566,6 +4582,346 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
      dungeons 285 s after the server is ready, 25 min warm-up, 45 min
      window, then a CPU and an allocation trace. The GC is traced
      through the warm-up and the window.
+     THE CLIENT AND ITS SCRIPT ARE NEW. The user, 20:30: "copy over
+     the latest cli and load test lua". Copied at 20:31 from
+     Mag-ACClient's working tree (0f45645 and 5 uncommitted files)
+     and built: client md5 e0710e03, loadtest.lua e7067ea7.
+     Mag-ACClient.Core.Tests pass on the VM, 101 of 105 with 4
+     skipped. The old copy is /home/user/mag-cli/src-1fa3f98, the old
+     script run/loadtest.lua.1fa3f98. The script now gives a
+     character that has none an Eternal Mana Charge (/ci 30254, ACE's
+     manastonerareeternalmajor), and uses it at the start and with
+     every /buff.
+     - So what the characters wear holds mana (4% was left at run
+       118): a player carries its items' enchantments, and the worn
+       items burn mana and are saved with it. The load is the same
+       in all 13 runs, and it is not that of runs 107-123.
+     THE DATABASE IS NOT THAT OF RUNS 107-123 EITHER. Between 20:32
+     and 21:41 on the 6th the test1_ accounts got other characters
+     (tools/itemcount and scripts/spellcount.sh, both read-only;
+     "before" is 20:02 for the spell rows, 20:12 and 20:32 for the
+     rest):
+                                         before        21:41
+       characters not deleted            4,488         4,008
+       characters with spell rows        4,488         8,488
+       their spell rows                  16,420,696    31,068,696
+       Eternal Mana Charges              0             1,000
+       test1_ accounts' access level     5             4
+     - The 1,000 Two Handers each carry a charge, so the script sends
+       no /ci (it needs level 4).
+     - 4,480 character rows are marked deleted (ids 0x5000000B to
+       0x5000118C), and every one still has its spell rows
+       (tools/itemcount chars, 22:04). PurgeDeletedCharacters and
+       PurgeOrphanedBiotas are false in every build's Config.js.
+     - PlayerManager loads the 4,008. So the two memory PRs' expected
+       sizes are smaller than with 4,488 (below), and matrixc's guard
+       counts from 31,068,696 rows.
+     - The database has to stay as it is until 149 ends.
+     STARTED 21:41:11 on the 6th (the user: "start the queue now").
+     Before the first run: 31,068,696 spell rows, and the books of
+     the 4,008 characters hashed (the rig on them: the load 8.1 s,
+     14,492 B kept a character, a book read in 2.1 ms median).
+     RUN 137, THE FIRST ATTEMPT (prab-m-1, begun 21:41:48): STOPPED IN
+     ITS WARM-UP. The database host (192.168.144.129) stopped
+     answering at 21:51:16, the last save, 9.5 minutes in. I killed
+     the server at 21:53:46, before the window, so that matrixc takes
+     it for a failed start and runs the label again when the database
+     answers. Until then the queue waits.
+     - THE NEW CLIENT'S FIRST USE, in those 9.5 minutes: 500 of 500
+       sessions came into the world from 21:42:20 to 21:46:29, and
+       500 scripts started. No error on the client's side. No /ci and
+       no "couldn't use" line: every character had its charge (a use
+       that works is logged at debug level only, so it does not
+       show). The only warnings are the script's new check of the
+       options: 19 kinds of "/config '<option>' didn't take", 500
+       each.
+     - Master's start with 4,008 characters: 17.9 s from
+       "Initializing PlayerManager" to the next step, 28 s to
+       "ready", with the warm-up's GC tracer attached.
+     22:02, THE VM RESTARTED (down 22:02:31, up 22:02:55) while the
+     queue waited for the database: the queue script, matrixc, the
+     tracers, hostload.py and probe.py were gone. The database
+     answered again at 192.168.144.129, at 22:03:55 at the latest.
+     THE USER, 22:03: "the database is back up, try the queue again".
+     - THE SAME DATA: 31,068,696 spell rows, 4,008 characters not
+       deleted, 1,000 charges, access level 4. Every book has the
+       hash it had at 21:41. The other data changed for 474
+       characters: the first attempt's logins that were saved before
+       the database went.
+     - Restarted at 22:04:45: hostload.py, probe.py and queue26.sh,
+       which starts the two tracers.
+     RUN 137, THE SECOND ATTEMPT, begun 22:05:22: ready after 31 s
+     (PlayerManager 17.5 s), 500 of 500 sessions in the world from
+     22:05:57 to 22:10:06, no client warning but the 19 kinds of
+     /config, /loadtest on at 22:10:37. Window 22:30:52 to 23:15:52,
+     ended 23:17:59. IT COUNTS:
+     - the last save is 23:17:57 (4,500 saves in the window), and no
+       serverstatus failed;
+     - outside load clean: 0.21 cores mean, 0.27 at most, no swap;
+     - the load did not spread: 17,517 to 17,619 creatures and no
+       dormant landblock at the window's five status lines;
+     - 500 of 500 clients logged out; 31,068,696 spell rows after it.
+     - RESULT (master, Section E): 1.679 cores, update 7.03 ms,
+       153.7 MB/s, which is 8.74 kB/s a creature (17,584 on average),
+       1,042 collections on 6 GC heaps all through, pauses 1.70% of
+       the time, peak RSS 7,846 MiB.
+     - The allocation trace (30 s after the window, 165 MB/s) by
+       type: Sphere 16.5% of the bytes and Position 11.0%, the two
+       that #4583 is about. EnchantmentManager.HeartBeat and what it
+       calls: 5.45% (#4584; 5.84% in run 122).
+     - For #4586: PlayerManager 17.5 s; the 500 logins'
+       "GetPossessedBiotasInParallel [...] took" 191 ms median, 213
+       at the 90th percentile, 259 at most.
+     - Six errors, all in the warm-up (one "failed to spawn" of a
+       player that was relocated, one portal, four creatures that
+       "tried to teleport [...] to a different landblock").
+     RUN 138 (prab-4583-1, #4583) begun 23:18:44, ready after 27 s
+     (PlayerManager 16.8 s). Window 23:44:10 to 00:29:10, ended
+     00:31:18. IT COUNTS: last save 00:31:17 (4,500 in the window),
+     no failed serverstatus; outside load clean (0.22 cores mean,
+     0.34 at most, no swap); 17,439 to 17,578 creatures and no
+     dormant landblock at the window's status lines; 500 of 500
+     clients logged out; 31,068,696 spell rows after it.
+     - RESULT, against run 137 (one run each so far; the verdict
+       waits for 139 and 140):
+                                      137 master   138 #4583
+         cores                        1.679        1.700
+         world update, ms             7.03         7.13
+         allocation, MB/s             153.7        116.9   -24.0%
+         by creature, kB/s            8.74         6.66    -23.8%
+         peak RSS, MiB                7,846        7,941
+     - THE GC TOOK A HEAP AWAY IN 138'S WINDOW, 31.2 minutes in (6 to
+       5, as in run 116), so the window's 844 collections against
+       1,042 are not compared. In the first 31 minutes both ran on 6
+       heaps: 542 collections against 713 (24.0% fewer), pauses 1.46%
+       of the time against 1.66%, 50.1 ms a collection against 43.3.
+     - THE ALLOCATION COUNTER READS ZERO FOR 9 MINUTES AFTER THE HEAP
+       WENT (00:15:25 to 00:24:40): dotnet.gc.heap.total_allocated
+       fell by the lost heap's share and gave no increment until it
+       had passed its old value. summarize.py leaves zero samples
+       out, so 116.9 MB/s is the mean of the other 36 minutes (112 to
+       119 a minute before and after).
+     - The allocation trace (30 s after the window): 120.8 MB/s
+       against 165.0. Sphere 0.07% of the bytes (16.5% in 137: 27
+       MB/s to 0.1), Position 3.0% (11.0%: 18 MB/s to 3.6).
+     - Errors: six, of the kinds of 137's, all in the warm-up.
+     RUN 139 (prab-4583-2, #4583) begun 00:32:03, ready after 28 s
+     (PlayerManager 16.6 s). Window 00:57:32 to 01:42:31, ended
+     01:44:38. IT COUNTS, WITH A HEAVIER LOAD: last save 01:44:36
+     (4,500 in the window), no failed serverstatus; outside load
+     clean (0.22 cores mean, 0.26 at most, no swap); 500 of 500
+     clients logged out; 31,068,696 spell rows after it.
+     - THE LOAD: 18,198 creatures on average, 3.6% more than 137
+       (17,584) and 138 (17,537). 17,886 to 18,722 at the window's
+       status lines, 445 to 519 active landblocks, up to 108 dormant;
+       farcheck: 21 to 67 outdoor landblocks, none far (137: 13,
+       138: 1 to 9). It did not grow: 18,128 at the window's start,
+       17,939 at its end. So cores and update are read with the
+       creature count, and allocation by creature.
+     - RESULT:
+                                137 master  138 #4583   139 #4583
+         cores                  1.679       1.700       1.752
+         world update, ms       7.03        7.13        7.42
+         creatures              17,584      17,537      18,198
+         allocation, MB/s       153.7       116.9       120.6
+         by creature, kB/s      8.74        6.66 -23.8% 6.63 -24.2%
+         collections a minute,
+           first 31 min         23.0        17.5        18.1
+         pauses, first 31 min   1.66%       1.46%       1.56%
+         peak RSS, MiB          7,846       7,941       8,291
+     - The GC took a heap away 43.4 minutes into 139's window (6 to
+       5), so nearly all of it ran on 6: 783 collections in 43.4
+       minutes, 18.0 a minute against master's 23.1. The allocation
+       counter read zero from 01:41:12 on (as in 138).
+     - The allocation trace: 123.1 MB/s. Sphere 0.09% of the bytes,
+       Position 3.1%.
+     - THE ZEROING IN Transition.Reset (D.18) IS THERE IN SOME RUNS
+       AND NOT IN OTHERS, AND #4583 DOES NOT TOUCH IT. In the 60 s CPU
+       trace after the window, ZeroMemoryInternal under
+       Transition.Reset is 7.4% of the tick's samples in 137
+       (master), 7.7% in 139 (#4583) and absent in 138 (#4583;
+       CALLERS_OF on the three traces). Reset still clears
+       CellArray.Cells in the PR's code, and a pooled transition pays
+       for the largest cell list it ever held. By the sample count
+       7.7% is about 0.05 cores here. So a difference in cores of
+       that size between two runs can come from this and not from
+       the build. Whether a run has it is known only for the 60 s
+       after its window.
+     - Errors: six. One in the window (01:15:28, a corpse that
+       failed to spawn), five in the warm-up.
+     RUN 140 (prab-m-2, master) begun 01:45:23, ready after 29 s
+     (PlayerManager 17.6 s). Window 02:10:51 to 02:55:51, ended
+     02:57:58. IT COUNTS, WITH THE HEAVIER LOAD OF 139: last save
+     02:57:56 (4,500 in the window), no failed serverstatus; outside
+     load clean (0.21 cores mean, 0.26 at most, no swap); 500 of 500
+     clients logged out (one socket error at the logout);
+     31,068,696 spell rows after it. Seven errors, all in the
+     warm-up.
+     - THE LOAD: 18,299 creatures on average (17,751 to 18,829 at the
+       window's status lines), 25 to 45 outdoor landblocks, none far.
+     - 1.741 cores, update 7.41 ms, 159.0 MB/s, 8.69 kB/s a creature
+       (CORRECTED on the 7th: the counter has one sample of 2,926
+       MB/s at 02:49:11, when the heap count went from 5 to 7. It
+       is left out. With it the mean was 164.1, and 8.97 a
+       creature), peak RSS 8,554 MiB. The allocation trace: 164.6
+       MB/s, Sphere
+       16.9%, Position 11.2%, EnchantmentManager.HeartBeat and what
+       it calls 6.29%. The zeroing in Transition.Reset: 5.8% of the
+       tick's samples.
+     - THE GC RAN ON 5 HEAPS FOR 38 MINUTES AND THEN ON 7 (4 and 5 in
+       the warm-up): 28.6 collections a minute and pauses 2.22% of
+       the time on 5, 20.8 and 1.51% on 7. No part of it ran on 6,
+       so its collections are not set against 137 to 139.
+     - ONE WORLD UPDATE OF 764 ms (the others' longest: 118 to 136).
+       Not a GC pause: the longest was 83 ms. CAUSE NOT FOUND.
+     THE A/B OF #4583 (137 m, 138 pr, 139 pr, 140 m), all four count:
+                              137 m    138 pr   139 pr   140 m
+       creatures              17,584   17,537   18,198   18,299
+       allocation, MB/s       153.7    116.9    120.6    159.0
+       by creature, kB/s      8.74     6.66     6.63     8.69
+       trace, MB/s            165.0    120.8    123.1    164.6
+       Sphere, % of bytes     16.5     0.07     0.09     16.9
+       Position, % of bytes   11.0     3.0      3.1      11.2
+       cores                  1.679    1.700    1.752    1.741
+       by creature, ucores    95.5     96.9     96.3     95.1
+       world update, ms       7.03     7.13     7.42     7.41
+       physics tick, ms       2.08     2.09     2.15     2.17
+       GC heaps in window     6        6, 5     6, 5     5, 7
+       collections a minute
+         on 6 heaps           23.0     17.5     18.0     -
+       peak RSS, MiB          7,846    7,941    8,291    8,554
+     - ALLOCATION: SHOWN. Both PR runs are far beyond both master
+       runs: 24% less by creature (6.64 against 8.72 on average; 23.3
+       to 24.2% between any PR run and any master run), 26% less in
+       the trace. The spheres are gone (27 MB/s to 0.1) and the
+       positions are down by four fifths (18 MB/s to 3.7).
+     - COLLECTIONS: 22 to 24% fewer on 6 heaps, AGAINST ONE MASTER
+       RUN (137). 140 never ran on 6.
+     - CORES AND UPDATE: NO GAIN, as its text says. The plain figures
+       lie inside the two master runs' spread, but for 139's cores
+       (1.752 against 1.741) and update (7.42 against 7.41). BY
+       CREATURE BOTH PR RUNS ARE OVER BOTH MASTER RUNS: 96.3 and 96.9
+       ucores against 95.1 and 95.5, 0.8 to 1.9% more. NOT SETTLED:
+       two runs each; the split by creature is mine and assumes that
+       cores follow the creature count; 140 paid for more
+       collections on 5 heaps; and the zeroing in Transition.Reset
+       (about 0.05 cores) is in 137, 139 and 140 and not in 138, the
+       run with the highest figure. A second ABBA would be needed to
+       say whether #4583 costs about 1% of CPU.
+     RUN 141 (prab-4584-1, #4584) begun 02:58:43, ready after 28 s
+     (PlayerManager 17.4 s). Window 03:24:10 to 04:09:10, ended
+     04:11:17. IT DOES NOT COUNT: ITS LOAD SPREAD. The database
+     answered to the end (last save 04:11:15), outside load clean,
+     500 of 500 clients logged out, 31,068,696 spell rows after it.
+     - farcheck: 16 to 55 outdoor landblocks and none far until
+       03:40; 54 with 24 far at 03:50; 305 with 271 far at 04:00; 19
+       with 9 far at 04:10. Creatures 17,861 to 19,253 at the status
+       lines to 03:59, then 23,116 with 757 dormant landblocks at
+       04:09:10. A fight on the surface went over the mainland, as
+       in runs 115, 117 and 123 (C.22).
+     - Its figures, for the record only: 1.780 cores, update 7.71
+       ms, 150.8 MB/s (147 to 149 in each ten minutes to 03:59,
+       160.6 in the last nine), 19,345 creatures on average, 6 GC
+       heaps all through, peak RSS 8,796 MiB. Nine errors, all in
+       the warm-up.
+     - WHAT ITS ALLOCATION TRACE SHOWS ALL THE SAME (30 s after the
+       window): EnchantmentManager.HeartBeat and what it calls are
+       0.16% of the bytes, against 5.45% and 6.29% in the two master
+       runs' traces. So the change does in the server what the rig
+       said. What it is worth by creature has to come from runs that
+       count.
+     - BY THE RULE THE WHOLE A/B OF #4584 IS RUN AGAIN after 149, as
+       150 to 153: prab-m-2-r, prab-4584-1-r, prab-4584-2-r,
+       prab-m-3-r (no dumps). The four lines are appended to
+       scripts/plan-q26.txt (matrixc reads on from there), with a
+       second pair of GC tracers for their labels. About 4.9 hours
+       more: the queue's end moves from about 14:15 to about 19:10
+       on the 7th. The database has to stay as it is until then.
+     RUN 142 (prab-4584-2, #4584) begun 04:12:02, ready after 28 s
+     (PlayerManager 17.4 s). Window 04:37:29 to 05:22:30, ended
+     05:24:36. IT COUNTS AS A RUN: the database answered to the end
+     (last save 05:24:34), outside load clean, 500 of 500 clients
+     logged out, 31,068,696 spell rows after it. Seven errors: six
+     in the warm-up, one corpse that failed to spawn at 05:05:31.
+     - Load: it did not spread. farcheck has 6 outdoor landblocks in
+       the first ten minutes and no generator line outdoors after
+       that, as in 137. 17,216 to 17,664 creatures at the window's
+       five status lines; 93 dormant landblocks at the window's
+       start, 1 at 04:42, none after.
+     - 1.734 cores, update 7.23 ms, physics tick 2.19 ms, 148.4
+       MB/s, 17,394 creatures on average (the fewest of the six
+       runs), 6 GC heaps all through, 1,008 collections (22.4 a
+       minute), pause 45.9 ms, longest update 117 ms, peak RSS
+       7,811 MiB.
+     - ALLOCATION TRACE (30 s after the window): 153.4 MB/s against
+       165.0 and 164.6 in the two master runs, 7% less.
+       EnchantmentManager.HeartBeat and what it calls are 0.21% of
+       the bytes, against 5.45% and 6.29%. Sphere 18.1%, Position
+       12.3%.
+     - BY CREATURE, against the master runs 137, 140 and 143
+       (context only: the A/B of #4584 is 150 to 153): allocation
+       8.53 kB/s against 8.74, 8.69 and 8.74, 1.8 to 2.4% less;
+       cores 99.7 ucores against 95.5, 95.1 and 95.8, 4.1 to 4.8%
+       MORE. The change only skips work (no top-layer list unless
+       the creature has an over-time enchantment), so I do not read
+       that as its cost. CAUSE NOT FOUND. The split by creature is
+       mine. NOT SETTLED: the rerun will say.
+     - The heartbeat's own allocation, from the traces: 9.0, 10.4
+       and 10.0 MB/s in the master runs 137, 140 and 143 (its share
+       times the trace's rate), 0.3 MB/s here.
+     - CPU trace (60 s after the window): the zeroing under
+       Transition.Reset is 7.8% of the tick's samples (CALLERS_OF).
+     RUN 143 (prab-m-3, master, heap dump) begun 05:25:21, ready
+     after 28 s (PlayerManager 17.4 s). Window 05:50:48 to 06:35:48,
+     ended 06:40:13. IT COUNTS: the database answered to the end
+     (last save 06:39:21, after the dump), outside load clean, 500
+     of 500 clients logged out, 31,068,696 spell rows after it. Ten
+     errors: nine in the warm-up, one corpse that failed to spawn
+     at 06:36:07, after the window.
+     - THE LOAD: it did not spread (no far landblock). 26 to 75
+       outdoor landblocks in the window's ten-minute periods, as in
+       139 and 140. 18,711 creatures on average: 18,265 to 19,836
+       at the window's six status lines, the 19,836 at 06:05:44
+       with 209 dormant landblocks, 71 to 106 dormant at the others.
+     - summarize.py's creature average is one status line late in a
+       run that ends with forcegc2 and a dump: it said 18,433, with
+       the 16,857 from after the traces. scripts/q26creat.py takes
+       the window's six lines. The dump runs' figures by creature
+       come from it.
+     - 1.792 cores, update 7.63 ms, physics tick 2.22 ms, 163.5
+       MB/s, 6 GC heaps all through, 1,109 collections (24.6 a
+       minute), pause 45.6 ms, longest update 115 ms, peak RSS
+       8,287 MiB. By creature: 8.74 kB/s and 95.8 ucores.
+     - Allocation trace: 165.9 MB/s, Sphere 17.3%, Position 11.7%,
+       EnchantmentManager.HeartBeat and what it calls 6.03%. The
+       zeroing under Transition.Reset: about 6.1% of the tick's
+       samples (cpu-summary, not checked with CALLERS_OF).
+     - THE THREE MASTER RUNS BY CREATURE: 8.74, 8.69 and 8.74 kB/s;
+       95.5, 95.1 and 95.8 ucores. Both #4583 runs (96.3 and 96.9
+       ucores) are over all three, by 0.5 to 1.9%. Still two runs,
+       and 143 is not part of that A/B.
+     - THE DUMP (06:37:54, 23 s after forcegc2; 8,421 MB;
+       census-prab-m-3.txt, typestat-prab-m-3.txt): 68,846,945
+       objects, 5,099 MB. That takes in the garbage made since the
+       forced collection (a gen0 budget is 400 MB), so the PRs are
+       judged on what the census reaches from the biotas:
+         spell books of the 3,508 offline players  271.0 MiB
+           (81.0 kB each)
+         spell books of the 500 online players      38.7 MiB
+           (81.2 kB each)
+       On the database side the dump has 1,831,029
+       BiotaPropertiesSpellBook rows (73 MB; 500 x 3,662 spells is
+       1,831,000, so by the count they are the 500 cached player
+       biotas') and 2,317,119 EF change-tracker entries (241 MB).
+       Whether all of those are live is NOT CHECKED (no live census
+       of this dump). The server's own figure after forcegc2: 8,301
+       MB used (8,496 before). THESE ARE THE MASTER FIGURES FOR
+       #4585 AND #4586 (144 to 149).
+     RUN 144 (prab-4585-1, #4585, heap dump) begun 06:41:14, ready
+     after 28 s. Window about 07:06:40 to 07:51:40. run.txt's
+     dll_md5 is ACE.Server.dll's, and for #4585 it is master's
+     (6808a966): the change is in ACE.Database.dll (405733a6
+     against 8e7bb0d3). The server process runs from builds/pr4585.
      ORDER (scripts/plan-q26.txt, scripts/queue26.sh): each PR in ABBA
      order (master, PR, PR, master), and the master run between two
      PRs serves both. 13 runs of about 74 min: 16 hours.
@@ -4610,14 +4966,14 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
        - The allocation trace: EnchantmentManager.HeartBeat and what
          it calls were 5.84% of the bytes in run 122.
        - Cores and update: no gain showed in 123, and none is claimed.
-       - LIMIT: what the test characters wear holds no mana (4% at
-         run 118), so they carry fewer enchantments than characters
-         on a live shard.
+       - 123 and 122 ran with nearly no mana in what the characters
+         wear. With the mana charge a player carries more
+         enchantments, so the share may differ from theirs.
      #4585: its text says a 3,700-spell book keeps 29,712 B where it
        kept 81,112.
        - The dump's census: the bytes of the characters' spell books,
-         and the live heap after forcegc2. Expected: 4,488 books of
-         about 51 KB less each, 220-230 MB.
+         and the live heap after forcegc2. Expected: 4,008 books of
+         about 51 kB less each, 205 MB (196 MiB).
        - Cores, update and allocation: no cost (run 114 had none).
        - Collections only at the same heap count: both spell-book
          runs of queue22 ran on 5 heaps, the others on 6.
@@ -4627,8 +4983,8 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
          next step in console.log, and the seconds to "ready".
          Master has 5 starts in this queue.
        - The dump's census: the 500 characters that logged in have a
-         book, 3,988 have none. Expected: about 320 MB less than
-         master (3,988 x 81 KB).
+         book, 3,508 have none. Expected: about 284 MB (271 MiB) less
+         than master (3,508 x 81 kB).
        - The logins of 500 clients, each reading its book on the
          database thread (2 ms median on the rig): all 500 enter the
          world; the time from the first login to the last; and
@@ -4649,15 +5005,6 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
      after 149.
      NOT IN THIS QUEUE:
      - The four PRs together in one build. Each is measured by itself.
-     - THE CLIENT IS NOT REFRESHED. Mag-ACClient's loadtest.lua uses a
-       mana charge since 17:10 on the 6th (ac84920: "Upgraded Eternal
-       Mana Charge", at the start and with every /buff). The load-test
-       database has no object of that name (tools/itemcount, 20:12),
-       and the VM's client build (1fa3f98) has no use() for scripts.
-       So the queue keeps the client and the script of runs 107-123.
-       With the item in the characters' packs and a rebuilt client
-       the load changes (what a character wears burns mana and is
-       saved with it): that is a new baseline, not this A/B.
      - 124-131 and 136 stay held.
      RESULTS go to Section E, and into each PR's text as its fresh
      A/B.
@@ -5688,6 +6035,31 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-12-06/07, queue26: master c5a9ad07e against PRs #4583-#4586,
+  one at a time. 500 clients, 20% dungeons, 4 world threads, the new
+  client with the mana charge (C.23). Not comparable with queue24
+  prab-m-1                    1.679   7.03     9.34    154    23.2   44.0    118
+    (prab-m-1: master. 6 GC heaps. 17,600 creatures)
+  prab-4583-1                 1.700   7.13     9.47    117    18.8   51.9    133
+    (prab-4583-1: #4583. 6 GC heaps for 31 minutes, then 5: in those
+    31 minutes 17.5 collections a minute against 23.0. 17,500
+    creatures)
+  prab-4583-2                 1.752   7.42     9.69    121    18.3   52.2    136
+    (prab-4583-2: #4583. 6 GC heaps for 43 minutes, then 5. 18,200
+    creatures: 3.6% more than the two runs before it)
+  prab-m-2                    1.741   7.41     9.85    159    27.6   46.7    764
+    (prab-m-2: master. 5 GC heaps for 38 minutes, then 7. 18,300
+    creatures. One update of 764 ms, cause not found. alloc: one
+    counter sample of 2,926 MB/s at the heap-count change left out)
+  prab-4584-1                 1.780   7.71     9.73    151    22.8   46.9    136
+    (prab-4584-1 is not comparable: its load spread over the
+    mainland from about 03:50, 18,600 to 23,100 creatures. 6 GC
+    heaps. Rerun: -r)
+  prab-4584-2                 1.734   7.23     9.59    148    22.4   45.9    117
+    (prab-4584-2: #4584. 6 GC heaps. 17,400 creatures, the fewest.
+    Its A/B is the rerun: -r)
+  prab-m-3                    1.792   7.63    10.02    164    24.6   45.6    115
+    (prab-m-3: master. 6 GC heaps. 18,700 creatures. Heap dump)
   2026-12-05/06, queue24: pqm3 (pq + queue22's three changes) and what
   is built on it, same load (C.22)
   q23-base-1                  1.899   8.78     9.91    161    24.4   49.9    137
