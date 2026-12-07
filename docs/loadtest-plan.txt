@@ -395,7 +395,7 @@ measured window.
                       117 runs after 122's: q23-en-1-r2 below. The
                       first run with the database at
                       192.168.206.132 (C.22, 12:05 on the 6th)
-  122  6th 15:57      q23-base-1-r2             pqm3     dungeons  running
+  122  6th 15:57      q23-base-1-r2             pqm3     dungeons  done
                       122's third attempt, with a dump, and that
                       label's fourth start, after the VM's second
                       restart (C.22, 15:55 on the 6th). The first
@@ -405,18 +405,35 @@ measured window.
                       192.168.206.132; C.22, 14:09 and 14:50 on the
                       6th); begun 15:11 after the VM's restart, lost
                       at 15:38, 1.5 minutes into the window (at
-                      192.168.144.129; C.22, 15:38 on the 6th)
-  123  -              q23-en-1-r2               pqm3en   dungeons  ready
+                      192.168.144.129; C.22, 15:38 on the 6th).
+                      VALID, THE BASE'S FIRST RUN (C.22, RUN 122).
+                      Another session's build ran in the window's
+                      last 5.7 minutes: 136 reruns it by the rule
+  123  6th 17:11      q23-en-1-r2               pqm3en   dungeons  running
                       123 again
-  124  -              q23-mx-2                  pqm3mx   dungeons  ready
-  125  -              q23-vis-2                 pqm3v    dungeons  ready
-  126  -              q23-su-2                  pqm3su   dungeons  ready
-  127  -              q23-en-2                  pqm3en   dungeons  ready
-  128  -              q23-tr-2                  pqm3tr   dungeons  ready
-  129  -              q23-base-2                pqm3     dungeons  ready
-  130  -              q22-sb-2                  pqsb     dungeons  ready
-  131  -              q22-base-2                pq       dungeons  ready
-                      Runs 108-131: 500 clients and `/loadtest on 20
+  124  -              q23-mx-2                  pqm3mx   dungeons  held
+  125  -              q23-vis-2                 pqm3v    dungeons  held
+  126  -              q23-su-2                  pqm3su   dungeons  held
+  127  -              q23-en-2                  pqm3en   dungeons  held
+  128  -              q23-tr-2                  pqm3tr   dungeons  held
+  129  -              q23-base-2                pqm3     dungeons  held
+  130  -              q22-sb-2                  pqsb     dungeons  held
+  131  -              q22-base-2                pq       dungeons  held
+  132  -              trab-m-1                  abm      dungeons  held
+  133  -              trab-tr-1                 abtr     dungeons  held
+  134  -              trab-tr-2                 abtr     dungeons  held
+  135  -              trab-m-2                  abm      dungeons  held
+                      132-135, queue25: the transition PR's A/B in
+                      ABBA order, master c5a9ad07e + the harness
+                      against the same + the transition change,
+                      non-player biota cache time 0 (C.22, QUEUE25)
+  136  -              q23-base-1-r3             pqm3     dungeons  held
+                      122 again, by the rule (cache time 11, as 122)
+                      124-136 ARE HELD. The user, 17:39 on the 6th:
+                      "ok, stop after all the first runs are done".
+                      Nothing starts after 123 without the user's
+                      word (C.22, 17:39 on the 6th)
+                      Runs 108-136: 500 clients and `/loadtest on 20
                       dungeons`, 4 world threads. Heap dumps end
                       108-111, 114, 115, 118, 119, 121 and 122. 114
                       reruns 109, 122 reruns 115, 123 reruns 117.
@@ -3137,6 +3154,12 @@ C.22 queue24: every option once, then the second runs (5 December)
        129 q23-base-2  pqm3
        130 q22-sb-2    pqsb
        131 q22-base-2  pq
+       QUEUE25 (plan-q25.txt), after queue24: the transition PR's A/B
+       132 trab-m-1    abm               master c5a9ad07e + the harness
+       133 trab-tr-1   abtr              abm + the transition change
+       134 trab-tr-2   abtr
+       135 trab-m-2    abm
+       136 q23-base-1-r3 pqm3            122 again (RUN 122 below)
      About 76 min a run: the first runs end at about 04:35 on the 6th,
      the second runs at about 14:45. (As planned at 19:50. After the
      database outage of 21:02-22:41, 21:06 below, and with 123 added:
@@ -3152,7 +3175,11 @@ C.22 queue24: every option once, then the second runs (5 December)
      and the VM's restart, queue24c from 15:11: about 17:40 and
      about 03:35 on the 7th. After the outage of 15:38 and the VM's
      second restart, queue24c again from 15:57: about 18:25 and
-     about 04:20 on the 7th.)
+     about 04:20 on the 7th. 122 ended at 17:11: queue24 ends at
+     about 04:22 on the 7th, queue25's A/B at about 09:20 and 136 at
+     about 10:35. THE USER, 17:39: "ok, stop after all the first runs
+     are done": the queue ends with 123, at about 18:26, and 124-136
+     are held.)
      17:09, THE HANDOVER WENT AS PLANNED: queue22 finished after 113,
      queue24 started 114 (q22-sb-1-r) at 17:10:08.
      17:14, pqm3v ADDED: built and checked in 114's warm-up (D.21). Its
@@ -4248,6 +4275,141 @@ C.22 queue24: every option once, then the second runs (5 December)
      - TWO RESTARTS OF THE VM IN AN HOUR (14:58 and 15:54), each
        while the database was away. Both are the host's doing and
        nothing on the VM says why.
+     RUN 122, q23-base-1-r2 (pqm3, the base of queue23's candidates),
+     window 16:22-17:07 on the 6th: the label's sixth start and the
+     base's first whole window. VALID: the database answered to the
+     end (last save 17:10:54, no database error), no far landblock
+     (scripts/farcheck.py), 4-179 dormant landblocks and 17,900-19,600
+     creatures at the window's status lines. 4 landings on the
+     surface; 36 idle moves, 34 of them at 16:08-16:11 in the warm-up
+     and 1 in the window. Three clients arrived beside an exit portal
+     (57720411, 577601A7, 011A02FB) and none went out.
+     OUTSIDE LOAD: UNCERTAIN BY THE LIMIT, FOR THE LAST 5.7 MINUTES.
+     Another session on the VM, working in Mag-ACClient, built from
+     17:01:59 (MSBuild nodes started 17:01:59 and 17:06:20; their
+     working directory is Mag-ACClient/Source). Outside CPU 0.39, 0.60
+     and 1.89 cores at 17:02, 17:04 and 17:07; outside memory 3.1-4.1
+     GB against 2.3-2.6 before (windowload: mean 0.25 cores, worst 5
+     minutes 0.57, 6 minutes over 3,000 MiB). The server's counters,
+     split at 17:02:
+                              16:22-17:02   17:02-17:07
+       CPU, cores             1.671         1.688
+       allocation, MB/s       151.7         151.2
+       collections a minute   23.0          22.8
+       pause, ms each         44.5          48.7
+     - The whole window's CPU and allocation are the clean part's to
+       0.2%, and its pause is 1% over the clean part's.
+     - The update times cannot be split (one performance block for
+       the window). The longest update, 225 ms against 118-145 in the
+       other runs, may be the build's: when it came is not logged.
+     - RERUN BY THE RULE: 136, q23-base-1-r3, after queue25.
+     THE BASE, beside the first runs of what is built on it:
+                            122     116    118    119    120    121
+                            pqm3    tr     su     np0    v      mx
+       creatures, average   17,974  17,438 18,162 18,220 18,522 17,444
+       cores                1.673   1.715  1.745  1.738  1.775  1.730
+       world update, ms     7.29    7.33   7.52   7.52   7.68   7.42
+       monster tick, ms     9.46    9.65   9.79   9.76   9.91   9.73
+       allocation, MB/s     152     112    152    153    148    151
+       collections a minute 22.9    18.2   23.0   23.2   22.3   22.9
+       pause, ms each       45.0    54.8   44.8   46.6   48.8   45.7
+       longest update, ms   225     140    118    121    119    123
+       gen2 at most, GB     7.54    7.33   7.98   5.79   7.37   7.25
+       peak RSS, MiB        8,393   8,302  8,883  6,741  8,354  8,172
+     - CPU AND UPDATE: THE BASE IS THE LOWEST OF ALL, AND LOWER THAN
+       ITSELF BEFORE THE VM'S RESTARTS. Its three partial windows
+       earlier today (08:53, 11:06 and 13:52; 14:09 above) had 1.731,
+       1.751 and 1.714 cores at the same allocation (151-152 MB/s)
+       and, at 13:52, 17,570-17,677 creatures. 1.673 is 2.4 to 4.5%
+       under them. The clients' CPU is lower too: 0.220 cores against
+       0.223-0.228 in 116 to 121. The loop probe is not (67.3 ms
+       against 63.1-67.0). Between them the VM restarted twice and
+       the database moved to its third address. Which of those it is,
+       or whether it is one run's spread, is not known.
+     - SO 116 TO 121 CANNOT BE READ AGAINST THIS BASE IN CPU OR UPDATE
+       TIME: all of them ran before the restarts, and they sit where
+       the base's own partial windows sat (1.715-1.775 against
+       1.714-1.751). The second runs (124-129) are the comparison, if
+       the VM stays up through them.
+     - ALLOCATION HOLDS ACROSS THE RESTARTS AND CAN BE READ: 151.6 MB/s
+       here, 151-152 in the three partial windows.
+       tr: 112, 26% less (by creature 24% less: 6.42 against 8.43
+       kB/s). v: 148, 2.4% less with 3% more creatures (by creature
+       5.3% less). su, np0 and mx: the base's.
+     - THE GC (gcwin trace): 6 heaps throughout, 22.8 collections a
+       minute, pauses 1.71% of the time, a gen0 40.0 ms (38.5 in the
+       first 10 minutes to 40.8 in the fourth; 43.4 in the build's
+       minutes, and the longest there, 89 ms), a gen1 67.6 ms and
+       83.6 at most, 38 and 139 MB promoted. Against it 116 (tr) has
+       26% fewer collections, a gen0 of 47.2 ms (18% longer), a gen1
+       of 88.7 ms (31% longer) and the pauses at 1.50% of the time
+       until the GC took a heap away (RUN 116).
+       Warm-up: 8 heaps from 27 s after the start, 6 from 3.6 min.
+     - ALLOCATION TRACE by type (30 s after the window, 154 MB/s):
+       Sphere 17.95%, Position 11.81, Byte[] 4.87, PhysicsObj[] 4.12,
+       MovementParameters 1.93, Entry[PhysicsObj][] 1.89, ShadowObj
+       1.63, Int32[] 1.57, CylSphere 1.46. It is 119's and 121's
+       trace (Sphere 17.88 and 18.46, Position 11.55 and 11.73,
+       PhysicsObj[] 4.39 and 4.06, CylSphere 1.33 and 1.28). Sphere
+       and Position together are 46 MB/s; tr's window has 40 less.
+     - MEMORY: a background gen2 found 4,902 and 5,000 MB alive in the
+       warm-up (16:07 and 16:13) and 3,540-3,793 MB in the window, 10
+       of them: the cache's pass came before the window, as in 120.
+       gen2 7.45-7.54 GB, peak RSS 8,393 MiB, MemAvailable at least
+       2,894 MiB (with the other session's build).
+     - THE DUMP (17:09, after the window): 59.1 million objects, 3,444
+       MB reachable from the roots (118 su 3,398; 119 np0 3,306; 121
+       mx 3,371; 115 with its spread 3,997). Cache: 639 entries, 500
+       players and 139 others, last pass 16:56:54. 243,915 world
+       objects, 70,032 of them on a landblock and 117,730 in corpses.
+       Mana: the players' wielded items hold 45,447 of 2,738,306
+       (61,652 in 121): 2,693 of the 2,708 with mana are empty.
+     Logs: 7 errors of the usual kinds; 55,949 CurCell=null warnings.
+     Clients: 500 of 500 logged out, no error. Spell rows after it:
+     16,420,696, the same sum.
+     QUEUE25: THE TRANSITION PR'S A/B, AFTER QUEUE24. THE USER, 17:03
+     on the 6th, having asked whether the transition change (D.21,
+     run 116) should become a PR: "yes, queue it after tonight's
+     queue".
+     - WHY AN A/B OF ITS OWN: a PR's numbers come from master against
+       the PR build, in ABBA order on one evening. Run 116 is pqm3tr:
+       the change on pq (Claude1 of 29 November + the harness) with
+       queue22's three changes.
+     - THE BUILDS, from two new branches of the scratch clone
+       (/home/user/ace-nb), built at 17:14 in 123's warm-up:
+         abm    ab-master 67a11122d: origin/master c5a9ad07e + the
+                harness's three commits (/loadtest, /teletoolthoi)
+         abtr   ab-tr 9c4f8b65f: ab-master + the change's two commits
+       The change's added and removed lines are pqm3tr's against
+       pqm3, and master has not touched its three files since pq's
+       base. Against pq's base master adds #4579, #4582 (a landblock
+       with a player in it is never unloaded) and two empty projects;
+       Config.js.example, ACE.Common and the database are the same.
+     - CACHE TIME 0 in both builds' Config.js (the user: "switch the
+       shardnonplayerbiotacachetime 0 after queue23"). The rest is
+       base's Config.js.
+     - THE RIG (D.21), 1,120,000 moves, abm against abtr: the files
+       are identical, and identical to pqtr's of 2 December. A move
+       allocates 617 B where it allocated 1,562.
+     - THE PLAN (plan-q25.txt): 132 trab-m-1 abm, 133 trab-tr-1 abtr,
+       134 trab-tr-2 abtr, 135 trab-m-2 abm, with queue24's load; then
+       136. scripts/queue25.sh waits for "queue24: finished", holds if
+       a build or the characters are missing, and runs the plan.
+       Started at 17:16, with a gcwarm and a gcwatch for its labels.
+     - NOT DONE: the change on a branch from origin/master in the
+       repository (it is in the scratch clone only), the solution's
+       tests on it, and the PR's text, which waits for the A/B.
+     17:39, THE USER: "ok, stop after all the first runs are done".
+     - plan-q24c.txt is cut in place after 123's line, where matrixc
+       had read to (17:40; the second runs' lines are kept in
+       plan-q24c.txt.pre-stop). matrixc ends with 123.
+     - queue25.sh and its tracers are ended: queue24c.sh still writes
+       "queue24: finished" at its end, which would have started it.
+       The A/B (132-135) and 136 stay built and planned, and start
+       on the user's word only.
+     - The first runs are done when pqm3en has a comparable run. If
+       123 is hit or loses the database, it is run again before the
+       stop.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -5197,6 +5359,9 @@ lb       = loaded landblocks, window average (surface only)
     (q23-en-1-r is not comparable: its load grew from the warm-up on,
     54,500 to 77,900 creatures in the window. 8 GC heaps, and six
     blocking gen2s of 1.1 to 3.3 s. Rerun: -r2)
+  q23-base-1-r2               1.673   7.29     9.46    152    22.9   45.0    225
+    (q23-base-1-r2: THE BASE, after the VM's two restarts. 6 GC heaps.
+    Another session's build in its last 5.7 minutes: C.22, RUN 122)
   2026-12-05, queue22: 500 clients, 20% dungeons, 4 world threads (C.20)
   q22-base-1                  1.761   7.68    10.00    159    23.9   46.9    145
   q22-sb-1                    1.757   7.73     9.97    153    27.7   50.4   1410
