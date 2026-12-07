@@ -430,7 +430,9 @@ measured window.
                       against the same + the transition change,
                       non-player biota cache time 0 (C.22, QUEUE25)
   136  -              q23-base-1-r3             pqm3     dungeons  held
-                      122 again, by the rule (cache time 11, as 122)
+                      122 again, by the rule. Its build now has
+                      cache time 0, unlike 122 (C.22, 18:37 on the
+                      6th)
                       124-136 ARE HELD. The user, 17:39 on the 6th:
                       "ok, stop after all the first runs are done".
                       Nothing starts after 123 without the user's
@@ -4470,6 +4472,46 @@ C.22 queue24: every option once, then the second runs (5 December)
      are ended). hostload.py and probe.py go on. 124-136 are held:
      asked at 17:41 whether the A/B starts after the first runs, the
      user said "leave it held".
+     18:37, THE USER: "make sure all future load testing is with
+     nonbiota cache set to 0". Done: "ShardNonPlayerBiotaCacheTime" is
+     "0" in all 60 builds' Config.js (57 had 11), base's too, which
+     build-nb.sh and build-variant.sh copy for a new build.
+     - So 124-131 and 136, if they run, no longer repeat their first
+       runs' setup: 108-123 ran with 11, all but 119. A comparison
+       with them needs a base at 0 (119 is pqm3 at 0).
+     THE TWO PR BRANCHES, 18:32 and 18:53 on the 6th. The user made
+     transition-change and enchantment-heartbeat from origin/master
+     c5a9ad07e and asked for the code and a PR text on each. On both
+     the solution builds without warnings and ACE.Server.Tests pass
+     54 of 54. The PR texts take their numbers from the rigs, measured
+     on the day, and give the load tests as history: master against
+     either branch is not load-tested, and queue25 stays held. The
+     user committed and pushed both.
+     - transition-change: BSPTree.cs, SpherePath.cs and Transition.cs,
+       116 lines added, 30 removed: ab-tr's change and two comment
+       lines. RE-CHECKED IN MASTER'S SOURCE: AFrame is a struct and a
+       Sphere is a center and a radius, so one reset in place is a
+       new one; the only alias is CurPos = CheckPos (ValidatePlacement
+       and ValidatePlacementTransition); callers read CurPos before
+       Transition.Release, and SetPositionInternal copies; no place in
+       BSPTree runs a nested transition while it uses its working
+       copy, and the BSP nodes and polygons keep no sphere.
+     - Its rig, master c5a9ad07e against the branch, four runs each in
+       turn: the files identical in all 8; 1,562 -> 617 B a move;
+       8.0-8.1 against 7.9-8.5 us a move (JIT included). NO TIME GAIN
+       SHOWS on the rig.
+     - enchantment-heartbeat:
+       PropertiesEnchantmentRegistryExtensions.cs and
+       EnchantmentManager.cs, 35 lines added, 2 removed: pq-ench's
+       change with its condition wrapped. RE-CHECKED:
+       HeartBeat_DamageOverTime acts only on the three StatModKeys;
+       a top layer is the First() of its group, so they are a subset;
+       a WorldObject's registry is never null
+       (InitializePropertyDictionaries). Its rig's figures, and a
+       correction of them: D.21.
+     - In run 122's allocation trace EnchantmentManager.HeartBeat and
+       what it calls are 5.84% of the bytes; GetEnchantmentsTopLayer's
+       sort alone, as a first frame, 4.32%.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -5091,6 +5133,8 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
         run after queue23 every build's Config.js has
         "ShardNonPlayerBiotaCacheTime": "0" (line 85 of
         builds/<name>/Config.js); queue22 and queue23 keep 11.
+        DONE, 6 December 18:37, on the user's "make sure all future load
+        testing is with nonbiota cache set to 0": all 60 builds (C.22).
         CORRECTED, 5 December: "small" above was run 107 only.
         queue22's dumps hold 22,200 (108), 29,580 (110) and 14,888
         (111) cached contexts, about 500 of each the characters': 0.7
@@ -5278,14 +5322,24 @@ D.21 The physics allocations that still lead, and the first cut (2
      sorted them all (GetEnchantmentsTopLayer, LINQ) to hand the top
      layers to HeartBeat_DamageOverTime, which only looks for damage,
      nether damage and healing over time. Now it asks first whether any
-     enchantment is one of those three (one pass, no allocation), and
-     skips both calls when none is. That is exact: the top layers are a
-     subset of the enchantments.
+     enchantment is one of those three (one pass), and skips both
+     calls when none is. That is exact: the top layers are a subset of
+     the enchantments.
      - RIG (/home/user/ace-ench/rig): 40,000 random registries, none in
        which the top layers hold an over-time enchantment and the check
-       says no. With 77 enchantments, as these characters have, the top
-       layers cost 24,136 B and 4.0 us; the check 0 B and 46 ns. With 10:
-       5,464 B. With 1: 1,040 B.
+       says no. What each costs (the PR branch's Release build, 6
+       December, three runs):
+                          the top layers          the check
+         1 enchantment    1,040 B, 142-151 ns     40 B, 17 ns
+         10               5,464 B, 757-765 ns     40 B, 24-26 ns
+         30               13,248 B, 2.0-2.1 us    40 B, 43-52 ns
+         77               24,136 B, 3.9-4.1 us    40 B, 105-127 ns
+     - CORRECTED, 6 December: this said "the check 0 B and 46 ns" and
+       "no allocation". That was measured on a List<T>. The server's
+       registry is a Collection<T> behind an ICollection<T>, and there
+       the foreach boxes the enumerator: 40 B a heartbeat. The rig now
+       uses the server's type (Program.cs.pre-collection is the old
+       one). The other loops over the registry pay the same 40 B.
      - EXPECTED under load: GetEnchantmentsTopLayer is 4.3% of run 107's
        allocation, EnchantmentManager.HeartBeat 6.0% in all.
      - A mod that patches HeartBeat_DamageOverTime is no longer called
