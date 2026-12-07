@@ -441,6 +441,26 @@ measured window.
                       dungeons`, 4 world threads. Heap dumps end
                       108-111, 114, 115, 118, 119, 121 and 122. 114
                       reruns 109, 122 reruns 115, 123 reruns 117.
+  --- queue26 (C.23): the A/B of the four PRs of the 6th against -------
+  --- master, each in ABBA order. READY, NOT STARTED ---------------------
+  137  -              prab-m-1                  abm      dungeons  ready
+  138  -              prab-4583-1               pr4583   dungeons  ready
+  139  -              prab-4583-2               pr4583   dungeons  ready
+  140  -              prab-m-2                  abm      dungeons  ready
+  141  -              prab-4584-1               pr4584   dungeons  ready
+  142  -              prab-4584-2               pr4584   dungeons  ready
+  143  -              prab-m-3                  abm      dungeons  ready
+  144  -              prab-4585-1               pr4585   dungeons  ready
+  145  -              prab-4585-2               pr4585   dungeons  ready
+  146  -              prab-m-4                  abm      dungeons  ready
+  147  -              prab-4586-1               pr4586   dungeons  ready
+  148  -              prab-4586-2               pr4586   dungeons  ready
+  149  -              prab-m-5                  abm      dungeons  ready
+                      137-149: about 74 min each, 16 hours in all.
+                      143-149 end with a heap dump. 137-140 take
+                      the place of 132-135 (the same A/B, with the
+                      PR's own commit). The queue starts only on
+                      the user's word (C.23)
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -4512,6 +4532,135 @@ C.22 queue24: every option once, then the second runs (5 December)
      - In run 122's allocation trace EnchantmentManager.HeartBeat and
        what it calls are 5.84% of the bytes; GetEnchantmentsTopLayer's
        sort alone, as a first frame, 4.32%.
+     TWO MORE PR BRANCHES, 19:21 and 19:33 on the 6th. The user made
+     both from origin/master c5a9ad07e, and committed and pushed them.
+     - spell-book-change (93f04cd6d): BiotaConverter.cs, pq-spell's
+       change. Its rig and a save check, on the day: D.20 e, with
+       three figures corrected.
+     - offline-player (7be27ec54): NOT BUILT BEFORE. It was designed
+       and written on the day: D.20 l has the change, the rigs and
+       the login test.
+     - That test started a server (build offp) and one client at
+       19:57 on the user's word and ended at 20:02. Nothing else was
+       started: 124-136 stay held.
+
+C.23 queue26: the A/B of the four PRs of the 6th against master (6
+     December; READY, NOT STARTED: it starts on the user's word)
+     THE USER, 20:07 on the 6th: "We created 4 PR's tonight [...]
+     Create a load test plan tonight that does A/B testing for all of
+     these to verify their results". The four, each one commit on
+     master c5a9ad07e:
+       #4583 transition-change      b32988087  D.21
+       #4584 enchantment-heartbeat  4936dc5c6  D.21
+       #4585 spell-book-change      93f04cd6d  D.20 e
+       #4586 offline-player         7be27ec54  D.20 l
+     BUILDS (the scratch clone, 20:12): abm is master + the load-test
+     harness and /teletoolthoi (ab-master, 67a11122d). pr4583, pr4584
+     and pr4585 are abm + the PR's commit, and each diff has the PR's
+     patch id. pr4586 is the build of the login test (D.20 l). The
+     libraries a PR touches differ from abm's, and the others are the
+     same files: ACE.Server for pr4583, ACE.Database for pr4585,
+     ACE.Entity and what is built on it for pr4584 and pr4586. All
+     five have the non-player biota cache at 0.
+     LOAD: as queue24. 500 clients (Two Hander), /loadtest on 20
+     dungeons 285 s after the server is ready, 25 min warm-up, 45 min
+     window, then a CPU and an allocation trace. The GC is traced
+     through the warm-up and the window.
+     ORDER (scripts/plan-q26.txt, scripts/queue26.sh): each PR in ABBA
+     order (master, PR, PR, master), and the master run between two
+     PRs serves both. 13 runs of about 74 min: 16 hours.
+       137 prab-m-1       abm
+       138 prab-4583-1    pr4583
+       139 prab-4583-2    pr4583
+       140 prab-m-2       abm
+       141 prab-4584-1    pr4584
+       142 prab-4584-2    pr4584
+       143 prab-m-3       abm      dump
+       144 prab-4585-1    pr4585   dump
+       145 prab-4585-2    pr4585   dump
+       146 prab-m-4       abm      dump
+       147 prab-4586-1    pr4586   dump
+       148 prab-4586-2    pr4586   dump
+       149 prab-m-5       abm      dump
+     - Four separate ABBAs would be 16 runs and 20 hours. The five
+       master runs also give master's own spread over the 16 hours.
+     - 137-140 take the place of queue25's 132-135: the same A/B, on
+       scratch branch ab-tr, which lacks the PR's two comment lines.
+     - #4586 is last: if a run of it loses spell rows, matrixc stops
+       the queue, and the other three A/Bs are done by then.
+     WHAT EACH A/B HAS TO SHOW. A PR's two runs are set against the
+     master run before them and the one after. A gain counts when
+     both PR runs are beyond both master runs. Inside the master
+     runs' own spread it is "not shown".
+     #4583: its text says 1,562 -> 617 B a move on the rig, and no
+       gain in time.
+       - Allocation, in MB/s and by creature: expected 22-29% less
+         (run 116: 112 MB/s against 153-159, by creature 24% less
+         than 108; D.21 expected 22%).
+       - Fewer collections, at the same count of GC heaps. If DATAS
+         takes a heap away (run 116) the counts are not compared.
+       - The allocation trace by type: the spheres, positions and
+         frames that a transition made.
+       - Cores, world update, physics tick: not over master's spread.
+     #4584: its text gives the rig's figures (D.21).
+       - Allocation by creature: expected 5-7% less (run 123 against
+         122: 6.6%; D.21 expected 6.0%). THE SMALLEST EFFECT OF THE
+         FOUR: two master runs that differ by more than that leave it
+         "not shown", and it would need a second ABBA.
+       - The allocation trace: EnchantmentManager.HeartBeat and what
+         it calls were 5.84% of the bytes in run 122.
+       - Cores and update: no gain showed in 123, and none is claimed.
+       - LIMIT: what the test characters wear holds no mana (4% at
+         run 118), so they carry fewer enchantments than characters
+         on a live shard.
+     #4585: its text says a 3,700-spell book keeps 29,712 B where it
+       kept 81,112.
+       - The dump's census: the bytes of the characters' spell books,
+         and the live heap after forcegc2. Expected: 4,488 books of
+         about 51 KB less each, 220-230 MB.
+       - Cores, update and allocation: no cost (run 114 had none).
+       - Collections only at the same heap count: both spell-book
+         runs of queue22 ran on 5 heaps, the others on 6.
+     #4586: its text says the start's load of the characters takes 9 s
+       where it took 30, and keeps 65 MB where it kept 412 (rig).
+       - The server's start: from "Initializing PlayerManager" to the
+         next step in console.log, and the seconds to "ready".
+         Master has 5 starts in this queue.
+       - The dump's census: the 500 characters that logged in have a
+         book, 3,988 have none. Expected: about 320 MB less than
+         master (3,988 x 81 KB).
+       - The logins of 500 clients, each reading its book on the
+         database thread (2 ms median on the rig): all 500 enter the
+         world; the time from the first login to the last; and
+         "GetPossessedBiotasInParallel [...] took" in the server's
+         log.
+       - The window: no cost in cores, update or allocation.
+       - The data: matrixc counts the characters' spell rows after
+         every run and stops the queue if more than 1,000 are gone.
+         queue26.sh hashes every character's book before the first
+         run and after the last one.
+     A RUN COUNTS when the database answered to the window's end (the
+     last "has been saved" against window_end, and no failed
+     serverstatus), scripts/windowload.py calls the outside load
+     clean, the load did not spread (scripts/farcheck.py; creatures
+     and dormant landblocks at the status lines), and 500 of 500
+     clients logged in and out. If one run of an A/B does not count,
+     its four runs go on scripts/plan-rerun.txt (labels ending in -r)
+     after 149.
+     NOT IN THIS QUEUE:
+     - The four PRs together in one build. Each is measured by itself.
+     - THE CLIENT IS NOT REFRESHED. Mag-ACClient's loadtest.lua uses a
+       mana charge since 17:10 on the 6th (ac84920: "Upgraded Eternal
+       Mana Charge", at the start and with every /buff). The load-test
+       database has no object of that name (tools/itemcount, 20:12),
+       and the VM's client build (1fa3f98) has no use() for scripts.
+       So the queue keeps the client and the script of runs 107-123.
+       With the item in the characters' packs and a rebuilt client
+       the load changes (what a character wears burns mana and is
+       saved with it): that is a new baseline, not this A/B.
+     - 124-131 and 136 stay held.
+     RESULTS go to Section E, and into each PR's text as its fresh
+     A/B.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -5032,19 +5181,32 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
           TryRemoveKnownSpell, CloneSpells, the three lists,
           GetMatchingSpells) and the way back to database rows give the
           same answers. Another object's book is the Dictionary in row
-          order, as before. A lookup takes 27 ns where it took 11;
-          converting a character at start takes about 50 us more.
+          order, as before. A lookup takes 26-28 ns where it took 8,
+          and converting a character at start takes about 110 us more
+          (CORRECTED, 6 December: "27 where it took 11" and "about 50
+          us" were read before the rig's timing passes had warmed up.
+          It runs 12 and 10 passes now, on master c5a9ad07e and on the
+          PR branch).
         - EXPECTED under load: 4,488 books of 77 KB become about 29 KB,
           215 MB less. On a shard like FrostfACE about 1.5 GB less
           (from P.14's numbers; not measured).
-        - NOT CHECKED: the save of a changed book against the database
-          (BiotaUpdater); queue22 counts the spell rows around every
-          run. A Harmony mod that casts the book to Dictionary would
-          break.
+        - THE SAVE OF A CHANGED BOOK, checked on 6 December without a
+          database (/home/user/ace-spell/savecheck: a ShardDbContext
+          that tracks and opens nothing; master and the PR branch): an
+          unchanged book writes no row. Two spells learned, one
+          forgotten and one probability changed give 2 inserts, 1
+          delete and 1 update, and the other rows stay. queue22 counts
+          the spell rows around every run. A Harmony mod that casts the
+          book to Dictionary would break.
         - A full book that gets one more spell doubles its two arrays:
-          64 KB at 3,700 spells. The Dictionary went to 168 KB.
-        - NOT DONE: no spell book at all for an offline character (P.14
-          b). Saving a biota without its book deletes its spell rows.
+          59,248 B allocated, and the book keeps 59 KB from then to the
+          next restart (CORRECTED: "64 KB"). The Dictionary went to
+          168 KB.
+        - A character made while the server runs has a Dictionary (from
+          the weenie) until the next start.
+        - PR BRANCH: spell-book-change (C.22).
+        - No spell book at all for a character that has not logged in:
+          item l.
      f. DEFERRED by the user: loot made when a corpse is opened. It
         "can mess up rare generation on kill and the announcement of
         the rare. Sometimes players just kill and only loot corpses
@@ -5249,6 +5411,83 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
         at yet: how a save can stay "only the changed properties,
         without a read" when a cached biota does not own a live
         context.
+     l. NO SPELL BOOK FOR A CHARACTER THAT HAS NOT LOGGED IN
+        (perf-managers.txt P.14 b). BUILT on 6 December: the user's
+        branch offline-player (7be27ec54), from origin/master.
+        THE CHANGE, 5 files and a test file:
+        - ShardDatabase.GetAllPlayerBiotasInParallel reads a
+          character's biota without its spell rows and sets the new
+          Biota.SpellBookNotLoaded, when the populated-collections
+          flags have the spell bit. GetBiota's loading of the
+          collections moved to LoadPopulatedCollections, unchanged.
+        - OfflinePlayer.LoadSpellBook reads the book
+          (ShardDatabase.GetPlayerSpellBook) in
+          WorldManager.PlayerEnterWorld's callback, on the database
+          thread, before the Player is made.
+        - BiotaUpdater leaves the spell rows alone while the flag is
+          set. Without that a save of an offline character deletes
+          them all.
+        - A character that has logged in keeps its book after the
+          logout, until a restart. NOT DONE: dropping it at the logout
+          (the save queued there reads the same biota).
+        CHECKED:
+        - Who uses an offline biota (the compiler's list, with
+          OfflinePlayer.Biota made obsolete on a copy): the login, the
+          offline save, and fix commands on attributes, vitals and
+          skills. Nothing reads an offline spell book.
+        - Every biota save goes through SerializedShardDatabase's one
+          thread, as the login's read does. The flag and the book are
+          set under the biota's write lock.
+        - A Biota object is 232 B with and without the flag.
+        RIG (/home/user/ace-off/rig; master c5a9ad07e against the
+        branch, Release, four runs each in turn; the load-test
+        database: 4,488 characters, 16,420,696 spell rows).
+        GetAllPlayerBiotasInParallel:
+                                master           branch
+          time, s               29.9-31.2        9.0-9.3
+          CPU, s                91-96            25-27
+          allocated, GB         18.9             2.6
+          collections (gen2)    448-450 (63-65)  57 (3)
+          kept, MB              412              65
+          kept a character, B   96,309-96,328    15,261-15,264
+        - GetPlayerSpellBook, each character in turn: median 2.0-2.3
+          ms, 95th percentile 6.6-6.9, longest 10-16; 1,175 KB
+          allocated each. With every book read the process keeps 412
+          MB, as on master.
+        - A hash of the book and one of the rest of the biota are the
+          same on both builds for all 4,488 characters.
+        - The save without a database: master marks 3,700 rows deleted
+          for a biota without its book. The branch marks none, and the
+          flags stay.
+        - The save against the database: one scratch biota (0x81047D6F,
+          3,700 spells, made and removed), with the context cached and
+          not. Two offline saves leave the rows and the flags; the book
+          read back is the same; a learned and a forgotten spell are
+          saved. The characters' rows: 16,420,696 before and after.
+        - Tests: ACE.Server.Tests 54 of 54, ACE.Adapter.Tests 23 of 23,
+          and the two new ones in ACE.Database.Tests, which need no
+          database.
+        THE LOGIN TEST, 6 December 19:57-20:02 (the user: "yes, run the
+        login test"): build offp (scratch branch ab-offp = ab-master +
+        the commit), runs/20261206-1957-offp-login, one client with a
+        script that says how many spells its character knows.
+        - PlayerManager's start took 11.1 s. The server was ready 21 s
+          after its start, at 1,958 MiB RSS. There is no master start
+          to set against it: pqm3's runs took 12.0 and 13.9 s, but
+          pqm3 reads the spell rows without tracking (item c).
+        - A first login (the book read from the database) and a second
+          one in the same server run (the book in memory): Fast Eye I
+          Two Hander (0x5000000C) knows 3,662 spells both times. The
+          logout saves took 90 and 16 ms.
+        - No exception, error or warning on either side. Spell rows
+          16,420,696 before, after each round and after the stop, and
+          every character's book has the same hash as before.
+        - NOT SEEN in it: an offline save of a character whose book is
+          not loaded (how many the stop saved is not logged).
+        NOT DONE: a load test of master against the branch.
+        EXPECTED on a shard like FrostfACE (P.14: 30,719 books, 2.49
+        GB): the server starts without them, and a character that logs
+        in adds its 81 KB. Not measured there.
      NOT CODE: compacting gen2 more often (GCConserveMemory) would give
      back much of the 3.3 GB at the price of blocking collections. The
      user's rule puts GC settings after the code, judged on the worst
