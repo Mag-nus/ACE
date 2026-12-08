@@ -489,6 +489,28 @@ measured window.
                       152: the new baseline after the four PRs
                       were merged (C.24), on the user's word.
                       With a heap dump. Ended 21:03. It counts.
+  153  7th 21:43      q28-base-1                abm2     dungeons  done
+  154  7th 23:04      q28-rows-1                q28r     dungeons  done
+  155  8th 00:25      q28-vis-1                 q28v     dungeons  done
+                      155 IS NOT COMPARABLE: its load spread over
+                      the mainland 00:50-01:30 (C.25, RUN 155).
+                      Rerun: 159
+  156  8th 01:43      q28-parts-1               q28p     dungeons  done
+                      156 counts, but two collections in it ran
+                      seconds long (C.25, RUN 156)
+  157  8th 03:05      q28-small-1               q28s     dungeons  done
+                      157 ran with 8 and 7 GC heaps, the others
+                      with 6: its GC numbers do not compare
+                      (C.25, RUN 157)
+  158  8th 04:24      q28-spin-1                abm2     dungeons  done
+                      158 ran with 8 and 7 GC heaps, as 157 did
+  159  8th 05:42      q28-vis-1-r               q28v     dungeons  running
+                      153-158: the first runs with 1,000 clients,
+                      one run for each idea (C.25), started 21:43
+                      on the user's word. About 83 min each (the
+                      times of 154-158 are estimates); 158 ends
+                      about 06:00, after the user's 8 hours.
+                      153, 154 and 156 end with a heap dump.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -5768,6 +5790,477 @@ C.24 queue27: the new baseline with the four PRs merged (7 December;
      and alloc.nettrace.etlx of 151 (made again for a longer
      report); 1.9 GB free.
 
+C.25 queue28 and queue29: the first runs with 1,000 clients, one run
+     for each idea (7-8 December; started 21:43 on the user's word)
+     THE USER, 21:25 on the 7th: "You've got 8 hours. Come up with a
+     couple of things to test, make a run plan and start it. Try to
+     do your runs with 1000 players now to simulate heavier loads."
+     And at 21:28: "You don't need to test your ideas twice. Just
+     test your ideas once each and we can determine later if they
+     warrant more thorough testing and a PR".
+     THE LOAD: 1,000 clients 0.5 s apart (500 s of logins), /loadtest
+     on 20 dungeons 535 s after ready, 30 minutes of warm-up (25
+     before: the logins take 4 minutes more), a 45 minute window,
+     then the traces as in queue27. matrixc.sh with TOTAL=75 and
+     WARM=30; gcwarm.sh records to minute 26 (WARMEND). These runs
+     compare with each other only, not with the 500-client runs.
+     A GEARING PASS FIRST (scripts/luapass.sh with runs/gearpass/
+     gear.lua, 21:31-21:40, build abm2, no /loadtest): each of the
+     1,000 characters logged in once and did ten times what
+     loadtest.lua's gear_up does once a login, because the second
+     500 had fewer logins behind them (the user's note on gear in
+     C.23). First 500: 446 had 8 things on and kept 8; 54 have 1.
+     Second 500: 458 went from 4 to 8; 42 have 1. The 96 with one
+     thing get "HeritageRequiresSpecificArmor" for the Relic armor:
+     for the client's session. 1,000 of 1,000 logged out, no error.
+     THE BUILDS, each a scratch branch on ab-master2 (C.24's abm2)
+     in /home/user/ace-nb:
+       q28r   q28-rows 537bfb478: pq-rows (D.20 c) again on master.
+              One conflict, in BiotaUpdater: master's "spell book
+              not loaded" guard (#4585) now stands around the new
+              UpdateSpellBook call.
+       q28v   q28-vis b2f4784ea: pq-vis and pq-vis2 (D.21). One
+              conflict, in SpherePath: both sides' fields kept.
+       q28p   q28-parts a63599a85: pq-parts and pq-setup (D.20 j).
+              No conflict.
+       q28s   q28-small ce22f8fec, new (D.22 1b and 2e): the
+              landblock's heartbeat list puts an object's own node
+              back (Landblock.cs, as the creature list does), and
+              SelectTargetingTactic picks its tactic from the bits
+              without EnumHelper.GetFlags' list.
+     CHECKED BEFORE THE RUNS:
+     - The physics rig (/home/user/ace-phys, 2,000 rounds, with and
+       without players): abm2, q28v and q28p give the same output
+       file, and without players the same as old master's. Bytes
+       a move in the second half: abm2 701 with players and 617
+       without, q28v 187 and 146, q28p 701 and 617.
+     - q28r on a live server (scripts/func4586.sh, one client, three
+       passes 21:40-21:43): forget spell 1, the database has
+       31,068,695 rows; after a restart the character knows 3,661
+       and learns it again, 31,068,696 rows and the old sum; after
+       a restart it knows 3,662 with spell 1. No warning or error.
+       ACE.Database.Tests: SpellBookNotLoaded_KeepsTheSpellRows
+       fails on this branch because it counts tracked rows, and the
+       branch tracks none; the other new test passes. NOT CHECKED,
+       as in D.20 c: a save that fails twice, the offline tools,
+       mods and queries that use the navigation, and a changed
+       probability (the functional passes only add and remove).
+     - q28s: the new tactic pick against the old list pick for every
+       value of the seven flags and every random number, 896 picks,
+       no difference; a value with none of the seven flags runs the
+       old code. It draws the same random numbers. The heartbeat
+       list is only changed in the pending-object pass and in its
+       own loop (grep), so the node is free when it is put back.
+       Not run before its load test.
+     THE RUNS (scripts/plan-q28.txt and queue28.sh; plan-q29.txt and
+     queue29.sh, which waits for queue28's end):
+       153  q28-base-1   abm2   the baseline at 1,000; heap dump
+       154  q28-rows-1   q28r   memory: the cached contexts' rows
+                                of 1,000 characters; heap dump
+       155  q28-vis-1    q28v   allocation: about 9% at 500 clients
+       156  q28-parts-1  q28p   memory and what a new object costs;
+                                heap dump
+       157  q28-small-1  q28s   what survives a gen0 collection
+                                (the nodes) and 2.4% of allocation
+       158  q28-spin-1   abm2   with DOTNET_ThreadPool_
+                                UnfairSemaphoreSpinLimit=0 for the
+                                server only (runc.sh SENV): how much
+                                CPU the idle workers' spinning is.
+                                A runtime setting, not a code change
+       159  q28-vis-1-r  q28v   the rerun of 155 (added 01:47)
+     Most valuable first, so that a short night still gives the
+     larger ones. The position update's intermediate objects (D.22
+     2a) are not in: they need a design that keeps the public
+     PositionPack field.
+     RUN 153 (q28-base-1, abm2) begun 21:43:33, ready after 20 s,
+     logins 21:43:53-21:52:12, /loadtest on at 21:52:47, window
+     22:13:52-22:58:53, ended 23:03:36.
+     IT COUNTS: 1,000 of 1,000 clients to the end, no error line;
+     the database answered to the end (8,989 saves in the window);
+     no far landblock; spell rows 31,068,696 and the same sum; 8
+     server errors of the usual kinds; probe 60.5 ms. windowload
+     says "uncertain" for 0.35 cores of outside CPU: that is the
+     client process itself (0.352 cores; 0.20 at 500 clients), so
+     nothing else ran. Outside RAM 2,367 MiB at most with the
+     clients' 778.
+     THE LOAD: 17,541 creatures (17,374-17,839), 414 dungeons and
+     37-89 outdoor landblocks active, 21-120 dormant: a busy
+     surface (1,127 Marae lines). 6 GC heaps for the whole window.
+     THE WINDOW, with run 152 (500 clients, 18,096 creatures):
+                                    152       153
+       cores                      1.779     2.090
+       client process, cores       0.20      0.35
+       world update, ms            7.59      8.39
+         physics tick              2.41      2.58
+         multi-threaded            3.65      3.89
+         single-threaded           1.51      1.90
+       Monster_Tick, ms            9.40     10.02
+       allocation, MB/s           106.4     131.5
+       collections                  766       892
+       pause each, ms              56.3      55.6
+       pause in all, s             43.2      49.6
+       longest update, ms           155       144
+       peak RSS, MiB              7,525    10,032
+       least MemAvailable, MiB    5,966     3,041
+       heap in use after full GCs  4.4-4.6  5.9-6.2 GB
+       dump after forcegc2, MB    4,799     6,224
+     The update is still under the user's 10-15 ms. Memory is what
+     the second 500 players cost most: 2.5 GB of RSS, and 3.0 GB
+     are left of the VM's 16.
+     THE GC (gcwin.nettrace, 44 minutes): 715 gen0 collections, each
+     promoting 50.8 MB, pause 49.0 ms (65.5 at most); 147 gen1, each
+     52.1 MB out of gen0 and 144.1 MB on to gen2, pause 87.5 ms
+     (113.8 at most); 7 background gen2. Out of gen0 16.7 MB/s (13.5
+     in 152), on to gen2 8.0 MB/s (6.5).
+     THE DUMP (10,169 MB file; 93.7 million objects, 6,224 MB), by
+     group against 152's, MB:
+       EF tracking and shard rows      733   1,452   +719
+       physics                       1,227   1,311    +84
+       biota models, property tables   878     994   +116
+       primitive and object arrays     564     803   +239
+       world objects and managers      360     396    +36
+       boxed values                    126     244   +118
+       other collections               157     224    +67
+       network                         126     156    +30
+       the rest                        628     644    +16
+     Half of what 500 more players add to the heap is Entity
+     Framework's tracking of their spell rows: 4,634,120 entries
+     now (2,318,054), 3,662,029 of them spell rows. That is run
+     154's target.
+     THE ALLOCATION TRACE (30 s, 141.7 MB/s) by type: Byte[] 7.0%,
+     PhysicsObj[] 5.2, Position 2.9, Int32[] 2.6, Entry[PhysicsObj]
+     [] 2.5, MovementParameters 2.3, ShadowObj 2.0, TargetInfo 1.8.
+     DISK: deleted 153's cpu.nettrace.etlx and alloc.nettrace.etlx
+     after the reports; 1.8 GB free.
+
+     RUN 154 (q28-rows-1, q28r: the cached context does not track
+     spell rows) begun 23:04:41, ready after 20 s, logins
+     23:05:01-23:13:20, /loadtest on at 23:13:55, window
+     23:35:00-00:20:00, ended 00:24:27.
+     IT COUNTS: 1,000 of 1,000 clients to the end, no error line;
+     8,989 saves in the window and the last at 00:23:45; no save
+     failed; no far landblock; spell rows 31,068,696 and the same
+     sum; probe 60.3 ms; nothing else ran (client process 0.356
+     cores). 14 server errors: 8 logins that could not be placed
+     and were moved (23:05-23:11, in the warm-up; 1-6 in the runs
+     of the 7th), 5 of the usual spawn and teleport kinds, and one
+     exception in /serverstatus at 00:20:00 (the harness's own
+     command: master's diagnostics list copied a dictionary while
+     the world changed it; the branch does not touch it).
+     THE LOAD IS A LITTLE LIGHTER than 153's: 17,200 creatures
+     (17,090-17,234), 418 dungeons and 25-43 outdoor landblocks
+     active, 0-29 dormant: a quiet surface (no Marae line; 153 had
+     1,127). So small differences in cores and update time mean
+     nothing here. 6 GC heaps for the whole window.
+     THE WINDOW:
+                                    153       154
+       cores                      2.090     2.062
+       world update, ms            8.39      8.22
+       Monster_Tick, ms           10.02      9.71
+       allocation, MB/s           131.5     124.2
+         a creature, kB/s          7.50      7.22
+       collections                  892       846
+       pause each, ms              55.6      56.2
+       pause in all, s             49.6      47.5
+       worst 5 s of pauses, ms      236       222
+       longest update, ms           144       139
+       peak RSS, MiB             10,032     7,748
+       least MemAvailable, MiB    3,041     5,315
+       heap in use after full GCs  5.9-6.2  4.4-4.5 GB
+       gen2 size, GB               8.61      6.60
+       dump after forcegc2, MB    6,224     4,798
+     MEMORY IS THE RESULT: 2.3 GB less RSS and 1.4 GB less live
+     heap. With 1,000 players the heap is now what master's is
+     with 500 (4,799 MB in run 152).
+     THE DUMP (8,052 MB file; 65.0 million objects), by group
+     against 153's, MB:
+       EF tracking and shard rows    1,452     559   -893
+       primitive and object arrays     803     513   -290
+       boxed values                    244      69   -174
+       other collections               224     157    -67
+       physics                       1,311   1,286    -25
+       biota models, property tables   994     989     -5
+       world objects and managers      396     405     +9
+       network                         156     169    +13
+       the rest                        644     651     +7
+     InternalEntityEntry 4,634,120 -> 972,781; the two Snapshot
+     types of a spell row (3,662,029 each, 234 MB) are gone, and
+     with them 3.6 million boxed UInt32 and as many boxed Int32.
+     ALLOCATION: 5.6% less in the window, 3.7% less for each
+     creature. In the trace (30 s, 134.1 MB/s) SaveBiota with all
+     it calls fell from 13.95% to 10.54% (19.8 -> 14.1 MB/s) and
+     DoSaveBiota's own from 8.91% to 5.77%.
+     THE GC: 686 gen0, each promoting 51.3 MB, pause 49.6 ms (62.8
+     at most); 130 gen1, each 51.6 MB out of gen0 and 151.2 MB on
+     to gen2, pause 90.9 ms (111.5 at most); 9 background gen2.
+     The pauses are no shorter: a collection promotes as much as
+     before, and the smaller gen2 does not show in them.
+     CPU: no gain seen. In the 60 s trace SaveBiota is 7.76% of
+     the managed samples (7.23% in 153), LoadPopulatedCollections
+     4.33% (3.87%). A player's save takes 44 ms at the median in
+     both runs (p90 197 -> 171 ms); the login read 161 ms (163).
+     NOT CHECKED, as before the run: a save that fails twice, the
+     offline tools, Harmony mods or queries that use the spell
+     navigation, a changed probability. One run only.
+     DISK: deleted 154's two .etlx files after the reports; 1.7 GB
+     free.
+
+     RUN 155 (q28-vis-1, q28v: the visible lists are reused) begun
+     00:25:29, ready after 19 s, logins 00:25:48-00:34:07,
+     /loadtest on at 00:34:42, window 00:55:47-01:40:47, ended
+     01:43:11. No dump.
+     THE RUN IS SOUND: 1,000 of 1,000 clients to the end, no error
+     line; 8,990 saves in the window and the last at 01:43:10;
+     spell rows 31,068,696 and the same sum; 9 server errors of
+     the usual kinds; probe 60.3 ms; nothing else ran (client
+     process 0.352 cores); 6 GC heaps for the whole window.
+     ITS WINDOW IS NOT COMPARABLE: the creature fight spread over
+     the mainland, mildly. farcheck names 6 far landblocks in the
+     ten minutes from 00:50, 12 from 01:00, 114 from 01:10, 43
+     from 01:20 and none from 01:30. At the status lines 17,526-
+     19,648 creatures (18,428 on average; 153 had 17,374-17,839),
+     50-126 outdoor landblocks active and 54-367 dormant; 1,621
+     Marae lines. Far less than in 115, 117 and 123 (C.22), but
+     enough to carry the averages. For the record only: 2.125
+     cores, world update 8.73 ms (physics tick 2.63, multi-
+     threaded 3.97, single-threaded 2.11), Monster_Tick 9.94,
+     121.5 MB/s, 825 collections at 60.4 ms (49.8 s, 1.85%), worst
+     5 s 243 ms, longest update 167 ms, peak RSS 10,403 MiB, least
+     MemAvailable 2,657 MiB, heap in use after full GCs 6.0-6.2
+     GB. GC: 662 gen0, each promoting 55.5 MB, pause 52.8 ms (71.9
+     at most); 134 gen1, 57.0 MB and 163.5 MB on to gen2, pause
+     97.3 ms (127.4 at most).
+     WHAT STANDS is the allocation trace: 30 s from 01:41:55, when
+     the fight was back on Marae Lassel (18 outdoor landblocks in
+     the log from 01:40, none far). 128.4 MB/s against 153's
+     141.7. In % of the allocated bytes, 153 and 155:
+       enter_cell_server and all it calls   10.45    4.48
+       GetVisibleObjects itself              4.23    1.71
+       PhysicsObj[]                          5.17    2.71
+       Entry[PhysicsObj][]                   2.45    under 0.73
+     That is 14.8 -> 5.8 MB/s under enter_cell_server, as the rig
+     said (701 -> 187 bytes a move). The window's allocation is
+     7.6% under 153's with 5% more creatures.
+     CPU: no gain seen in the 60 s trace (enter_cell_server 3.16%
+     of the managed samples in 153, 3.08% here; GetVisibleObjects
+     1.58% and 2.00%).
+     RERUN: q28-vis-1-r (run 159) is the last line of plan-q29.txt
+     since 01:47, before queue29 read the file. It runs after 158,
+     about 05:50-07:10, past the user's 8 hours: a rerun of a run
+     that does not count goes at the end of the queue.
+     DISK: deleted 155's two .etlx files; 1.5 GB free.
+
+     RUN 156 (q28-parts-1, q28p: a PartArray makes its parts from
+     the setup's part ids, and one Setup for each setup id) begun
+     01:43:56, ready after 21 s, logins 01:44:17-01:52:37,
+     /loadtest on at 01:53:11, window 02:14:16-02:59:16, ended
+     03:04:00.
+     IT COUNTS: 1,000 of 1,000 clients to the end, no error line;
+     8,985 saves in the window and the last at 03:03:20; no far
+     landblock; spell rows 31,068,696 and the same sum; probe 60.4
+     ms; nothing else ran (client process 0.319 cores). 14 server
+     errors: 7 logins that were moved, 6 of the usual spawn and
+     teleport kinds, and the /serverstatus exception at 02:54:17
+     (X.14; 154's was that too). queue28 ended 03:05:28: every
+     character's spell book is the same as before queue26.
+     THE LOAD IS 153's: 17,455 creatures (17,120-17,854), 416
+     dungeons and 43-77 outdoor landblocks active, 12-107 dormant,
+     a busy surface (1,517 Marae lines). 6 GC heaps for the whole
+     window.
+     THE WINDOW (in brackets: without the two long collections
+     below):
+                                    153       156
+       cores                      2.090     2.061
+       world update, ms            8.39      8.31
+       Monster_Tick, ms           10.02      9.95
+       allocation, MB/s           131.5     129.1
+         a creature, kB/s          7.50      7.40
+       collections                  892       875
+       pause each, ms              55.6      56.9  (54.5)
+       pause in all, s             49.6      49.8  (47.6)
+       worst 5 s of pauses, ms      236     1,959
+       longest update, ms           144     2,800
+       peak RSS, MiB             10,032     9,717
+       least MemAvailable, MiB    3,041     3,330
+       heap in use after full GCs  5.9-6.2  5.8-5.9 GB
+       gen2 size, GB               8.61      8.37
+     MEMORY: 315 MiB less RSS. THE DUMP (9,775 MB file; 93.1
+     million objects) by generation (tools/gencensus), MB:
+                          153       154       156
+       gen2             5,740.5   4,366.4   5,390.0
+       large objects      388.6     185.9     390.1
+       gen0 and gen1       93.6     244.6     397.5
+     A dump is taken 23 s after forcegc2, so it holds that time's
+     young garbage, and how much is chance. That is why 156's
+     total (6,179 MB) is only 45 MB under 153's. The old
+     generations are 349 MB under 153's here, and 1,577 MB under
+     in 154 (its totals said 1,426). By type over all
+     generations, 153 and 156, MB:
+       PhysicsPart        221.1   112.5   (1.5 million fewer)
+       PhysicsPart[]       43.5    18.4
+       Setup               19.7     1.5
+       Sphere, Sphere[]    27.6     5.1
+       their three lists   27.8     8.0
+     194 MB less in these; the physics group is 1,311 -> 1,156.
+     THE GC: 695 gen0, each promoting 48.8 MB (50.8 in 153), pause
+     47.0 ms without the long one (49.0); 152 gen1, each 50.6 MB
+     out of gen0 and 128.8 MB on to gen2 (144.1), pause 83.7 ms
+     without the long one (87.5); 7 background gen2. Out of gen0
+     15.8 MB/s (16.7), on to gen2 7.4 MB/s (8.0). A collection has
+     about 4% less to do.
+     ALLOCATION AND CPU: nothing beyond a run's noise (129.1
+     against 131.5 MB/s; the trace 135.3 against 141.7, with
+     Setup's constructor gone from it, 0.82% in 153).
+     TWO COLLECTIONS RAN LONG: a gen1 of 338 ms at 02:25:3x (#785)
+     and a gen0 of 1,880 ms at 02:55:3x (#1371), 30 min 2 s apart.
+     The world update that held the second took 2,800 ms. It is
+     the kind of RUN 101'S 13.3 s PAUSE (C.17), and this time the
+     window's GC trace has it (new: GC_ONE=<gc numbers> in
+     tools/traceanalyzer lists one collection's events):
+     - both did ordinary work: 176.7 MB and 49.3 MB promoted;
+     - IT IS NOT THE SUSPENSION: that took under 1.1 ms in both.
+       C.17's guess (the wait for one thread to reach a safe
+       point) is wrong for these two;
+     - in #1371, 271 ms pass between the end of the suspension
+       and the collection's start;
+     - the card-marking phase ends on all six heaps together,
+       after 233 ms in #785 and 150 ms in #1371, where the
+       collections beside them need 20-22 ms. So every GC thread
+       was slow at once: no single thread held the others up;
+     - the process used about 2-3 cores in the 1.9 s (counters),
+       where six busy GC threads use six;
+     - nothing outside: outside CPU 0.00, no swap, no journal line
+       and no timer of the VM at these times; the probe's loop
+       took 60.6 ms two seconds before the second. The VM reports
+       no steal time (0 since boot), so a host that kept the
+       VM's processors for a moment would not show;
+     - none in this run's warm-up trace, and none at these clock
+       times in 153-155.
+     WHAT IT WAS: still not known. IS IT THE CHANGE? Not shown
+     either way: the same kind is in builds without it (C.17).
+     DISK: deleted 156's two .etlx files; 1.4 GB free.
+
+     RUN 157 (q28-small-1, q28s: the heartbeat list reuses its
+     node; the targeting tactic is picked without a list) begun
+     03:05:53, ready after 20 s, logins 03:06:13-03:14:32,
+     /loadtest on at 03:15:07, window 03:36:13-04:21:13, ended
+     04:23:36. No dump.
+     THE RUN IS SOUND: 1,000 of 1,000 clients to the end, no error
+     line; 8,990 saves in the window and the last at 04:23:34;
+     spell rows 31,068,696 and the same sum; probe 60.3 ms (one
+     sample of 87.0); nothing else ran (client process 0.354
+     cores). 8 server errors of the usual kinds and the
+     /serverstatus exception (X.14) at 04:16:12. Nothing in the
+     log points at the heartbeat list, which had its first run
+     here.
+     THE LOAD: 18,081 creatures (17,553-18,537), 3% over 153's;
+     419 dungeons and 55-84 outdoor landblocks active, 2-111
+     dormant, a busy surface (1,486 Marae lines). One far
+     landblock in the ten minutes from 03:30, none after.
+     ITS GC NUMBERS DO NOT COMPARE: 8 GC HEAPS to 04:01:4x, THEN
+     7, where 153-156 had 6 for the whole window. The gen0 budget
+     goes with the heap count (530 and then 465 MB a collection
+     against 400), so there are fewer collections and each
+     promotes more. For the record: 683 collections at 53.2 ms
+     (36.3 s, 1.35%), worst 5 s 213 ms, longest update 155 ms;
+     560 gen0, each promoting 59.2 MB, pause 46.0 ms (67.4 at
+     most); 97 gen1, 60.4 MB and 201.6 MB on to gen2, pause 94.2
+     ms (120.8 at most); 7 background gen2; peak RSS 10,166 MiB,
+     least MemAvailable 2,895 MiB, heap in use after full GCs
+     6.0-6.1 GB. When the heap count fell, the allocation counter
+     read 0 for 71 samples (04:01:48-04:07:38); they are left out
+     of the mean.
+     WHAT COMPARES, 153 and 157:
+       cores                      2.090     2.074
+       world update, ms            8.39      8.37
+       Monster_Tick, ms           10.02      9.48
+       allocation, MB/s           131.5     125.9
+         a creature, kB/s          7.50      6.97
+       allocation trace, MB/s     141.7     135.6
+     SelectTargetingTactic was 1.57% of the allocated bytes in
+     153's trace and is not in 157's. The window's allocation is
+     4.2% lower, more than the two changes explain (about 2.4%),
+     so part of it is the run. CPU: nothing seen in the trace
+     (Monster_Tick 23.80% of the managed samples in 153, 23.08%
+     here).
+     NOT MEASURED: what the reused node does to gen0's survivors.
+     That needs equal heap counts or a dump, and this run has
+     neither.
+     DISK: deleted 157's two .etlx files; 1.2 GB free.
+
+     RUN 158 (q28-spin-1: abm2, master itself, with DOTNET_
+     ThreadPool_UnfairSemaphoreSpinLimit=0 in the server's
+     environment; checked in /proc/<pid>/environ) begun 04:24:21,
+     ready after 21 s, logins 04:24:42-04:33:01, /loadtest on at
+     04:33:36, window 04:54:41-05:39:41, ended 05:42:05. No dump.
+     THE RUN IS SOUND: 1,000 of 1,000 clients to the end, no error
+     line; 8,988 saves in the window and the last at 05:42:03;
+     spell rows 31,068,696 and the same sum; probe 60.2 ms;
+     nothing else ran (client process 0.346 cores); 6 server
+     errors of the usual kinds.
+     THE LOAD IS 153's: 17,587 creatures (17,083-18,417), 418
+     dungeons and 34-68 outdoor landblocks active, 5-180 dormant,
+     a busy surface (1,266 Marae lines), no far landblock in the
+     window.
+     GC HEAPS: 8 to 05:24:2x, then 7, as in 157 (there to
+     04:01:4x). So 153-156 ran with 6 heaps and 157-158 with 8
+     and 7, on two builds: it is not the build. Why the runtime
+     chose more from 03:05 on is not known. The allocation
+     counter read 0 for 78 samples (05:24:26-05:30:51), left out.
+     THE WINDOW:
+                                  153       157       158
+       build                     abm2      q28s      abm2
+       workers spin               yes       yes        no
+       GC heaps                     6      8, 7      8, 7
+       creatures               17,541    18,081    17,587
+       cores                    2.090     2.074     1.942
+         a creature, ucores     119.2     114.7     110.4
+       world update, ms          8.39      8.37      8.23
+         physics tick            2.58      2.55      2.47
+         multi-threaded          3.89      3.78      3.83
+         single-threaded         1.90      2.03      1.92
+       Monster_Tick, ms         10.02      9.48      9.63
+       allocation, MB/s         131.5     125.9     130.3
+       collections                892       683       697
+       pause each, ms            55.6      53.2      53.9
+       pause in all, s           49.6      36.3      37.6
+       worst 5 s of pauses, ms    236       213       201
+       longest update, ms         144       155       156
+       peak RSS, MiB           10,032    10,166    10,293
+     THE SPINNING IS ABOUT 7% OF THE SERVER'S CPU: 0.148 cores
+     less than 153 (7.1%) and 0.132 less than 157 (6.4%), the run
+     with the same heap counts. The 12 s less of GC pause against
+     153 are at most 0.04 of the 0.148 cores. THE WORLD UPDATE IS
+     NOT SLOWER without it (8.23 ms; the multi-threaded tick 3.83
+     against 3.89 and 3.78), nor the longest update.
+     THE CPU TRACE (60 s) says the same, in managed samples:
+                                        153      157      158
+       samples                      100,271   97,408   90,366
+       LowLevelLifoSemaphore.Wait    10.26%   10.19%     none
+         (itself: the spinning)
+       WaitForSignal, itself          4.06%    4.26%    6.29%
+       MaybeAddWorkingWorker, itself  1.42%    1.47%    2.96%
+     15,800 samples of waiting in 153 become 8,400: 7.4% of 153's
+     samples.
+     WHAT IT IS: a runtime setting (also System.Threading.
+     ThreadPool.UnfairSemaphoreSpinLimit in runtimeconfig.json),
+     not a code change and not a GC setting. One run. NOT CHECKED:
+     lighter and heavier loads, a limit between 0 and the
+     default, and how long a packet or a save waits for a worker
+     (the update time is all that was measured).
+     157 AGAINST 158, the pair with equal heap counts (158 is
+     master but for the spinning; the heap count fell 23 minutes
+     earlier in 157, so this is a hint only): allocation 125.9
+     against 130.3 MB/s (-3.4%), 683 collections against 697, out
+     of gen0 14.8 against 15.6 MB/s (-5%), on to gen2 7.4 against
+     7.5 MB/s.
+     GC, for the record: 573 gen0, each promoting 60.8 MB, pause
+     46.7 ms (63.2 at most); 98 gen1, 64.0 MB and 200.7 MB on to
+     gen2, pause 94.6 ms (129.7 at most); 8 background gen2.
+     With 8 and 7 heaps master pauses 37.6 s in 45 minutes, with
+     6 heaps 49.6 s: a note for when GC settings have their turn.
+     DISK: deleted 158's two .etlx files; 1.1 GB free.
+
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
      cores: world update 25.1 ms against a 16.7 ms budget. (S.1)
@@ -6993,6 +7486,31 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-12-07/08, queue28 and 29: master a3e62c01f and one run for
+  each idea on it. 1,000 clients, 20% dungeons, 30 min warm-up
+  (C.25). Not comparable with the 500-client runs below
+  q28-base-1                  2.090   8.39    10.02    132    19.8   55.6    144
+    (q28-base-1: master. 6 GC heaps. 17,500 creatures, busy
+    surface. Heap dump)
+  q28-rows-1                  2.062   8.22     9.71    124    18.8   56.2    139
+  q28-vis-1                   2.125   8.73     9.94    121    18.3   60.4    167
+  q28-parts-1                 2.061   8.31     9.95    129    19.4   56.9   2800
+  q28-small-1                 2.074   8.37     9.48    126    15.2   53.2    155
+  q28-spin-1                  1.942   8.23     9.63    130    15.5   53.9    156
+    (q28-rows-1: spell rows not tracked. 17,200 creatures, quiet
+    surface. Peak RSS 7,748 MiB against 10,032. Heap dump)
+    (q28-vis-1 is NOT COMPARABLE: its load spread over the
+    mainland 00:50-01:30, 18,400 creatures. Rerun: q28-vis-1-r)
+    (q28-parts-1: parts made from the setup's ids. 17,500
+    creatures, busy surface. Two collections ran long, 0.34 and
+    1.88 s, cause not known: 54.5 ms a pause without them. Peak
+    RSS 9,717 MiB. Heap dump)
+    (q28-small-1: heartbeat node reused, tactic without a list.
+    18,100 creatures, busy surface. 8 and 7 GC heaps: its GC/min
+    and pause do not compare with the 6-heap runs)
+    (q28-spin-1: master with the thread pool's workers not
+    spinning, a runtime setting. 17,600 creatures, busy surface.
+    8 and 7 GC heaps, as q28-small-1)
   2026-12-07, queue27: master a3e62c01f, the four PRs merged; the
   load and the client of queue26 (C.24, D.22)
   q27-base-1                  1.779   7.59     9.40    106    17.0   56.3    155
