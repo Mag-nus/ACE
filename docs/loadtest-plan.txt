@@ -5523,6 +5523,49 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
      - FOR THE NEXT QUEUE: note each run's state (outdoor
        landblocks at the status lines) and compare a PR run with
        a master run of the same state.
+     A FUNCTIONAL TEST OF #4586 ON A LIVE SERVER (the 7th, 19:37
+     to 19:42, on the user's word: "can you test 4586. THere
+     probably is an admin command to learn a spell"). Not a load
+     test: build pr4586, three starts, one client each time
+     (test1_00000 as Marcus Fenix VIII Two Hander, 50001192) with
+     a Lua script that counts the spells the login gave it and
+     sends one command (scripts/func4586.sh; files and logs in
+     runs/func4586). After each pass the hash of every
+     character's spell book against the one taken before (4,008
+     characters; the rig of queue26).
+       pass 1  login: 3,662 spells. "@removespell 1": "Strength
+               Other I removed from spellbook." Logout, stop.
+               Database: 50001192 has 3,661 spells, the other
+               4,007 characters are the same in every field;
+               31,068,695 rows.
+       pass 2  after the restart the login gives 3,661 spells and
+               not spell 1. "@addspell 1": "You learn the Strength
+               Other I spell." Logout, stop. Database: 50001192
+               has 3,662 again with the hash of before;
+               31,068,696 rows and the same sum of ids.
+       pass 3  after the restart the login gives 3,662 spells,
+               spell 1 among them.
+     - A SPELL FORGOTTEN AND A SPELL LEARNED AFTER THE LOGIN ARE
+       SAVED, AND THE NEXT START'S LOGIN READS THEM.
+     - THE SAVE OF AN OFFLINE CHARACTER WHOSE BOOK IS NOT LOADED:
+       in pass 2 the console's "rename Racy Raider V Two Hander,
+       Racy Raider V Two Handerx" (5000119A, never logged in
+       since the start) and in pass 3 the rename back. Both times
+       the biota was saved (its other hash changed, then came
+       back) and ITS 3,662 SPELL ROWS STAYED, hash unchanged.
+       This is OfflinePlayer.SaveBiotaToDatabase, the call the
+       hourly save makes; the hourly timer itself was not waited
+       for.
+     - AFTERWARDS the database is as before: every character's
+       book and 5000119A's whole line are the same; only
+       50001192's other data differs (three logins). No warning
+       or error in the three server logs. PlayerManager 9.1 to
+       9.2 s in each start.
+     - NOT COVERED: the Windows client. (In pass 1 the test
+       client still listed spell 1 after the server had removed
+       it: its own list was not told. NOT LOOKED AT whether the
+       server sends nothing there or the client drops it; the
+       same command on master was not tried.)
      ORDER (scripts/plan-q26.txt, scripts/queue26.sh). AS I PLANNED
      IT: each PR in ABBA order (master, PR, PR, master), the master
      run between two PRs serving both. THAT WAS THE WRONG ORDER. The
