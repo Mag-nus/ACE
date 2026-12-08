@@ -458,16 +458,26 @@ measured window.
                       #4584 makes it up: 147
   142  7th 04:12      prab-4584-2               pr4584   dungeons  done
   143  7th 05:25      prab-m-3                  abm      dungeons  done
-  144  7th 06:41      prab-4585-1               pr4585   dungeons  running
-  145  -              prab-4586-1               pr4586   dungeons  ready
-  146  -              prab-m-4                  abm      dungeons  ready
-  147  -              prab-4584-1-r             pr4584   dungeons  ready
-  148  -              prab-4585-2               pr4585   dungeons  ready
-  149  -              prab-4586-2               pr4586   dungeons  ready
+  144  7th 06:41      prab-4585-1               pr4585   dungeons  done
+  145  7th 07:57      prab-4586-1               pr4586   dungeons  done
+  146  7th 09:12      prab-m-4                  abm      dungeons  done
+  147  7th 10:28      prab-4584-1-r             pr4584   dungeons  done
+  148  7th 11:41      prab-4585-2               pr4585   dungeons  done
+  149  7th 12:57      prab-4586-2               pr4586   dungeons  done
+  150  7th 14:13      prab-m-5                  abm      dungeons  done
+                      NOT COMPARABLE.
+                      Its load spread over the mainland from the
+                      moment it was switched on (C.23). Rerun: 151
+  151  7th 15:33      prab-m-5-r                abm      dungeons  done
+                      151: the rerun of 150, by the rerun rule
+                      (scripts/queue26r.sh), ended 16:48. It
+                      counts; its surface was quiet (C.23).
                       145-149: PUT IN THE USER'S ORDER on the 7th
                       at 07:03 (C.23): every PR's first run before
-                      any second run. Out: prab-m-5 and the
-                      four-run rerun of #4584. End about 14:15.
+                      any second run. Out: the four-run rerun of
+                      #4584. 150: a closing master run with a
+                      dump, added at 08:22 on the user's word, for
+                      the drift (C.23). End about 15:30.
                       137-149: about 74 min each, 16 hours in all.
                       143-146, 148, 149 end with a heap dump.
                       137-140 take
@@ -4832,7 +4842,7 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
        (prab-4584-1-r), see ORDER below. (At 04:14 I had appended a
        four-run rerun of the whole A/B, 150 to 153. It was taken
        out at 07:03.) The database has to stay as it is until the
-       queue's end, about 14:15 on the 7th.
+       queue's end, about 15:30 on the 7th.
      RUN 142 (prab-4584-2, #4584) begun 04:12:02, ready after 28 s
      (PlayerManager 17.4 s). Window 04:37:29 to 05:22:30, ended
      05:24:36. IT COUNTS AS A RUN: the database answered to the end
@@ -4914,10 +4924,605 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
        MB used (8,496 before). THESE ARE THE MASTER FIGURES FOR
        #4585 AND #4586 (144 to 149).
      RUN 144 (prab-4585-1, #4585, heap dump) begun 06:41:14, ready
-     after 28 s. Window about 07:06:40 to 07:51:40. run.txt's
-     dll_md5 is ACE.Server.dll's, and for #4585 it is master's
-     (6808a966): the change is in ACE.Database.dll (405733a6
-     against 8e7bb0d3). The server process runs from builds/pr4585.
+     after 28 s (PlayerManager 17.7 s). Window 07:06:41 to 07:51:41,
+     ended 07:56:04. IT COUNTS: the database answered to the end
+     (last save 07:55:14, after the dump), outside load clean, 500
+     of 500 clients logged out, 31,068,696 spell rows after it.
+     Eight errors: seven in the warm-up, one spell projectile with
+     zero velocity at 07:53:25, after the window. run.txt's dll_md5
+     is ACE.Server.dll's, and for #4585 it is master's (6808a966):
+     the change is in ACE.Database.dll (405733a6 against 8e7bb0d3).
+     The server process ran from builds/pr4585.
+     - THE LOAD: it did not spread. 40 and 56 outdoor landblocks
+       from 07:10 to 07:29, none at other times in the window.
+       17,534 creatures on average (17,312 to 17,987 at the
+       window's six status lines; 32 and 21 dormant landblocks at
+       two of them).
+     - 1.777 cores, update 7.53 ms, physics tick 2.26 ms, 160.7
+       MB/s, 6 GC heaps all through, 1,091 collections (24.2 a
+       minute), pause 46.3 ms, longest update 121 ms, peak RSS
+       7,878 MiB. Allocation trace: 165.8 MB/s, heartbeat 6.06%.
+     - THE DUMP (07:53:47, 23 s after forcegc2; 8,007 MB;
+       census-prab-4585-1.txt), against master's of 143:
+                                       master 143   #4585 144
+         spell books, 3,508 offline    271.0 MiB    98.3 MiB
+           each                        81.0 kB      29.4 kB
+         spell books, 500 online       38.7 MiB     14.0 MiB
+         both                          309.7 MiB    112.3 MiB
+         an offline player's biota     93.7 kB      42.1 kB
+         Dictionary<int,float> entries 268.1 MB     8.5 MB
+         SortedList<int,float>         none         4,008
+         objects in the dump           5,099 MB     4,852 MB
+         "MB used" after forcegc2      8,301        7,899
+       THE SPELL BOOKS TAKE 197.4 MiB LESS (207 MB; expected about
+       196 MiB): 64% less, 8 bytes a spell for 20. The 4,008
+       SortedLists are the 3,508 offline and the 500 online
+       players. The dump as a whole is 247 MB smaller and the
+       server's own figure 402 MB: both take in what else differed
+       between the two runs (143 had 7% more creatures), so the
+       census figure is the one to quote. Peak RSS does not show
+       it: 7,878 MiB, inside the other runs' 7,811 to 8,554.
+     - First run of two: 148 (prab-4585-2) is the second.
+     A DRIFT THROUGH THE QUEUE (found with 144). At the same
+     creature count the figures rise from run to run, whatever the
+     build (allocation in brackets where the PR changes it):
+                  window  creatures  cores  update  physics  alloc
+       137 m      22:30   17,584     1.679  7.03    2.080    153.7
+       138 #4583  23:44   17,537     1.700  7.13    2.093   (116.9)
+       142 #4584  04:37   17,394     1.734  7.23    2.185   (148.4)
+       144 #4585  07:06   17,534     1.777  7.53    2.255    160.7
+     144 has master's ACE.Server.dll and 50 fewer creatures than
+     137, and takes 5.8% more cores, 7.2% more update, 8.4% more
+     physics tick and 4.6% more allocation.
+     - A fit of figure = a + b x creatures + c x hours over the
+       seven runs that count gives +0.57% an hour for cores, +0.64%
+       for the update, +0.91% for the physics tick, +0.54% for the
+       monster tick, and every run within 1.2% of it (cores within
+       0.5%, but for 139 at +1.1%). For allocation, fitted on 137,
+       140, 143 and 144: +0.54% an hour, and against that #4583 is
+       24.4% and 23.5% lower and #4584 6.2% lower.
+     - WHAT THAT SETTLES, IF THE DRIFT IS REAL: the 4 to 5% more
+       cores by creature of 142 (#4584) and the 0.5 to 1.9% of the
+       #4583 runs are the drift and not the PRs' cost. Against the
+       fit: #4583 +0.1% and +1.1%, #4584 -0.4%, #4585 +0.4%. And
+       #4584's allocation is 6.2% lower, where its traces said 5.5
+       to 6.3%.
+     - NOT PROVEN YET. The three master runs alone cannot tell
+       drift from creature count, because both rose together
+       (17,584, 18,299, 18,711). The fit separates them only by
+       taking the PR builds as equal to master in CPU. THE TEST IS
+       146 (master): the fit says 1.81 cores at 18,000 creatures
+       for a window from 09:40, and 0.035 more for each 1,000
+       creatures more.
+     - CAUSE NOT FOUND. Looked at in 146's warm-up:
+       1. It steps up BETWEEN runs and is nearly flat within one:
+          cores in the window's three quarter-hours 1.659, 1.685,
+          1.693 in 137 and 1.775, 1.784, 1.773 in 144; allocation
+          152.9, 153.7, 154.6 and 160.8, 161.0, 160.5 MB/s. So a
+          restart of the server does not reset it: it is in the
+          database's characters or in the VM, not in the process.
+       2. Nothing piles up on the landblocks: the status lines'
+          "Other" objects are 39,900 to 41,400 ten minutes after
+          every start, and the shard has about 253,384 biotas in
+          every run. The players hold the same 25,423 items in the
+          dumps of 143 and 144.
+       3. The CPU traces (60 s after each window): 35,243 samples
+          in the tick in 137, then 37,990 (140), 36,913 (142),
+          38,314 (143), 37,637 (144), 37,978 (145). 137 is the low
+          one. Monitor.Enter_Slowpath has 7,454 of them in 137 and
+          7,984 to 8,552 after, most under
+          SequenceManager.GetSequence (4,871, then 5,219 to 5,752).
+       NOT LOOKED AT: the characters themselves (levels, skills,
+       vitae, where they stand at login).
+     - THE USER'S EXPLANATION (the 7th, about 09:20): "The
+       characters may be equipping items between runs. New
+       characters start with no armor equipped. The load test macro
+       equips one item every login. Once they are fully suited up,
+       the numbers may level off." loadtest.lua's gear_up() does
+       that: at each login it takes off "*Boots*" and puts on ONE
+       item named "Relic*". WHAT THE DATA SAYS:
+       1. The dumps of 143, 144 and 145 have the same 3,122 pieces
+          of clothing and armour on the 500 characters (6.2 each)
+          and 500 weapons: no change from 143 on.
+       2. The figures are level from 143 on: 143 and 145 (18,711
+          and 18,456 creatures) take 1.792 and 1.788 cores. 142 and
+          144 (17,394 and 17,534), on the two sides of 143, take
+          1.734 and 1.777.
+       3. NOT CHECKED: what the characters wore in 137 to 142.
+          There is no dump of those runs, and the clients log the
+          step at debug level only.
+       If this is it, the drift was a ramp that ended at 143 and
+       not a line: 146 (master) should then be level with 143,
+       about 1.77 cores at 18,000 creatures, where the line says
+       1.81. WHAT FOLLOWS: 137 to 142 ran on a load that grew from
+       run to run (#4583's two runs and #4584's 142 among them),
+       and 143 on is the level stretch. #4583 has no run in it.
+       FOR THE NEXT QUEUE: log the characters in until what they
+       wear stops changing before the first measured run.
+     - THE TEST CAME OUT NEARER LEVEL THAN THE LINE (RUN 146,
+       below): 1.796 cores at 18,410 creatures, where the line
+       says 1.824 and level with 143 says 1.781. The rise has
+       stopped or slowed to a third. And the clients' own counts
+       show the same fighting in all ten runs, so what rose is
+       the server's cost for the same fighting. HOW armour would
+       raise that cost is NOT TRACED.
+     - 151 PUT THE LINE OUT (RUN 151, below): at 17.5 hours the
+       line says 1.859 cores and the run has 1.741. THE RISE
+       ENDED. From the queue's first run to its last, two master
+       runs on the same load, it is about 4% in all (THE SURFACE
+       HAS TWO STATES, below).
+     - THE USER'S OWN USE OF THE HOST? (The user, on the 7th: the
+       drift "might be attributed to me using the computer during
+       the daytime on weekends, and in the morning and evening on
+       weekdays".) NOT FOR THIS DRIFT, by three signs:
+       1. scripts/probe.py times a fixed single-threaded loop once
+          a minute. Its median in the eight windows: 61.2 ms in
+          137 (Sunday 22:30), then 60.8, 60.4, 60.2, 60.4, 60.3,
+          60.3 and 60.4 in 144 (Monday 07:06). The VM got 1.3 to
+          1.6% FASTER after midnight while the physics tick rose
+          8.4%.
+       2. Allocation drifts too (+4.6% at the same creature count),
+          and bytes allocated do not depend on the machine's
+          speed: the server does more work a second.
+       3. The rise is steady from 22:30 through 02:00 to 06:00 on
+          the night from Sunday to Monday.
+       What the probe may show of that use: Sunday before midnight
+       it was 1.5% slower than after (61.2 to 61.5 ms against 60.3
+       to 60.5). That would make 137 and 138 a little slow, the
+       other way from the drift. The probe is one thread on one
+       core: a host short of memory bandwidth or cache would not
+       show in it.
+     - WHAT IT MEANS FOR READING THE RUNS: a PR run is set against
+       the master runs before and after it in time, not against
+       all of them. In the user's order 147 to 149 had no master
+       run after them, so I asked, and the user: "yes, add the
+       closing master run". It is 150 (prab-m-5, with a dump),
+       appended to the running plan at 08:22.
+     RUN 145 (prab-4586-1, #4586, heap dump) begun 07:57:05, ready
+     after 20 s. Window 08:22:24 to 09:07:24, ended 09:11:44. The
+     first run in the new order: matrixc read on at the rewritten
+     line. IT COUNTS: the database answered to the end (last save
+     09:10:54, after the dump), outside load clean, probe median
+     60.7 ms, 500 of 500 clients logged out. Seven errors, all in
+     the warm-up.
+     - THE SPELL ROWS ARE WHOLE: 31,068,696 after it, and the same
+       sum of spell ids (81,466,724,688) as after the runs before.
+     - THE LOAD: 18,456 creatures on average (17,897 to 19,230 at
+       the window's six status lines, the 19,230 with 157 dormant
+       landblocks). 37 to 60 outdoor landblocks in the window's
+       ten-minute periods; 1 far at 08:30 and 3 at 08:40, none
+       after: it did not spread.
+     - 1.788 cores, update 7.66 ms, physics tick 2.28 ms, 162.3
+       MB/s, 6 GC heaps all through, 1,101 collections (24.5 a
+       minute), pause 46.3 ms, longest update 115 ms, peak RSS
+       7,734 MiB. Allocation trace: 166.7 MB/s, heartbeat 6.07%.
+       Against the drift's fit (18,456 creatures, 9.9 hours):
+       cores -1.4%, update -0.9%, physics tick -0.1%, allocation
+       -1.5%.
+     - THE START: PlayerManager 9.2 s, against 16.6 to 17.7 s in
+       the eight runs before it (7.4 to 8.5 s less); ready after
+       20 s against 27 to 31.
+     - THE LOGINS: the same. GetPossessedBiotasInParallel 159 ms
+       median, 185 at the 90th percentile, 236 at most (master 143:
+       159, 185, 234); the 500 were in after 250 s (249). The read
+       of the spell book at the login is NOT TIMED on its own.
+     - THE DUMP (09:09:30, 23 s after forcegc2; 8,091 MB;
+       census-prab-4586-1.txt), against master's of 143:
+                                       master 143   #4586 145
+         spell books, 3,508 offline    271.0 MiB    none
+         an offline player's biota     93.7 kB      12.7 kB
+         all offline players' biotas   312.7 MiB    41.7 MiB
+         spell books, 500 online       38.7 MiB     38.7 MiB
+         Dictionary<int,float> entries 268.1 MB     40.9 MB
+         objects in the dump           5,099 MB     5,036 MB
+         "MB used" after forcegc2      8,301        7,981
+       THE OFFLINE PLAYERS HOLD 271.0 MiB LESS (284 MB; expected
+       about 271 MiB): no offline player has a spell book. The
+       dump as a whole is only 63 MB smaller and has 4.1 million
+       more objects (72,979,841): it takes in the garbage since
+       the forced collection, so the census figure is the one to
+       quote.
+     - First run of two: 149 (prab-4586-2) is the second.
+     RUN 146 (prab-m-4, master, heap dump) begun 09:12:47, ready
+     after 28 s. Window 09:38:14 to 10:23:14, ended 10:27:36. IT
+     COUNTS: the database answered to the end (last save 10:26:47,
+     after the dump), outside load clean, probe median 60.2 ms, 500
+     of 500 clients logged out, spell rows whole (31,068,696 and
+     the same sum). Seven errors, all in the warm-up.
+     - THE LOAD: 18,410 creatures on average (17,829 to 18,881 at
+       the window's six status lines). 30 to 49 outdoor landblocks
+       in the window's ten-minute periods, none far: it did not
+       spread.
+     - 1.796 cores, update 7.63 ms, physics tick 2.22 ms, 163.3
+       MB/s, 6 GC heaps all through, 1,108 collections (24.6 a
+       minute), pause 46.2 ms, longest update 119 ms, peak RSS
+       8,198 MiB. Allocation trace: 167.7 MB/s, heartbeat 6.00%.
+       PlayerManager 17.3 s. Logins 161 ms median, 186 at the
+       90th percentile, 223 at most.
+     - THE TEST OF THE DRIFT. At 18,410 creatures and 11.1 hours:
+                        146     the line        level with 143
+         cores          1.796   1.824 (-1.6%)   1.781 (+0.8%)
+         update, ms     7.63    7.78  (-1.9%)   7.55  (+1.1%)
+         physics, ms    2.223   2.305 (-3.6%)   2.219 (+0.2%)
+         monster, ms    10.11   10.19 (-0.8%)   9.94  (+1.7%)
+         alloc, MB/s    163.3   165.7 (-1.4%)   162.5 (+0.5%)
+       ("Level with 143" is 143's figure moved to 146's creature
+       count by the fit's slope.) NEARER LEVEL THAN THE LINE on
+       four of the five, and the line misses by more than it
+       missed its own runs (1.2% at most). From 143 to 146, 3.8
+       hours, the two master runs differ by 0.2 to 1.7% where the
+       line says 2.0 to 3.3%. So the rise has stopped or slowed
+       to a third. Not told apart: a run's own scatter is about
+       1%. The CPU trace agrees: 38,178 samples in the tick in 60
+       s, against 38,314, 37,637 and 37,978 in 143 to 145 and
+       35,243 in 137.
+     - THE CHARACTERS: the dump has the same 3,122 pieces of
+       clothing and armour and 500 weapons on them as 143, 144
+       and 145, and the same 25,423 items in their packs.
+     - WHAT THE CLIENTS DID, by their own counts between each
+       client's 30th and 60th minute, inside the window
+       (scripts/q26kills2.py). In the ten runs 137 to 146: 42,400
+       to 44,400 kills and 33,600 to 37,200 attacks, with no
+       trend. Blows 300,000 to 343,000: the last five runs 5%
+       above the first five, 142 and 146 the highest, and not in
+       step with the cores run by run. So the characters did the
+       same fighting in the first run as in the tenth.
+     - THE DUMP (10:25:19, 23 s after forcegc2; 8,491 MB;
+       census-prab-m-4.txt), against 143's of the same build:
+                                       master 143   master 146
+         spell books, 3,508 offline    271.0 MiB    271.0 MiB
+         spell books, 500 online       38.7 MiB     38.7 MiB
+         all offline players' biotas   312.7 MiB    312.7 MiB
+         world objects                 246,514      248,872
+         objects in the dump           5,099 MB     5,184 MB
+           their number                68,846,945   70,202,127
+         "MB used" after forcegc2      8,301        8,369
+       TWO DUMPS OF ONE BUILD differ by 85 MB and by 68 "MB
+       used": the scatter to set the PR dumps' totals against
+       (#4585: 247 MB and 402 less than 143; #4586: 63 MB and
+       320 less). The census lines do not scatter at all.
+     - TO WATCH: the physics tick at 18,000 creatures is 2.21 and
+       2.22 ms in the two master runs 143 and 146, and 2.26 and
+       2.27 in 144 (#4585) and 145 (#4586) between them: 2.2 to
+       2.7% more. NOT EXPLAINED: #4585 has master's
+       ACE.Server.dll. The cores do not show it (1.767 and 1.782
+       against 1.793 and 1.772). 148, 149 and 150 will say
+       whether it is chance.
+     RUN 147 (prab-4584-1-r, #4584's second run, no dump) begun
+     10:28:39, ready after 29 s. Window 10:54:07 to 11:39:07,
+     ended 11:41:14. IT COUNTS: the database answered to the end
+     (last save 11:41:12), outside load clean, probe median 60.4
+     ms, 500 of 500 clients logged out, spell rows whole. Eight
+     errors, all in the warm-up.
+     - THE LOAD: 18,195 creatures on average (17,944 to 18,697 at
+       the window's six status lines). 15 to 45 outdoor landblocks
+       in the window's ten-minute periods, none far: it did not
+       spread, as 141 did. 42,600 kills by the clients' count
+       (146: 44,000).
+     - 1.776 cores, update 7.50 ms, physics tick 2.24 ms, 150.5
+       MB/s, 6 GC heaps all through, 1,022 collections (22.7 a
+       minute), pause 47.3 ms, longest update 124 ms, peak RSS
+       8,030 MiB. 38,148 samples in the tick in the CPU trace.
+     - AGAINST THE MASTER RUNS OF THE LEVEL STRETCH, each moved to
+       18,000 creatures by the fit's slope:
+                        #4584 147   master 143      master 146
+         cores          1.769       1.767 (+0.1%)   1.782 (-0.7%)
+         update, ms     7.45        7.46  (0.0%)    7.54  (-1.1%)
+         physics, ms    2.233       2.213 (+0.9%)   2.216 (+0.8%)
+         alloc, MB/s    149.9       161.2 (-7.0%)   162.0 (-7.5%)
+         collections    1,022       1,107 (-7.7%)   1,108 (-7.8%)
+       (Collections as counted, not moved.) NO CPU COST SHOWS:
+       cores and update are within a run's scatter of both
+       master runs. ALLOCATION 7.0 TO 7.5% LOWER, and the
+       collections with it.
+     - THE ALLOCATION TRACE (30 s after the window): 154.6 MB/s,
+       EnchantmentManager.HeartBeat 0.22% of the bytes (142:
+       0.21%), against 6.00% of 167.7 MB/s in 146: 10.1 MB/s
+       down to 0.3.
+     - #4584 AFTER ITS TWO RUNS THAT COUNT (142 and 147): the
+       heartbeat's allocation goes from 5.5 to 6.3% of the
+       server's to 0.2% in both. By the counters the server
+       allocates 6.2% less (142, against the fit) and 7.0 to
+       7.5% less (147, against 143 and 146), where the traces
+       say about 6%. No CPU cost in either. 150 (the closing
+       master) will be the master run after 147.
+     RUN 148 (prab-4585-2, #4585's second run, heap dump) begun
+     11:41:59, ready after 28 s. Window 12:07:26 to 12:52:26,
+     ended 12:56:47. IT COUNTS: the database answered to the end
+     (last save 12:55:58, after the dump), outside load clean,
+     probe median 60.8 ms, 500 of 500 clients logged out, spell
+     rows whole. Eleven errors, all in the warm-up: six of them
+     characters moved at their login (0 to 4 in the other runs).
+     - THE LOAD: 18,224 creatures on average (17,914 to 18,548 at
+       the window's six status lines). 34 to 82 outdoor landblocks
+       in the window's ten-minute periods, none far: it did not
+       spread. 43,500 kills by the clients' count.
+     - 1.775 cores, update 7.53 ms, physics tick 2.22 ms, 161.1
+       MB/s, 6 GC heaps all through, 1,095 collections (24.3 a
+       minute), pause 45.6 ms, longest update 116 ms, peak RSS
+       7,921 MiB. Allocation trace: 164.4 MB/s, heartbeat 6.11%.
+       PlayerManager 16.5 s.
+     - AGAINST THE MASTER RUNS OF THE LEVEL STRETCH, each moved to
+       18,000 creatures by the fit's slope:
+                        #4585 148   master 143      master 146
+         cores          1.767       1.767 (0.0%)    1.782 (-0.8%)
+         update, ms     7.47        7.46  (+0.2%)   7.54  (-0.9%)
+         physics, ms    2.213       2.213 (0.0%)    2.216 (-0.1%)
+         alloc, MB/s    160.4       161.2 (-0.5%)   162.0 (-1.0%)
+       NO CHANGE IN CPU OR ALLOCATION, as a change of what is
+       held should give. The physics tick's 2.2% over master in
+       144 (TO WATCH, above) did not come again: chance.
+     - THE DUMP (12:54:32, 23 s after forcegc2; 8,181 MB;
+       census-prab-4585-2.txt):
+                                  master      #4585
+                                  143   146   144   148
+         spell books, MiB:
+           3,508 offline          271.0 271.0 98.3  98.3
+           500 online             38.7  38.7  14.0  14.0
+         offline player, kB       93.7  93.7  42.1  42.1
+         objects in the dump, MB  5,099 5,184 4,852 5,086
+         "MB used" after forcegc2 8,301 8,369 7,899 8,076
+       THE SPELL-BOOK LINES REPEAT TO THE DIGIT: 197.4 MiB less
+       (64%) in both runs. The dumps' totals do not carry it:
+       #4585's own two dumps differ by 234 MB, master's by 85.
+     - IN THE WINDOW, by the runtime's counters: the heap in use
+       after the window's gen2 collections (median, GB) is 4.91
+       and 4.86 in master 143 and 146, 4.54 and 4.63 in #4585's
+       144 and 148, 4.55 in #4586's 145 and 4.76 in #4584's 147
+       (which holds nothing less). 148 against 146, 1% apart in
+       creatures: 0.23 GB less, where the census says 0.21. So
+       the saving is there through the window, inside a scatter
+       of about 0.1 GB.
+     - #4585 AFTER ITS TWO RUNS: the players' spell books take
+       112.3 MiB for 309.7 (197.4 less, 64%), the same in both
+       dumps. No change in CPU or allocation in either run.
+     A TRAP IN THE CPU TRACES (seen over the twelve runs): in ten
+     of them Transition.Reset's zeroing (ZeroMemoryInternal) is
+     5.8 to 10.1% of the samples in the tick and
+     Monitor.Enter_Slowpath 19.6 to 22.7%. In two (138, a #4583
+     run, and 148, with master's ACE.Server.dll) the zeroing is
+     NOT LISTED and Enter_Slowpath is 27.1 and 26.8%. The two
+     together are 26.7 to 29.7% in all twelve. So the split
+     between them is not a property of the build: do not quote
+     either share from one 60 s trace. WHY it swaps is NOT
+     LOOKED AT.
+     RUN 149 (prab-4586-2, #4586's second run, heap dump) begun
+     12:57:48, ready after 20 s. Window 13:23:08 to 14:08:08,
+     ended 14:12:23. IT COUNTS: the database answered to the end
+     (last save 14:11:34, after the dump), outside load clean,
+     probe median 60.5 ms, 500 of 500 clients logged out. Seven
+     errors, all in the warm-up.
+     - THE SPELL ROWS ARE WHOLE: 31,068,696 after it and the same
+       sum of spell ids (81,466,724,688).
+     - THE LOAD: 18,324 creatures on average (17,681 to 19,336 at
+       the window's six status lines, the 19,336 at its first
+       second with 136 dormant landblocks). 44 to 57 outdoor
+       landblocks in the window's ten-minute periods, none far:
+       it did not spread. 43,500 kills by the clients' count.
+     - 1.788 cores, update 7.58 ms, physics tick 2.24 ms, 160.6
+       MB/s, 6 GC heaps all through, 1,091 collections (24.2 a
+       minute), pause 46.5 ms, longest update 128 ms, peak RSS
+       7,835 MiB. Allocation trace: 163.2 MB/s, heartbeat 6.30%.
+     - AGAINST THE MASTER RUNS OF THE LEVEL STRETCH, each moved to
+       18,000 creatures by the fit's slope:
+                        #4586 149   master 143      master 146
+         cores          1.777       1.767 (+0.6%)   1.782 (-0.3%)
+         update, ms     7.50        7.46  (+0.6%)   7.54  (-0.5%)
+         physics, ms    2.236       2.213 (+1.0%)   2.216 (+0.9%)
+         alloc, MB/s    159.5       161.2 (-1.1%)   162.0 (-1.5%)
+       NO CHANGE IN CPU OR ALLOCATION beyond a run's scatter.
+       The physics tick is 1.0% over master, where 145 had 2.7%.
+     - THE START: PlayerManager 9.2 s, as in 145, against 16.5 to
+       17.7 s in the eleven runs of the other builds (7.3 to 8.5 s
+       less); ready after 20 s against 27 to 31.
+     - THE LOGINS: the same. GetPossessedBiotasInParallel 160 ms
+       median, 185 at the 90th percentile, 274 at most (master
+       146: 161, 186, 223); the 500 were in after 250 s (249).
+     - THE DUMP (14:10:14, 23 s after forcegc2; 7,918 MB;
+       census-prab-4586-2.txt):
+                                  master      #4586
+                                  143   146   145   149
+         offline players, MiB:
+           their spell books      271.0 271.0 none  none
+           their biotas, all      312.7 312.7 41.7  41.7
+         offline player, kB       93.7  93.7  12.7  12.7
+         online spell books, MiB  38.7  38.7  38.7  38.7
+         objects in the dump, MB  5,099 5,184 5,036 4,857
+         "MB used" after forcegc2 8,301 8,369 7,981 7,809
+       THE CENSUS LINES REPEAT TO THE DIGIT: the offline players
+       hold 271.0 MiB less in both runs. The dumps' totals
+       scatter as before (#4586's own two by 179 MB).
+     - IN THE WINDOW: the heap in use after the window's gen2
+       collections is 4.58 GB at the median (145: 4.55), against
+       master's 4.91 and 4.86: 0.28 to 0.36 GB less, where the
+       census says 0.28. (Two of 149's ten readings are 6.79 and
+       6.83: the counter's free-space figure read nothing there.
+       The median leaves them out.)
+     - #4586 AFTER ITS TWO RUNS: no offline player holds a spell
+       book, 271.0 MiB less in both dumps; PlayerManager starts
+       in 9.2 s for 16.5 to 17.7; the spell rows are whole after
+       both; logins and CPU unchanged. NOT TIMED on its own: the
+       read of the spell book at a login.
+     RUN 150 (prab-m-5, master, heap dump, the closing run) begun
+     14:13:24, ready after 29 s. Window 14:38:52 to 15:23:52, ended
+     15:28:41. IT DOES NOT COUNT: ITS LOAD SPREAD, from the moment
+     the load was switched on (14:18:37). The database answered to
+     the end (last save 15:27:56), 500 of 500 clients logged out,
+     spell rows whole.
+     - farcheck: 14 outdoor landblocks and none far at 14:10; 1,758
+       with 1,152 far at 14:20; 2,440 to 2,714 with 1,299 to 1,571
+       far from 14:30 to 15:10. 58,000 to 69,500 creatures at the
+       window's six status lines, on 950 to 1,640 active
+       landblocks with 2,950 to 3,900 dormant. The characters were
+       where they are in every run: the clients' 525 arrivals are
+       all in dungeons, on 88 landblocks (146: 533 on 87). So it
+       was the fight on the surface that went over the mainland,
+       as in 141, here at once.
+     - Its figures, for the record only: 2.373 cores, update 29.4
+       ms (longest 3,424), 249.1 MB/s, 8 GC heaps, 2,963
+       collections, nine stretches of long pauses (26.6 s in all,
+       3.68 s the longest), peak RSS 13,393 MiB with 1,332 MiB of
+       memory left at the least and 1,155 MB swapped out. The
+       clients took 0.155 cores for the usual 0.23. The dump is
+       12,502 MB (prab-m-5-1.dmp, kept).
+     - THE QUEUE'S OWN CHECK: every character's spell book is the
+       same after the queue as before it (4,008 characters hashed;
+       matrix.log at 15:30:16).
+     - THE RERUN, by the rerun rule (only the run that does not
+       count): 151, prab-m-5-r, with scripts/queue26r.sh and
+       plan-q26r.txt, chained behind queue26. It hashes the spell
+       books again after it.
+     RUN 151 (prab-m-5-r, master, heap dump, the closing run
+     again) begun 15:33:37, ready after 28 s. Window 15:59:04 to
+     16:44:04, ended 16:48:21. IT COUNTS: the database answered to
+     the end (last save 16:47:31, after the dump), outside load
+     clean, probe median 60.7 ms, 500 of 500 clients logged out,
+     spell rows whole (31,068,696 and the same sum). Nine errors,
+     all in the warm-up. The rerun queue's check: every
+     character's spell book is the same after it as before
+     queue26 (4,008 characters hashed; matrix.log at 16:49:57).
+     - THE LOAD: 17,646 creatures on average (17,586 to 17,694 at
+       the window's six status lines). Nothing far: it did not
+       spread. But ITS SURFACE WAS QUIET: 16 outdoor landblocks
+       active and none dormant at every status line, and no
+       outdoor landblock in the log's generator lines in the
+       window (146: 25 to 48 active, 5 to 127 dormant, 30 to 54
+       named each ten minutes). 45,300 kills by the clients'
+       count, the most of the queue (42,400 to 44,400 in the
+       others).
+     - 1.741 cores, update 7.32 ms, physics tick 2.16 ms, 159.1
+       MB/s, 5 GC HEAPS all through (6 in 141 to 149), 1,295
+       collections (28.8 a minute), pause 47.4 ms, longest update
+       115 ms, peak RSS 7,814 MiB. Allocation trace: 161.4 MB/s,
+       heartbeat 6.21%. PlayerManager 17.4 s. Logins 159 ms
+       median, 186 at the 90th percentile, 303 at most. 37,441
+       samples in the tick in the CPU trace.
+     - THE TEST OF THE DRIFT, A SECOND TIME. At 17,646 creatures
+       and 17.5 hours:
+                        151     the line        level with 146
+         cores          1.741   1.859 (-6.4%)   1.769 (-1.6%)
+         update, ms     7.32    7.89  (-7.2%)   7.45  (-1.7%)
+         physics, ms    2.156   2.413 (-10.7%)  2.211 (-2.5%)
+         monster, ms    9.87    10.30 (-4.2%)   9.89  (-0.2%)
+         alloc, MB/s    159.1   168.5 (-5.6%)   160.8 (-1.1%)
+       THE LINE IS OUT: nothing rose after 146. 151 lies 0.2 to
+       2.5% UNDER 146 moved to its creature count. NOT TOLD
+       APART for that: the quiet surface, the 5 GC heaps (17%
+       more collections), a run's scatter of about 1%.
+     - THE DUMP (16:46:10, 23 s after forcegc2; 8,091 MB;
+       census-prab-m-5-r.txt), the third of this build:
+                                  143        146        151
+         spell books, MiB:
+           3,508 offline          271.0      271.0      271.0
+           500 online             38.7       38.7       38.7
+         worn by the players      3,622      3,622      3,622
+         in their packs           25,423     25,423     25,423
+         world objects            246,514    248,872    242,625
+         objects in the dump, MB  5,099      5,184      5,232
+         "MB used" after forcegc2 8,301      8,369      7,982
+       The census lines repeat to the digit a third time. Three
+       dumps of one build span 133 MB and 387 "MB used".
+     - IN THE WINDOW: the heap in use after the window's gen2
+       collections is 4.69 GB at the median, as in 137 (4.69),
+       against 4.81, 4.91 and 4.86 in 140, 143 and 146.
+     THE SURFACE HAS TWO STATES (seen at 151, then read for every
+     run of the queue from console.log and the server log). In
+     the window: the outdoor landblocks at its six status lines
+     (active less dungeons), and the log lines of the "Marae
+     Plateau Master Gen" generators:
+       run  build   outdoor landblocks  gen     creatures
+                    active    dormant   lines
+       137  master  13        0         0       17,584  quiet
+       138  #4583   16        0         0       17,537  quiet
+       139  #4583   34-108    0-108     1,200   18,198  busy
+       140  master  34-78     0-114     995     18,299  busy
+       142  #4584   13-49     0-93      0       17,394  quiet
+       143  master  28-58     71-209    1,574   18,711  busy
+       144  #4585   13-81     0-32      561     17,534  mixed
+       145  #4586   25-89     0-157     1,358   18,456  busy
+       146  master  25-48     5-127     1,432   18,410  busy
+       147  #4584   34-41     0-90      857     18,195  busy
+       148  #4585   25-57     38-115    1,750   18,224  busy
+       149  #4586   38-76     14-136    1,434   18,324  busy
+       151  master  16        0-1       0       17,646  quiet
+     (142 is quiet from its third status line, 15 minutes in.
+     144 is busy at two of its six status lines.)
+     - WHAT GOES WITH IT, by the clients' logs: every busy run
+       has one or two clients landing on Marae Lassel's surface
+       among creatures (2 to 11 within 40 m). The quiet runs
+       have none: 137 and 138 one landing each at 48.5N 76.7W
+       with no creature near, 137, 142 and 151 one in the
+       north-east (E6D3). 144 has no outdoor landing at all and
+       was busy all the same: NOT LOOKED AT what started it
+       there. 0 to 4 of the 500 clients land outdoors, so the
+       state looks like the run's luck. It is the mix the user
+       wants in the load (C.22); what is new is that it comes in
+       two states.
+     - WHAT IT IS WORTH: about 800 creatures (17,400 to 17,650
+       quiet, 18,200 to 18,700 busy) and 0.1 to 0.2 GB of heap
+       in use (4.69 GB in both quiet master runs, 4.81 to 4.91
+       in the three busy ones). The fit's slope by creature
+       comes mostly from this difference: of the six runs it
+       was fitted on, three are quiet and three busy.
+     - THE TWO QUIET MASTER RUNS, the queue's first and its last,
+       17.5 hours apart:
+                        137      151
+         creatures      17,584   17,646
+         cores          1.679    1.741    (+3.7%)
+         update, ms     7.03     7.32     (+4.2%)
+         physics, ms    2.080    2.156    (+3.7%)
+         monster, ms    9.34     9.87     (+5.7%)
+         alloc, MB/s    153.7    159.1    (+3.5%)
+         kills          42,994   45,329   (+5.4%)
+         blows          312,698  325,234  (+4.0%)
+       THE RISE IS REAL AND ABOUT 4% IN ALL, with nothing of the
+       surface or of the creature count in it (the probe says
+       the VM was 0.8% faster in 151). In this pair the clients'
+       counts rose too, where 137 to 146 showed no trend: 151
+       has the most kills of the queue. So "the same fighting at
+       a higher cost" does not hold for this pair. NOT CHECKED:
+       why 151's clients killed more (the clients do not log
+       their deaths).
+     - WHEN IT ENDED: 142 (#4584, no CPU difference in 147),
+       quiet, has 1.734 cores at 17,394 creatures: 1.743 at
+       151's count,
+       against 151's 1.741. So the level of 151 was reached by
+       142 (04:37), eleven hours before it. The count fits the
+       user's explanation roughly: the characters were new on
+       the 6th (made between 20:32 and 21:41), gear_up() puts on
+       one "Relic*" piece a login, the dumps from 143 on show
+       6.2 pieces of clothing and armour a character, and 142
+       was their seventh login of the queue (the failed first
+       attempt at 21:41 logged them in too). NOT CHECKED: how
+       many of the 6.2 a new character starts with, and whether
+       the characters were logged in before the queue.
+     - WHAT IT MEANS FOR THE PRs. None of the four readings
+       changes:
+       #4583: each of its runs has a master run beside it in the
+       same state, 138 with 137 (quiet, 74 minutes apart) and
+       139 with 140 (busy, 73 minutes; 140 moved to 139's
+       creature count):
+                        138 to 137   139 to 140   mean
+         alloc          -23.9%       -24.0%       -24.0%
+         cores          +1.3%        +0.8%        +1.0%
+         update         +1.5%        +0.5%        +1.0%
+         physics tick   +0.6%        -0.9%        -0.2%
+       The rise works against 138 (after its master) and for 139
+       (before its master), so the mean about cancels it. THE
+       ALLOCATION IS 24% LOWER IN BOTH. CPU: 1% up in cores and
+       update and nothing in the physics tick, at a run's
+       scatter of 1%: NOT TOLD APART from no change, and not a
+       saving. (By the fit it was +0.1% and +1.1% in cores.)
+       #4584: 147 stands with 143 and 146, all busy. 142, quiet,
+       against 151 at its creature count: cores +0.1%,
+       allocation -6.2%.
+       #4585: 148 stands with 143 and 146. 144 is mixed and has
+       no master run like it; its dump figures do not depend on
+       the state.
+       #4586: 145 and 149 stand with 143 and 146, all busy.
+     - FOR THE NEXT QUEUE: note each run's state (outdoor
+       landblocks at the status lines) and compare a PR run with
+       a master run of the same state.
      ORDER (scripts/plan-q26.txt, scripts/queue26.sh). AS I PLANNED
      IT: each PR in ABBA order (master, PR, PR, master), the master
      run between two PRs serving both. THAT WAS THE WRONG ORDER. The
@@ -4941,9 +5546,13 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
        147 prab-4584-1-r  pr4584            round 2
        148 prab-4585-2    pr4585   dump     round 2
        149 prab-4586-2    pr4586   dump     round 2
-     - Out: prab-m-5 (the closing master run) and the four-run
-       rerun of #4584 (150 to 153). #4583 has its two runs. The
-       end: about 14:15 on the 7th, not 19:10.
+       150 prab-m-5       abm      dump     closing master, did
+                                            not count
+       151 prab-m-5-r     abm      dump     closing master again
+     - Out: the four-run rerun of #4584 (150 to 153 as appended at
+       04:14). #4583 has its two runs. The closing master run was
+       out at 07:03 and came back at 08:22 on the user's word,
+       when the drift had shown. The end: about 15:30 on the 7th.
      - How it was done with the queue running: the unread part of
        plan-q26.txt was rewritten in place from the reader's offset
        (matrixc's fd 0 stood at byte 2063; backup
@@ -6071,6 +6680,34 @@ lb       = loaded landblocks, window average (surface only)
     Its second run: prab-4584-1-r)
   prab-m-3                    1.792   7.63    10.02    164    24.6   45.6    115
     (prab-m-3: master. 6 GC heaps. 18,700 creatures. Heap dump)
+  prab-4585-1                 1.777   7.53     9.87    161    24.2   46.3    121
+    (prab-4585-1: #4585. 6 GC heaps. 17,500 creatures. Heap dump:
+    the spell books take 112.3 MiB against master's 309.7. The
+    figures drift up through the queue, about 0.6% an hour: C.23)
+  prab-4586-1                 1.788   7.66     9.90    162    24.5   46.3    115
+    (prab-4586-1: #4586. 6 GC heaps. 18,500 creatures. Heap dump:
+    no offline player has a spell book, 271.0 MiB less. Spell rows
+    whole. PlayerManager starts in 9.2 s against 16.6 to 17.7)
+  prab-m-4                    1.796   7.63    10.11    163    24.6   46.2    119
+    (prab-m-4: master. 6 GC heaps. 18,400 creatures. Heap dump. The
+    drift's test: nearer level with prab-m-3 than the line, C.23)
+  prab-4584-1-r               1.776   7.50     9.99    151    22.7   47.3    124
+    (prab-4584-1-r: #4584, the rerun of prab-4584-1. 6 GC heaps.
+    18,200 creatures. It counts: the load did not spread)
+  prab-4585-2                 1.775   7.53     9.79    161    24.3   45.6    116
+    (prab-4585-2: #4585. 6 GC heaps. 18,200 creatures. Heap dump:
+    the spell books take 112.3 MiB again)
+  prab-4586-2                 1.788   7.58     9.86    161    24.2   46.5    128
+    (prab-4586-2: #4586. 6 GC heaps. 18,300 creatures. Heap dump:
+    no offline spell books again. Spell rows whole. PlayerManager
+    9.2 s)
+  prab-m-5                    2.373  29.41    24.38    249    65.8   49.3   3424
+    (prab-m-5 is not comparable: its load spread over the mainland
+    from its start, 58,000 to 69,500 creatures. 8 GC heaps.
+    Rerun: -r)
+  prab-m-5-r                  1.741   7.32     9.87    159    28.8   47.4    115
+    (prab-m-5-r: master, the closing run. 5 GC heaps. 17,600
+    creatures, quiet surface: C.23, THE SURFACE HAS TWO STATES)
   2026-12-05/06, queue24: pqm3 (pq + queue22's three changes) and what
   is built on it, same load (C.22)
   q23-base-1                  1.899   8.78     9.91    161    24.4   49.9    137
