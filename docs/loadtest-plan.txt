@@ -485,10 +485,10 @@ measured window.
                       PR's own commit). Started on the user's word.
                       New client and script, and other characters
                       in the database than in 107-123 (C.23)
-  152  7th 19:48      q27-base-1                abm2     dungeons  running
+  152  7th 19:48      q27-base-1                abm2     dungeons  done
                       152: the new baseline after the four PRs
                       were merged (C.24), on the user's word.
-                      With a heap dump. End about 21:05.
+                      With a heap dump. Ended 21:03. It counts.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -5693,7 +5693,80 @@ C.24 queue27: the new baseline with the four PRs merged (7 December;
      20 dungeons 285 s after ready, 25 minutes of warm-up, a 45
      minute window, then the CPU trace (60 s), the allocation
      trace (30 s), forcegc2 and a heap dump with its census.
-     RUN 152 (q27-base-1) begun 19:48:10, ready after 19 s.
+     RUN 152 (q27-base-1) begun 19:48:10, ready after 19 s
+     (PlayerManager 9.1 s), window 20:13:28-20:58:28, ended 21:02:56.
+     IT COUNTS: outside load clean (0.22 cores, 1,948 MiB at most;
+     probe 61.0 ms); the database answered to the end (4,500 saves in
+     the window, the last at 21:02:06); 500 of 500 clients, no error
+     line; no far landblock; spell rows 31,068,696 and the same sum,
+     and every character's book has the hash it had before queue26
+     (4,008 characters). Server: 12 errors of the usual kinds, one of
+     them the console serverstatus exception at 20:38:28
+     (AdminStatCommands.cs:95, bugs-command.txt X.14: that status
+     line is lost); 52,811 CurCell=null warnings.
+     - THE SURFACE WAS BUSY (C.23): 25 outdoor landblocks active at
+       five of the window's six status lines and 72 at one, 0-168
+       dormant, 711 Marae Plateau lines, 85 outdoor landblocks named.
+       18,096 creatures on average. Master's 146 (busy) had 18,096
+       too, so 146 is its pair. 43,658 kills (146: 44,012).
+     - THE GC: 6 heaps for the first 34 minutes (535 collections),
+       then 5 (199).
+     - A COUNTER TO DISTRUST: dotnet.gc.heap.total_allocated reads 0
+       from 20:47:18 to 20:56:25 (110 of 539 samples). The heap count
+       went from 6 to 5 at 20:47:20 (the trace's first collection on
+       5 heaps), and 9 minutes is what a sixth of the total takes to
+       allocate again. So the runtime's total fell by one heap's
+       share and the counter shows no rise until that is passed. The
+       server ran as before (CPU, collections). The mean of the other
+       samples is 106.4 MB/s (q26alloc.py leaves the zeros out); the
+       30 s trace after the window has 110.5.
+     AGAINST THE OLD MASTER (abm, c5a9ad07e): 146 is the pair (busy,
+     the same creatures); 151 was quiet with 17,440.
+                               146      152      change   151
+       cores                   1.796    1.779    -0.9%    1.741
+       world update, ms        7.634    7.586    -0.6%    7.322
+         physics tick          2.223    2.411    +8.5%    2.156
+         multi-threaded work   3.833    3.650    -4.8%    3.717
+         single-threaded work  1.573    1.512    -3.9%    1.443
+       Monster_Tick, ms        10.105   9.395    -7.0%    9.868
+       allocation, MB/s        163.3    106.4    -34.8%   159.1
+       collections             1,108    766      -30.9%   1,295
+       pause each, ms          46.2     56.3     +22%     47.4
+       pause in all, s         51.2     43.2     -16%     61.3
+       longest update, ms      119      155               115
+       peak RSS, MiB           8,198    7,525    -673     7,814
+       dump after forcegc2, MB 5,184    4,799    -385     5,232
+       "MB used" after it      8,369    7,854    -515     7,982
+     Heap in use after a full collection (livegen2.py): 4.35-4.58 GB
+     in four of 152's nine readings, against 4.86 in 146 and 4.69 in
+     151. The other five read 6.64-6.87: taken as readings before a
+     background collection has swept (not checked; 147-149 and 151
+     have one or two such readings each).
+     - WHAT THE FOUR GIVE TOGETHER: a third less allocation, 31%
+       fewer collections, 16% less pause, 0.4 GB less live heap and
+       0.7 GB less RSS. Cores and the world update are level (-0.9%
+       and -0.6%, one run). In the dump: offline characters' biotas
+       41.7 MB (312.7 in 151), online characters' spell books 14.0
+       (38.7), Dictionary<int, float> entries 8.5 (267.9), Sphere
+       20.6 (72.6), Position 112.0 (141.1).
+     - THE MERGED CODE IS THE TESTED CODE: each PR's files in
+       ab-master2 are those of its ab-pr458x branch (no line
+       differs).
+     - NOT EXPLAINED: the physics tick is 0.19 ms (8.5%) over 146's
+       and above all 13 comparable runs of queue26 (2.08-2.28),
+       while the multi-threaded work is 0.18 under. The physics that
+       the server times inside it is not more (the thread time of
+       WorldObject's and Player's UpdateObjectPhysics: 1.85 ms a
+       tick against 1.91). One run.
+     - THE PAUSES ARE FEWER AND LONGER: a gen0 pause 49.6 ms (41.0
+       in 146), a gen1 pause 96.2 (68.4), the longest 116 (90), and
+       the longest update 155 ms (119). #4583's two runs had 133 and
+       136. By the user's rule for GC work (the worst pause and the
+       worst tick) the worst ones got longer. Why, and what is left
+       to take in the allocation, the memory and the CPU: D.22.
+     DISK: deleted cpu.nettrace.etlx and alloc.nettrace.etlx of 152
+     and alloc.nettrace.etlx of 151 (made again for a longer
+     report); 1.9 GB free.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -6707,6 +6780,205 @@ D.21 The physics allocations that still lead, and the first cut (2
      missed in this dump. 58,103,731 objects and 4,246 MiB, the 4.45
      GB above, stand.
 
+D.22 After the four PRs: what is left in the pauses, the allocation,
+     the memory and the CPU (run 152, C.24; 7 December)
+     FILES: alloc-report.txt in the run folder (30 s, 110.5 MB/s),
+     cpu-summary.txt in the export folder (60 s), typestat- and
+     census-q27-base-1.txt beside the dump (4,799 MB, 68.9 million
+     objects, 243,486 world objects). New: tools/gencensus <dump>
+     gives a dump's bytes by type in each GC generation, and with
+     OWNERS=n who refers to gen1's objects (8 s and 86 s).
+     1. THE PAUSES: WHAT SURVIVES A COLLECTION DID NOT GET LESS AS
+        THE GARBAGE DID (traceanalyzer GC=1 on gcwin.nettrace, 43.7
+        to 43.9 minutes of each window).
+                                    146        151        152
+          out of gen0, MB/s         15.4       15.3       13.5
+          out of gen1 (to gen2)     7.8        7.9        6.5
+          gen0 collections          865        985        628
+            MB promoted each        37.9       32.7       48.0
+            pause, ms               41.0       42.2       49.6
+          gen1 collections          207        271        107
+            MB promoted each        99.3       77.0       160.0
+            pause, ms               68.4       66.2       96.2
+            the longest             90         84         116
+        Allocation fell by a third and the survivors by an eighth.
+        A gen0 pause of 152 is 17 ms of marking from old objects
+        (cards) and 31 ms of moving 48 MB of survivors. So the
+        collections are fewer and each has more to move, and the
+        lever for the pauses is now the survivors.
+        WHAT SURVIVES (gencensus on the dump: gen1 holds 85.6 MB and
+        1.30 million objects that came through a gen0 collection).
+        One dump, one moment of the cycle: a first reading.
+        a. New world objects, about a quarter of the bytes. 5,753
+           biotas: 2,414 spell projectiles, 625 creatures, 531
+           corpses and about 2,180 loot items. Each has its biota
+           with six property tables, an EnchantmentManager and two
+           position tables, and with physics a PhysicsObj and its
+           parts: 61,250 PhysicsPart for 3,664 PhysicsObj, 16.7
+           each, and a Position for each part.
+        b. 100,611 LinkedListNode<WorldObject> (4.8 MB, one in 13
+           of gen1's objects).
+           Landblock.InsertWorldObjectIntoSortedHeartbeatList makes
+           a node for every heartbeat of every object
+           (Landblock.cs:694; 0.64% of the allocation). The creature
+           tick list reuses its node since #4577.
+        c. 19,350 each of Motion, InterpretedMotionState and
+           MoveToParameters (3.4 MB): a creature's
+           CurrentMotionState is a new one for every motion.
+        d. Target tracking, about 3 MB: 12,257 TargetInfo with two
+           Positions each, and 8,955 LastSentPosition.
+        e. Packets kept until the client acknowledges them, about
+           5 MB: 8,836 ServerPacket, 24,852 fragments and their
+           bytes.
+        f. 30,373 ShadowObj. P.4 leaves the shadows alone when the
+           cells do not change; it gained no tick time (C.14) and
+           was not judged on survivors.
+        g. ObjectMaint's snapshots (#4573): 2,617 PhysicsObj[] and
+           3,380 uint[], made again after each change.
+        CANDIDATES for the pauses:
+        - The heartbeat list reuses its node, as the creature tick
+          list does. NOT BUILT. Local to Landblock.cs.
+        - Parts made once (D.20 j, pq-parts, BUILT, rigs identical):
+          a new object with the human setup allocates 6,232 B where
+          it allocated 11,456, and half of (a)'s PhysicsParts and
+          their Positions are not made.
+        - A lighter spell projectile. NOT LOOKED AT. 42% of the new
+          world objects in gen1 are projectiles, each a whole
+          WorldObject that lives for seconds, and
+          LaunchSpellProjectiles is 3.7% of the allocated bytes.
+          What a projectile reads of its biota and managers is not
+          traced.
+        - Target tracking that writes into the TargetInfo and the
+          Positions it has (3.4% of the allocation, 2d). NOT LOOKED
+          AT: who keeps them.
+        - The weenie's property tables shared (D.20 b) take the six
+          tables out of every new object. Not built; a large change.
+     2. THE ALLOCATION, 110.5 MB/s in the trace. By where
+        (inclusive): Monster_Tick 50.5% (Creature.Movement 27.1, of
+        it PhysicsObj.update_object 23.7 and enter_cell_server 10.8;
+        Attack 7.2; FindNextTarget 6.7), saves 8.6, the
+        single-threaded work 8.4, sending 5.6, corpses and their
+        loot 4.7, generators' spawns 3.4. The sites, % of the bytes:
+        a. A monster's position update, 8.0 (first frame
+           Creature.Movement): byte arrays 3.43, PositionPack 1.49,
+           MemoryStream 0.85, the message 0.67, BinaryWriter 0.57,
+           Origin 0.54, GameMessage[] 0.45.
+           GameMessageUpdatePosition builds a PositionPack ("todo:
+           avoid create intermediate object" in the code) with an
+           Origin and four 2-byte sequence arrays. NOT BUILT.
+           PositionPack is a public field of the message (mods).
+        b. GetVisibleObjects and enter_cell_server, about 9:
+           PhysicsObj[] 4.21, the set's entries 2.49 and buckets
+           0.76 (Distinct's), CylSphere 1.88. BUILT: pq-vis and
+           pq-vis2 (D.21; rigs identical; run 120 measured the
+           first two cuts at 7.1 MB/s).
+        c. Saves, 8.6 (SaveBiota, inclusive; DoSaveBiota 5.5 as a
+           first frame, LoadPopulatedCollections 1.9). pq-rows (D.20
+           c) takes the tracked spell rows' part: by its rig an
+           unchanged character's save allocates 0.13 MB where it
+           allocates 1.84. With cache time 0 a non-player save reads
+           the biota first: the setting, not a finding.
+        d. Target tracking, 3.4: SendVoyeurUpdate (Position 1.19,
+           TargetInfo 0.72), CheckAndUpdateVoyeur (0.71, 0.45),
+           HandleUpdateTarget (Position 0.34).
+        e. SelectTargetingTactic, 2.4: EnumHelper.GetFlags builds
+           the flag list with LINQ and boxing for every target
+           search (EnumHelper.cs:17). NOT BUILT. A replacement has
+           to give the same list: index 0 is None and the pick is
+           from index 1 on.
+        f. ShadowObj, 2.28 (P.4, built: cand-p4).
+        g. MoveToManager.HandleMoveToPosition, 2.05: a new
+           MovementParameters for every call (MoveToManager.cs:416).
+           NOT CHECKED: whether a callee keeps it.
+        h. None built, each about 2: boxed dictionary enumerators
+           and LINQ over an object's inventory (Inventory_Tick,
+           Container.Heartbeat, GetEquippedWeapon); the emote
+           lookups' closures and iterators (Func<PropertiesEmote,
+           bool> alone 1.30); LandblockManager's sort and
+           partitioner arrays and a boxed enumerator, every tick;
+           track_object_collision 1.8; find_cell_list 1.8.
+        FOR READING IT: a first frame moves between builds (C.22),
+        and every share here is of one 30 s trace.
+     3. THE MEMORY: 4,799 MB in the dump (5,232 in 151), by groups
+        of types, MB:
+          physics                               1,227
+          biota and weenie models and their
+            property tables                       878
+          Entity Framework tracking and the
+            shard rows under it                   733
+          int, uint, object and other arrays      564
+          world objects and their managers        360
+          dat files                               309
+          other collections                       157   (416 in 151)
+          the GUID recycle queue                  134   (D.20 i)
+          network 126, boxed numbers 126, strings 59, the rest 125
+        a. THE TRACKED SPELL ROWS OF ONLINE CHARACTERS ARE NOW THE
+           LARGEST BLOCK THAT CODE CAN TAKE OUT (D.20 c): 2,318,054
+           tracked entries, 1,831,087 of them spell rows, each with
+           two snapshots and boxed keys. pq-rows is built on the
+           older base; run 111's dump had 0.68 GB less with it for
+           500 characters. It changes BiotaUpdater and
+           ShardDatabase, as #4586 did: it has to be made again on
+           master and its rig run again. Its NOT CHECKED list
+           stands.
+        b. Parts made once and one Setup for each id (D.20 j, both
+           built): 2,689,494 PhysicsPart (194 MB), half of them a
+           Setup's unused copies. About 100 and 40 MB.
+        c. Position tables (MEM-3, built on pn, C.15): 486,972
+           Dictionary<PositionType, Position>, two for each world
+           object, 39 MB and their arrays.
+        d. Held items' biotas, 386 MB for 169,732 (D.20 b). 71% of
+           those items lie in corpses that these clients never open.
+        e. NOT CODE: the heap is 6.5-7.1 GB for 4.4-4.6 in use.
+     4. THE CPU. The trace's shape is nearly the old master's
+        (Monster_Tick 60.4% of the tick's samples against 63.5 in
+        151). With C.12's caution, that a share of samples is not a
+        share of time:
+        a. NO LOCK WAIT IS LEFT TO TAKE. ReaderWriterLockSlim's
+           WaitOnEvent is 2.5% of the tick's samples and no caller
+           has more than 0.6 (enter_cell_server). Monitor.Enter
+           under GetSequence is 14.2: where threads are stopped, not
+           a wait (NM.4, C.12).
+        b. THE PHYSICS TICK WALKS EVERY OBJECT (perf-physics.txt R.1,
+           open, never run under load; the TODO of 2019 in
+           WorldObject.UpdateObjectPhysics says the same).
+           Landblock.TickPhysics calls UpdateObjectPhysics on all
+           69,716 objects on landblocks 60 times a second; 30,996
+           of them are corpses. Of the process's samples in managed
+           code (84,993 in 60 s) 11.3% have that loop as their leaf
+           and 10.2% are in the updates it reaches. The server's
+           timers: the physics tick takes 2.41 ms of wall time for
+           1.85 ms of thread time in the updates, on 4 world
+           threads (C.16 noted its narrow width). R.1's benchmark
+           has 25 ns an object at 100,000 objects, which would be
+           1.7 ms of thread time a tick here. NOT MEASURED in the
+           server: first a count (objects walked against objects
+           updated, a tick), then R.1's list of the objects that
+           can need an update. That is a coupling change, and R.V
+           found R.1's wake-up list incomplete.
+        c. THREAD-POOL WORKERS WAITING FOR THE NEXT PARALLEL LOOP:
+           12.8% of the managed samples have
+           LowLevelLifoSemaphore.Wait or WaitForSignal as their leaf
+           (three Parallel.ForEach a tick, 180 a second). NOT KNOWN
+           how much of it is CPU. A run with the environment
+           variable DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0
+           would say: a runtime setting, not code, and no build.
+        d. Outside the tick: sending 7.1% of the managed samples,
+           saves 4.3 (with the database driver's reads).
+     WHAT TO DO NEXT, by what is known:
+     - Ready to become PRs (built, rigs identical; each needs its
+       branch from master and a fresh A/B): pq-vis with pq-vis2
+       (about 9% of the allocation); pq-parts with pq-setup
+       (smaller new objects, about 140 MB).
+     - To build: the heartbeat list's node; pq-rows again on master
+       (0.68 GB at 500 online characters, and the saves'
+       allocation); SelectTargetingTactic; the position update's
+       intermediate objects.
+     - To measure before building: the physics tick's walk (4b),
+       the spell projectile (1), target tracking (2d), the thread
+       pool's waiting (4c).
+     - Not a candidate any more: lock waits (4a).
+
 
 ================================================================================
 SECTION E - RESULTS LOG (newest first)
@@ -6721,6 +6993,11 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-12-07, queue27: master a3e62c01f, the four PRs merged; the
+  load and the client of queue26 (C.24, D.22)
+  q27-base-1                  1.779   7.59     9.40    106    17.0   56.3    155
+    (q27-base-1: 6 GC heaps for 34 minutes, then 5. 18,100
+    creatures, busy surface. Heap dump. Its pair is prab-m-4)
   2026-12-06/07, queue26: master c5a9ad07e against PRs #4583-#4586,
   one at a time. 500 clients, 20% dungeons, 4 world threads, the new
   client with the mana charge (C.23). Not comparable with queue24
