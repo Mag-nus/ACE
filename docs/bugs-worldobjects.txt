@@ -297,6 +297,70 @@ W.17 Appraising a creature adds a Deception skill to it   [VERIFIED by reading]
      Skills. Not checked: whether Deception is usable untrained (needs the
      portal dat).
 
+W.18 A played motion leaves the object on run turns
+     [VERIFIED by reading ACE and the 2013 client, 2026-12-08. Not measured,
+     not seen in game.]
+     WorldObject.cs:948 and :955 (ExecuteMotion)
+         rawState.CurrentHoldKey = HoldKey.Run;
+         ...
+         motionInterp.RawState = rawState;
+     ExecuteMotion replaces the motion interpreter's raw state, and the new
+     one always holds Run. Nothing reads the key while the motion is played
+     (the new state's three commands are 0). It stays for later:
+     MotionInterp.adjust_motion (MotionInterp.cs:423-427) takes
+     RawState.CurrentHoldKey when a command comes with HoldKey.Invalid, and
+     Run multiplies a turn's speed by RunTurnFactor, 1.5 (:547). Nothing
+     else reads the key.
+     WHAT COMES WITH Invalid: the first turn of a move-to and every turn of
+     a turn-to. MoveToManager.BeginTurnToHeading (MoveToManager.cs:553)
+     passes MovementParams.HoldKeyToApply, which only BeginMoveForward sets
+     (:394). No creature passes a key: Monster_Navigation.cs:102-106 and
+     :495, Pet.cs:250, Creature_Navigation.cs:357.
+     WHO CALLS ExecuteMotion: every stance change (Creature_Combat.cs:116,
+     172, 197, 224: a monster that wakes up, and players), emote motions,
+     death, chests.
+     THE CLIENT (acclient-AI-RE, 2013-09 11.4186) runs the same code on its
+     own copy of the creature, and there the key is None:
+     - RawMotionState's constructor sets current_holdkey to 1, None
+       (0x51E7F0; in the binary: mov [eax+0xc],0x1).
+     - A move-to or turn-to from the server carries no hold key
+       (MovementParameters::UnPackNet, 0x52AC50), and the constructor
+       leaves hold_key_to_apply at 0, Invalid (0x524380).
+       BeginTurnToHeading (0x529B90), _DoMotion (0x529010) and
+       adjust_motion (0x528010) then do what ACE's do.
+     - Only set_hold_run (0x528B70) and SetHoldKey (0x528BB0) change the
+       key. The command interpreter calls the first for the local player.
+       DoMotion calls the second, and a movement from the server does not
+       go through DoMotion.
+     FAILURE: once a creature has played a motion (a monster: from its
+     first wake-up), the server turns it 1.5 times as fast as every client
+     does, in the first turn of each move and in each turn-to. The server
+     is through the turn in two thirds of the client's time, and moves on
+     or attacks while the client still turns.
+     FIX (bDekaru/ClassicACE 86c8afae7, 2026-12-08): keep the key.
+         rawState.CurrentHoldKey = motionInterp.RawState.CurrentHoldKey;
+     A creature's key then stays None, as on the client.
+     PLAYERS get the same line on a stance change. Only PK-type players
+     are simulated (FastTick, Player_Tick.cs:156), in CreateTurnToChain2
+     and CreateMoveToChain2 (Player_Move2.cs:64 and :107, no key passed):
+     - client_movement_formula false, the default: every MoveToState
+       copies the client's key into the raw state (Player_Tick.cs:277).
+       With the fix the key is the client's last one. Today it is Run
+       after a stance change, whatever the client has. Better for a
+       walking player; the same for a running one that has moved. A
+       player that has sent no MoveToState yet has None, as it has today
+       before its first stance change.
+     - client_movement_formula true: nothing else can set Run (G.12 in
+       bugs-physics.txt), so with the fix the key is None for good, and a
+       running player's turns are simulated at two thirds of their speed.
+       Today the stance change sets Run, by accident. Fix G.12 with it,
+       or leave players as they are:
+           this is Player ? HoldKey.Run : motionInterp.RawState.CurrentHoldKey
+     ALSO CHANGES: a monster's first turn takes 1.5 times as long on the
+     server as today, so it sets off, or shoots, that much later.
+     NOT CHECKED: the 2015 client (its list of differences from 2013 names
+     none of these functions); what retail's server did.
+
 
 SECTION D - INVESTIGATED, NOT A BUG
 ================================================================================

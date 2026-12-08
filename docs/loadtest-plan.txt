@@ -6344,6 +6344,59 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
      Nothing is queued behind it.
      DISK: deleted 159's two .etlx files; 0.9 GB free.
 
+     PR PREPARATION, 8 December 07:10-08:10, on the user's branches
+     (master a3e62c01f; PR-*.md in the repo root, not in git). NO
+     LOAD-TEST RUN: the numbers in the three PR docs are the
+     night's, one run of each change. A fresh A/B of any of them
+     waits for the user's word.
+     - spell-rows (run 154's change). The code is q28-rows plus ONE
+       FIX: a spell that comes back after a delete that failed
+       twice threw InvalidOperationException in the measured code
+       (the new unit test SpellBackAfterAFailedSave_KeepsItsRow
+       fails on it). UpdateSpellBook now finds the entry that is
+       still tracked as Deleted and marks it Modified. 8 unit
+       tests. A database rig (/home/user/ace-lt/tools/spellrig:
+       saves through both ShardDatabase classes, two forced failed
+       saves): 24 of 24 on the PR build srpr, 23 of 24 on abm2
+       (master loses the row in that same case). Three in-game
+       passes on srpr are clean. The detach scan after a save is
+       0.06% of the managed samples.
+     - thread-pool (run 158's setting), as a
+       RuntimeHostConfigurationOption in ACE.Server.csproj and not
+       the environment variable of the run. Build tppr:
+       ACE.Server.dll is byte for byte abm2's, and its
+       runtimeconfig.json has the property. scripts/spintrace.sh
+       (one client, a 30 s CPU trace): LowLevelLifoSemaphore.Wait
+       itself is 4.80% of 11,315 managed samples on abm2, and not
+       in the report with the environment variable (10,970) or on
+       tppr (10,220). The names, the default of 70 (doubled on
+       Unix) and the hexadecimal environment variable were re-read
+       in dotnet/runtime release/10.0.
+     - visible-lists (run 159's change, q28-vis as measured; open
+       upstream as #4587). New ObjectMaintVisibleObjectsTests: 3
+       tests against the LINQ that was replaced, and each fails
+       with a Clear() removed. The rig again at 08:02, abm2
+       against q28v: identical files with players and without;
+       701 -> 187 and 617 -> 146 bytes a move; 8.2 and 7.8 us a
+       move against 8.3 and 8.1 (no gain in time).
+       FOUND WHILE RE-READING IT:
+       . ObjectMaint's rwLock is static, one for all objects, and
+         GetVisibleObjectsValuesExcept does its set work under the
+         read lock (before: only the copy). Not measured on its
+         own.
+       . GetVisibleObjects(EnvCell) with all it calls is about
+         1,550-1,580 managed samples in the 60 s traces of 153,
+         157 and 158, and 2,040 in 159 (2.00% in 155). The method
+         costs more CPU than before; enter_cell_server with all it
+         calls is flat (3,160-3,280 against 3,170). The cause is
+         not established.
+       . The login-placement errors ("DoPlayerEnterWorld: failed
+         to spawn") number 0, 8, 3, 7, 2, 1 and 6 in runs 153 to
+         159: they do not go with the build.
+     ACE.Server.Tests pass 57 of 57 on the visible-lists branch (54
+     without its 3 new tests). The 4 failures that CLAUDE.md lists
+     did not occur. Not looked into.
+
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
      cores: world update 25.1 ms against a 16.7 ms budget. (S.1)

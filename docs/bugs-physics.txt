@@ -582,6 +582,13 @@ G.12 SetHoldKey has no HoldKey.Run case
      the per-command adjust_motion path (lines 423-427) still works, so the
      next command without an explicit hold key reverts to walk - the classic
      "character randomly stops running" symptom.
+     THE CLIENT HAS BOTH CASES (checked 2026-12-08, acclient-AI-RE, 2013-09
+     11.4186, CMotionInterp::SetHoldKey at 0x528BB0): key None clears a Run,
+     key Run sets it when the key is not Run, and each then calls
+     apply_current_movement. The symptom above is not verified.
+     TODAY SOMETHING ELSE SETS Run: ExecuteMotion, on every stance change
+     (W.18 in bugs-worldobjects.txt). A fix of W.18 takes that away, so
+     with client_movement_formula on, this case is then the only way.
 
 G.13 AFrame.Equals compares a value against itself
      Animation/AFrame.cs:231-234
