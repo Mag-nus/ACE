@@ -504,7 +504,10 @@ measured window.
                       (C.25, RUN 157)
   158  8th 04:24      q28-spin-1                abm2     dungeons  done
                       158 ran with 8 and 7 GC heaps, as 157 did
-  159  8th 05:42      q28-vis-1-r               q28v     dungeons  running
+  159  8th 05:42      q28-vis-1-r               q28v     dungeons  done
+                      159 is sound and did not spread. 8 and 7 GC
+                      heaps, as 157 and 158: its GC numbers
+                      compare with 158's (C.25, RUN 159)
                       153-158: the first runs with 1,000 clients,
                       one run for each idea (C.25), started 21:43
                       on the user's word. About 83 min each (the
@@ -6260,6 +6263,86 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
      With 8 and 7 heaps master pauses 37.6 s in 45 minutes, with
      6 heaps 49.6 s: a note for when GC settings have their turn.
      DISK: deleted 158's two .etlx files; 1.1 GB free.
+     RUN 159 (q28-vis-1-r, q28v: the rerun of 155) begun 05:42:50,
+     ready after 21 s, logins 05:43:11-05:51:30, /loadtest on at
+     05:52:05, window 06:13:10-06:58:10, ended 07:00:34. No dump.
+     THE RUN IS SOUND: 1,000 of 1,000 clients to the end, no error
+     line; 8,991 saves in the window and the last at 07:00:32;
+     spell rows 31,068,696 and the same sum; probe 60.3 ms;
+     nothing else ran (client process 0.352 cores); 11 server
+     errors of the usual kinds (6 of them login placements), all
+     before 05:53; no /serverstatus failure.
+     THE LOAD DID NOT SPREAD: 2 far landblocks in the ten minutes
+     from 06:10 and none after. 17,948 creatures (17,257-18,357),
+     417-418 dungeons and 43-116 outdoor landblocks active, 23-165
+     dormant, a busy surface (1,644 Marae lines): the load of 157
+     and 158.
+     GC HEAPS: 8 to 06:40:5x, then 7, as in 157 and 158. So its GC
+     numbers compare with 158's (master; the heap count fell 2
+     minutes later in its window), not with 153's. The allocation
+     counter read 0 for 76 samples (06:41:00-06:47:15), left out
+     as in 157 and 158.
+     THE WINDOW:
+                                  153       158       159
+       build                     abm2      abm2      q28v
+       workers spin               yes        no       yes
+       GC heaps                     6      8, 7      8, 7
+       creatures               17,541    17,587    17,948
+       cores                    2.090     1.942     2.090
+         a creature, ucores     119.2     110.4     116.4
+       world update, ms          8.39      8.23      8.38
+         physics tick            2.58      2.47      2.59
+         multi-threaded          3.89      3.83      3.80
+         single-threaded         1.90      1.92      1.97
+       Monster_Tick, ms         10.02      9.63      9.69
+       allocation, MB/s         131.5     130.3     119.2
+         a creature, kB/s        7.50      7.41      6.64
+       collections                892       697       641
+       pause each, ms            55.6      53.9      56.1
+       pause in all, s           49.6      37.6      36.0
+       worst 5 s of pauses, ms    236       201       191
+       longest update, ms         144       156       171
+       peak RSS, MiB           10,032    10,293    10,188
+     ALLOCATION IS 8.5% UNDER MASTER'S in a clean window: 119.2
+     against 130.3 MB/s in 158 (9.4% under 153's 131.5), and 10-
+     11% less for each creature. The allocation trace (30 s from
+     06:59:18) says the same, in % of the allocated bytes:
+                                    153     158     155     159
+       trace, MB/s                141.7   138.3   128.4   125.4
+       enter_cell_server and
+         all it calls             10.45   10.69    4.48    4.54
+       GetVisibleObjects itself    4.23    4.31    1.71    1.65
+       PhysicsObj[]                5.17    5.28    2.71    2.64
+       Entry[PhysicsObj][]         2.45    2.47   <0.73   <0.79
+     Under enter_cell_server 14.8 -> 5.7 MB/s, 9.1 MB/s less.
+     155's trace is confirmed.
+     THE GC GAINS ONLY IN ITS COUNT. Against 158: 8.0% fewer
+     collections (641 against 697), each a little longer (56.1
+     against 53.9 ms; a gen0 promotes 65.8 MB against 60.8), 36.0
+     s of pause against 37.6 (-4%). Out of gen0 15.3 against 15.6
+     MB/s, on to gen2 7.4 against 7.5: the lists that are no
+     longer allocated were garbage before the next collection, so
+     the same bytes are promoted in fewer collections.
+     NO CPU GAIN: 2.090 cores, as 153 (6 heaps), and 2.074 in 157
+     (the same heap counts, another build; 158 does not spin and
+     is no CPU reference). World update 8.38 ms against 8.39. In
+     the 60 s trace enter_cell_server and all it calls is 3.14%
+     of the managed samples (153 3.16%, 157 3.24%) and
+     GetVisibleObjects 2.02% (1.58%, 1.59%).
+     THE LONGEST UPDATE is 171 ms here and was 167 in 155, against
+     139-156 in the night's four other runs without a long
+     collection. The number is one maximum for the whole window
+     and cannot be put beside a collection. Two runs: NOT SHOWN
+     to be the change, and to be watched in a thorough test.
+     GC, for the record: 526 gen0, each promoting 65.8 MB, pause
+     48.9 ms (68.5 at most); 91 gen1, 64.2 MB and 215.3 MB on to
+     gen2, pause 97.8 ms (125.7 at most); 7 background gen2.
+     Least MemAvailable 2,876 MiB, heap in use after full GCs
+     6.0-6.2 GB, gen2 8.46-8.66 GB.
+     QUEUE29 ENDED 07:01:42: every character's spell book is the
+     same after queue29 as before queue26 (4,008 characters).
+     Nothing is queued behind it.
+     DISK: deleted 159's two .etlx files; 0.9 GB free.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -7497,6 +7580,7 @@ lb       = loaded landblocks, window average (surface only)
   q28-parts-1                 2.061   8.31     9.95    129    19.4   56.9   2800
   q28-small-1                 2.074   8.37     9.48    126    15.2   53.2    155
   q28-spin-1                  1.942   8.23     9.63    130    15.5   53.9    156
+  q28-vis-1-r                 2.090   8.38     9.69    119    14.2   56.1    171
     (q28-rows-1: spell rows not tracked. 17,200 creatures, quiet
     surface. Peak RSS 7,748 MiB against 10,032. Heap dump)
     (q28-vis-1 is NOT COMPARABLE: its load spread over the
@@ -7511,6 +7595,9 @@ lb       = loaded landblocks, window average (surface only)
     (q28-spin-1: master with the thread pool's workers not
     spinning, a runtime setting. 17,600 creatures, busy surface.
     8 and 7 GC heaps, as q28-small-1)
+    (q28-vis-1-r: the rerun of q28-vis-1, the visible lists
+    reused. 17,900 creatures, busy surface, no spread. 8 and 7
+    GC heaps: it compares with q28-spin-1, but for the cores)
   2026-12-07, queue27: master a3e62c01f, the four PRs merged; the
   load and the client of queue26 (C.24, D.22)
   q27-base-1                  1.779   7.59     9.40    106    17.0   56.3    155
