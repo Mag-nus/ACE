@@ -485,6 +485,10 @@ measured window.
                       PR's own commit). Started on the user's word.
                       New client and script, and other characters
                       in the database than in 107-123 (C.23)
+  152  7th 19:48      q27-base-1                abm2     dungeons  running
+                      152: the new baseline after the four PRs
+                      were merged (C.24), on the user's word.
+                      With a heap dump. End about 21:05.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -5671,6 +5675,25 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
      - 124-131 and 136 stay held.
      RESULTS go to Section E, and into each PR's text as its fresh
      A/B.
+
+C.24 queue27: the new baseline with the four PRs merged (7 December;
+     started 19:48 on the user's word)
+     THE USER, 19:45 on the 7th: "ok all 4 are merged and now in
+     cluade1. Run a new baseline, profile/dump and tell me what our
+     next areas of opportunity are."
+     BUILD abm2: master a3e62c01f (c5a9ad07e, the four PRs as
+     0946bb40e, e917f1f7c, ba95ac3e5 and 9f1e2b0b9, and the build
+     info commit) with the three harness commits of abm on it
+     (scratch branch ab-master2 f91dfc8aa in /home/user/ace-nb;
+     the harness diff is the same as abm's). ACE.Server.dll
+     47435892, ACE.Database.dll 78ffb69a. Cache time 0. Claude1
+     01d245e58 has the same code as that master.
+     THE RUN (scripts/plan-q27.txt, scripts/queue27.sh): one, as
+     queue26's master runs with a dump: 500 clients, /loadtest on
+     20 dungeons 285 s after ready, 25 minutes of warm-up, a 45
+     minute window, then the CPU trace (60 s), the allocation
+     trace (30 s), forcegc2 and a heap dump with its census.
+     RUN 152 (q27-base-1) begun 19:48:10, ready after 19 s.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
