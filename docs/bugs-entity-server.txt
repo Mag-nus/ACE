@@ -82,8 +82,8 @@ E.0d [HIGH] ActionQueue has no exception isolation
      skips ticking every REMAINING landblock in that same group for that cycle,
      not just the offending one.
 
-     This is the third instance of the exception-isolation defect; see
-     bugs-network.txt N.0a and bugs-managers.txt M.0a. Note E.8 below documents
+     This is the defect of bugs-managers.txt M.0a, seen from the queue.
+     Note E.8 below documents
      a worse variant in DelayManager, where the dequeued actions are lost
      entirely rather than merely skipped.
 

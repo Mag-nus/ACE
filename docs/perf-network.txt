@@ -443,8 +443,8 @@ NT.2 [HIGH] The receive loop allocates 527 B per datagram; a dedicated blocking
      Cache each client's SocketAddress on Session (EndPointC2S.Serialize()
      once), validate with SocketAddress.Equals, and build an IPEndPoint only on
      the LoginRequest / ConnectResponse paths. This also removes the recursion
-     and the Task.Run hop, and gives the N.0a containment point
-     (bugs-network.txt). Shutdown: Close() makes the blocking call throw
+     and the Task.Run hop, and keeps the catch that #4571 put around
+     ProcessPacket. Shutdown: Close() makes the blocking call throw
      ObjectDisposedException or SocketException; exit the loop on those.
      COMPATIBILITY: NetworkManager.ProcessPacket(ConnectionListener,
      ClientPacket, IPEndPoint) is public; add a SocketAddress overload and keep

@@ -14,30 +14,6 @@ VERIFICATION
 SECTION 0 - FINDINGS FROM THE INITIAL SWEEP (folded in; all VERIFIED DIRECTLY)
 ================================================================================
 
-N.0a [HIGH] A single malformed packet can crash the entire server
-     ConnectionListener.cs:123
-
-     The async UDP receive callback OnDataReceive catches ONLY SocketException.
-     Everything downstream of NetworkManager.ProcessPacket(...) at line 119 runs
-     unguarded on that thread - including synchronous calls such as
-     AuthenticationHandler.HandleLoginRequest.
-
-     There is no safety net anywhere else. The application's only global handler
-     is AppDomain.CurrentDomain.UnhandledException (Program.cs:53, body at
-     353-357), which just calls log.LogError - it cannot prevent process
-     termination. A repo-wide grep found NO TaskScheduler.UnobservedTaskException
-     handler at all.
-
-     FAILURE: any unhandled exception thrown while processing inbound UDP - a
-     bad payload, a DB hiccup - terminates the whole game server
-     for every connected player. Because the input is unauthenticated remote
-     data, this is a genuine remote denial-of-service vector.
-
-     FIX: wrap the ProcessPacket call in a try/catch that logs and drops the
-     packet. See also the same defect at the two other tick boundaries -
-     bugs-managers.txt M.0a and bugs-entity-server.txt E.0d.
-
-
 N.0c [MEDIUM] TailSize miscalculated for exact multiples of 448 bytes
      MessageFragment.cs:38
 
@@ -103,9 +79,11 @@ N.0f [WITHDRAWN] A suspected handshake-window race was later RESOLVED
      here so it is not re-raised. See Section D item I.3 below.
 
 THREAT NOTE: unlike most subsystems, this one processes UNAUTHENTICATED remote
-input. Several findings below are reachable before login. Combined with the
-missing exception isolation at ConnectionListener.cs:123, any unhandled throw
-here terminates the process.
+input. Several findings below are reachable before login. A throw on the
+receive thread is caught and the packet dropped (ConnectionListener.cs:120),
+and so is a throw in a message or game-action handler
+(InboundMessageManager.cs:104, :136). Work that a handler queues for later
+is not guarded: bugs-managers.txt M.0a.
 ================================================================================
 
 
@@ -130,6 +108,9 @@ N.2  Fragment reassembly buffers grow without bound - remote memory exhaustion
 
      FIX: cap entries per session, evict by age, and reject fragment sequences
      more than N ahead of the current one.
+     CHECKED 2026-12-09 on master a3e62c01f, by reading: still no cap
+     (NetworkSession.cs:552-578, :605). Not demonstrated with a client. It
+     needs a session, so a login request the server accepts.
 
 N.3  Turbine chat length encoding is wrong in two ways
      GameMessages/Messages/GameMessageTurbineChat.cs:98, :104
@@ -186,6 +167,11 @@ N.5  SessionState is validated at enqueue time but not at execution time
 
      FIX: re-check `messageHandlerInfo.Attribute.State == session.State` inside
      the delegate.
+     REACH (checked 2026-12-09): CharacterDelete takes the character from
+     session.Characters and compares the account name
+     (CharacterHandler.cs:292-298), so a client can do this only to a
+     character of its own account, and the deletion can be restored for
+     char_delete_time (1 hour). Nobody else's data is at risk.
 
 N.6  Unguarded ParentLink dereference in appraisal
      Structure/AppraiseInfo.cs:244, :259
@@ -335,18 +321,19 @@ I.9  AcknowledgeSequence trusts a client-supplied ack to purge cachedPackets,
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  2. N.2  Cap the fragment reassembly buffers. Remote memory exhaustion from a
+  1. N.2  Cap the fragment reassembly buffers. Remote memory exhaustion from a
           single socket, with no guard at all today.
-  3. N.8  Contract tracker null check - a stale contract id makes a character
+  2. N.8  Contract tracker null check - a stale contract id makes a character
           permanently unable to log in.
-  4. N.5  Re-validate SessionState at execution time - the delete-during-
-          enter-world window destroys player data.
-  5. N.3  Turbine chat length encoding - two bugs, both breaking any message
+  3. N.5  Re-validate SessionState at execution time - the delete-during-
+          enter-world window marks the sender's own character for
+          deletion.
+  4. N.3  Turbine chat length encoding - two bugs, both breaking any message
           over 255 characters.
-  6. N.4, N.6, N.7, N.10 - the appraisal/character-handler null and bounds
+  5. N.4, N.6, N.7, N.10 - the appraisal/character-handler null and bounds
           cluster. All are "one bad object silently kills a client-visible
           response".
-  7. N.11, N.9, N.12, N.13 as follow-up.
+  6. N.11, N.9, N.12, N.13 as follow-up.
 
 NOTE: N.2 and N.11 are the same class - unvalidated client-supplied
 counts used as allocation sizes or loop bounds. This is the same pattern that

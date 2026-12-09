@@ -134,10 +134,10 @@ Severity-ordered, not effort-ordered.
    `CharacterTransferCommands.cs` exists only on `combined` and
    `RetailCharacterImport`, and `RetailCharacterImport` already filters these.
    Letting any player restore any retail character is by design.
-2. **Exception isolation** at the three tick/receive boundaries —
-   `bugs-network.txt` N.0a, `bugs-managers.txt` M.0a, `bugs-entity-server.txt` E.0d.
-   Three independent audits converged on this. One malformed UDP packet from an
-   unauthenticated client terminates the process for everyone.
+2. **Exception isolation** in the world tick —
+   `bugs-managers.txt` M.0a, `bugs-entity-server.txt` E.0d. An exception in a queued
+   action, a database callback or an object's tick ends the process for everyone.
+   The UDP receive callback and the client-message handlers are guarded.
    *Caveat, since this is the most-cited recommendation here:* catching is not
    free. An exception thrown mid-action leaves game state partially mutated — a
    half-completed transfer, a half-applied teleport — and log-and-continue keeps
@@ -146,7 +146,7 @@ Severity-ordered, not effort-ordered.
    per-queued-action isolation contains damage far better than one try/catch
    around the whole tick, and the inbound-packet boundary should drop the packet
    rather than continue processing it.
-   *A fourth entry point was later found and verified:* `bugs-factories.txt` G.0 —
+   *One more entry point was later found and verified:* `bugs-factories.txt` G.0 —
    `CreateRandomLootObjects` has a `try/finally` whose `finally` body is entirely
    commented out and which has **no `catch`**, so any loot-generation throw escapes
    through `Creature_Death` into the landblock tick. That re-rates several loot
@@ -559,7 +559,8 @@ lists in `Landblock` — and the same principle applies elsewhere.
    does not carry the fixes that have landed upstream, so several defects resolved
    on `master` are still live there. This is the cheapest available win.
 2. Cherry-pick the `/restoreretailcharacter` property filter onto `combined`, then the
-   exception isolation — still four unguarded entry points, all re-verified present.
+   exception isolation — three unguarded entry points (M.0a, E.0d, G.0), re-checked
+   on master 2026-12-09.
 3. Spot-verify any finding before acting on it.
 4. Profile against `ServerPerformanceMonitor` before acting on any perf report.
 5. Consider a fourth physics pass. Both remaining gaps are named in

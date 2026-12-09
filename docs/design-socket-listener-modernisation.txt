@@ -73,14 +73,6 @@ D1. INBOUND PROCESSING IS SERIALISED PER PORT   [the structural problem]
     NO API CHANGE FIXES THIS. It needs multiple in-flight receives with
     independent buffers. (Also filed as perf-network.txt P.11.)
 
-D2. THE RECEIVE CALLBACK CATCHES ONLY SocketException
-    ConnectionListener.cs:123. Everything downstream of
-    NetworkManager.ProcessPacket runs unguarded, and the only global handler
-    (Program.cs:53) just logs before the CLR terminates the process. Any
-    unhandled non-socket exception while parsing UNAUTHENTICATED REMOTE INPUT
-    kills the server for everyone.
-    Filed as bugs-network.txt N.0a - the highest-severity network finding.
-
 D3. Listen() RECURSES INTO ITSELF FROM ITS OWN CATCH   [VERIFIED]
     ConnectionListener.cs:81-85:
 
@@ -358,7 +350,7 @@ NetworkSession need no changes.
                     continue;                    // do NOT recurse (D3)
                 }
 
-                // *** D2: the containment boundary. Nothing below may escape. ***
+                // *** The containment boundary. Nothing below may escape. ***
                 try
                 {
                     ProcessDatagram(buffer.AsSpan(0, dataSize),
@@ -367,7 +359,7 @@ NetworkSession need no changes.
                 catch (Exception ex)
                 {
                     // Drop the packet, keep the listener alive. This is the
-                    // whole point of the rewrite - see bugs-network.txt N.0a.
+                    // boundary the current listener has around ProcessPacket.
                     log.LogError(ex, "Unhandled exception processing inbound packet from {ReceivedAddress}; packet dropped.",
                                  receivedAddress);
                 }
@@ -443,10 +435,8 @@ b) NetworkManager.ProcessPacket(ConnectionListener, ClientPacket, IPEndPoint)
 0. OPTIONAL CHEAP WIN, independent of everything else: cherry-pick 2883541b
    (see D4 corroboration) to close D3 in ~10 lines. Needs a rebase. Worth doing
    even if the rewrite is deferred indefinitely.
-1. FIRST: the D2 containment fix, on its own, against the CURRENT code.
-   Wrapping ProcessPacket in try/catch is a few lines and closes a remote DoS.
-   Do NOT bundle it with the rewrite - it should be reviewable and shippable
-   independently, and it makes the rewrite debuggable.
+1. Keep the try/catch around ProcessPacket (ConnectionListener.cs:120) as
+   the containment boundary of the rewrite.
 2. Then the listener rewrite (M1 partial, M2, M3, M4) with the byte[] Unpack
    overload retained. This is the bulk of the win.
 3. Then decide on the ProcessPacket signature (section 5b) to complete M1.

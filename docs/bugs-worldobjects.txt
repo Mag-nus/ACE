@@ -104,6 +104,12 @@ W.3  Failed removals are still processed by the vendor (DUPLICATION)
      keeps the live object, and can re-buy the same item from the vendor.
 
      FIX: build a soldItems list of successfully removed items and pass that.
+     REACH (checked 2026-12-09): no way found to make both removals fail.
+     VerifySellItems takes each item from GetAllPossessions() in the same
+     call on the world thread, and the two removals fail only when the item
+     is in none of the main pack, a side pack or the equipped objects
+     (Container.cs:648-687, Creature_Equipment.cs:382). A missing guard, not
+     a known duplication.
 
 W.4  Partial-stack sells sell the entire stack (ITEM LOSS)
      Player_Commerce.cs:257-267, 201-207
@@ -514,7 +520,8 @@ SECTION E - SUGGESTED PRIORITY
 ================================================================================
   1. W.20, W.19 - logouts that never finish, and a logout finalized twice
           (with bugs-managers.txt M.18). Small guards.
-  2. W.3  Vendor duplication - the player keeps the item AND the money.
+  2. W.3  Vendor sale of an item that could not be removed - no known
+          trigger (see its REACH note).
   3. W.8  Corpse rare/PK protection bypass - trivially reachable by normal
           play, and it silently transfers other players' loot rights.
   4. W.2  House purchase - a player can lose a large pyreal sum with no

@@ -34,10 +34,16 @@ M.0a [HIGH] The main tick loop has no exception isolation
      carefully wraps command invocation in try/catch precisely because handlers
      throw. It is simply not applied where it matters most.
 
-     This is one of three instances of the same defect; see bugs-network.txt
-     N.0a (the UDP receive callback) and bugs-entity-server.txt E.0d
-     (ActionQueue). Three independent audits converged on this, and it is the
-     single most consequential issue in the codebase.
+     The same defect is in bugs-entity-server.txt E.0d (ActionQueue). It is
+     the single most consequential issue in the codebase.
+     CHECKED 2026-12-09 on master a3e62c01f: still open. Two entry points
+     are guarded and are not part of it: a message or game-action handler
+     that throws is caught and logged (InboundMessageManager.cs:104, :136),
+     and so is the UDP receive callback (ConnectionListener.cs:120).
+     Not guarded: whatever a
+     handler queues for later (action chains, WorldManager.ActionQueue,
+     database callbacks), DelayManager, PlayerManager.Tick, the landblock
+     ticks, and NetworkManager.DoSessionWork (try/finally, no catch).
 
 M.0b [MEDIUM] Allegiances dictionary raced between world and console threads
      AllegianceManager.cs:24, 91, raced by AdminCommands.cs:4499-4587
