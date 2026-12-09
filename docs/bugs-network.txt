@@ -111,6 +111,42 @@ N.2  Fragment reassembly buffers grow without bound - remote memory exhaustion
      CHECKED 2026-12-09 on master a3e62c01f, by reading: still no cap
      (NetworkSession.cs:552-578, :605). Not demonstrated with a client. It
      needs a session, so a login request the server accepts.
+     FIX WRITTEN 2026-12-09: branch fragment-buffer-cap, upstream PR #4590
+     (open; the branch is merged into Claude1, not into master). A session
+     that holds more than 16,384 fragments is ended. It does not cover
+     N.14.
+
+N.14 Out-of-order packets are held without a cap between retransmit requests
+     NetworkSession.cs:401-411 (the reordering stage), :438-447
+     (DoRequestForRetransmission), on master 067a85e10
+
+     A packet whose sequence is ahead of the next expected one is put into
+     outOfOrderPackets, however far ahead. The only range check (more than
+     CryptoSystem.MaximumEffortLevel = 256 ahead ends the session with
+     AbnormalSequenceReceived) is inside DoRequestForRetransmission. That
+     runs at most once a second, and it looks only at the packet that
+     triggered it.
+
+     FAILURE: after one retransmit request, every packet with a far
+     sequence that arrives within the next second is kept, with its
+     fragments' data. MEASURED 2026-12-09 on master with a rig that calls
+     NetworkSession.ProcessPacket (/home/user/ace-fragcap/rig, mode
+     "packets"): 100,000 such packets were all kept, 150 MB. The rig's
+     packets carry a plain checksum, which ProcessPacket accepts for
+     anything but a retransmit request.
+     The session ends only if the packet that triggers the next request is
+     out of range itself. The client receives each request, so it can
+     know when the next one is due.
+     NOT DEMONSTRATED: growth past one second's burst, and any of it with
+     a client over a socket. It needs a session, as N.2 does.
+
+     This is the packet-level guard that N.2's note calls present: it
+     limits what is asked for again, not what is held.
+
+     FIX (not written): check the range before the packet is stored, and
+     cap the entries. Not measured: how far ahead a retail client's
+     packets arrive in the captures, which sets the safe range.
+     Confidence: one burst VERIFIED with the rig; the rest by reading.
 
 N.3  Turbine chat length encoding is wrong in two ways
      GameMessages/Messages/GameMessageTurbineChat.cs:98, :104
@@ -322,7 +358,8 @@ I.9  AcknowledgeSequence trusts a client-supplied ack to purge cachedPackets,
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
   1. N.2  Cap the fragment reassembly buffers. Remote memory exhaustion from a
-          single socket, with no guard at all today.
+          single socket, with no guard at all today. N.14 is the same
+          weakness for whole packets, and N.2's fix does not cover it.
   2. N.8  Contract tracker null check - a stale contract id makes a character
           permanently unable to log in.
   3. N.5  Re-validate SessionState at execution time - the delete-during-

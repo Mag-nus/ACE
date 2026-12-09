@@ -363,6 +363,13 @@ where the real type needed a database or dat files. Each finding says which.
   - Socket costs are Linux only; Windows (IOCP) was not measured.
   - Rates "at 1000 clients" are ASSUMPTIONS (about 10 inbound datagrams/s and
     about 30 outbound flushes/s per client), not production measurements.
+    MEASURED 2026-12-09 in the retail captures (3,305 client connections of
+    a minute or more, 4,322 hours; /home/user/ace-span/rate.py): a retail
+    client sends 2.87 packets a second (by connection: median 3.39, 90%
+    4.90, highest 8.26). So the inbound "at ~10k datagrams/s" figures
+    below are about 3.5 times too high for 1,000 players, and "10-30k"
+    more. The cost of each datagram stands. An ACE server's outbound rate
+    is still not measured.
 
 Benchmark code: docs/benchmarks/net-transport (NT.*) and
 docs/benchmarks/net-messages (NM.*); see docs/benchmarks/README.md.
@@ -573,6 +580,27 @@ NT.6 [MEDIUM] Inbound parse allocates 736-1104 B per datagram
      final fragment, whereas V2 rejects it. The CRC fails either way.
      Confidence: VERIFIED.
      [Review: the whole real path allocates 1000-1512 B per datagram - see H.B.]
+     FIX WRITTEN 2026-12-09: branch networking-span, upstream PR #4591
+     (open; the branch is merged into Claude1, not into master). It is V2
+     with two differences: a final fragment cut short is still taken with
+     the bytes that are there, so no parse result changes, and DataReader
+     is null outside the handshake instead of lazy.
+     Measured, master 067a85e10 against the branch, in one session:
+         a new ClientPacket and Unpack, ack only      736 -> 232 B
+         the same, one fragment of 64 B               664 -> 440 B
+         the same, mean of the 44,763,264 client
+           packets of the retail captures           779.1 -> 340.5 B
+         real path (H.B), ack only                  1,000 -> 496 B
+         real path, ack + action                    1,512 -> 1,008 B
+         through the listener's socket, ack only    1,527 -> 1,022 B
+     CPU through the socket: 11-15 us a datagram in both builds.
+     At the measured 2.87 packets a second from a client (the note on
+     rates above) that is about 1.3 MB/s for 1,000 players, not the 5 MB/s
+     above.
+     Parity: one hash of everything Unpack produces is the same in both
+     builds over those packets, 9,632,938 server packets and 60,000,000
+     generated ones. Not tested: a live client, Windows.
+     Tooling: /home/user/ace-span.
 
 NT.7 [MEDIUM when the cache is large] Acknowledge by walking the sequence
      range, not by scanning the dictionary
