@@ -297,6 +297,216 @@ M.15  Crafting result is created after the ingredients are destroyed, and the
      result first and only then consume ingredients; and Destroy() the result
      when the add fails.
 
+M.18 Shutdown's failsafe logs stuck players off from the shutdown thread
+     [SEEN on a live server, 2026-12-06 19:46. REPRODUCED on vm8,
+     2026-12-08, run 161: the same report, through M.20.]
+     ServerManager.cs:144-162 (wait loop), :159 (player.ForceLogoff());
+     Player.cs:642-662 (ForceLogoff, FinalizeLogout);
+     Landblock.cs:956-999 (RemoveWorldObjectInternal)
+
+     After "Logging off all players" ShutdownServer waits for the online
+     count to reach 0. After 5 minutes it calls ForceLogoff() on every
+     player still online, on the "Shutdown Server" thread, while the world
+     thread goes on ticking. ForceLogoff runs FinalizeLogout, which is
+     written for the world thread:
+       - CurrentLandblock.RemoveWorldObject: pendingRemovals.Add on a plain
+         List that ProcessPendingWorldObjectAdditionsAndRemovals enumerates
+         and clears on the landblock's own thread; wo.CurrentLandblock =
+         null; the removal broadcast; PhysicsObj.DestroyObject();
+       - PlayerManager.RemovePlayerFromFinalLogoffQueue: a plain LinkedList
+         that PlayerManager.Tick reads on the world thread;
+       - SavePlayerToDatabase, which walks the player's possessions;
+       - SwitchPlayerFromOnlineToOffline (locked), then the friend and
+         allegiance updates.
+     When the call lands while the landblock groups tick in parallel,
+     RemoveWorldObjectInternal logs, for each player:
+         Landblock 0x... entered RemoveWorldObjectInternal in a
+         cross-thread operation. ... PLEASE REPORT THIS TO THE ACE DEV TEAM
+     with the stack Player.FinalizeLogout <- Player.ForceLogoff <-
+     ServerManager.ShutdownServer. When it lands between two parallel
+     phases nothing is logged, and the call is just as unsafe.
+     So the report is the failsafe itself, and not a fault in the landblock
+     groups. The check's own comment (2021) says "This may still crash".
+
+     FAILURE (by reading, none of it seen): "Collection was modified" in
+     the landblock tick, which ends the process (M.0a) before the other
+     players are saved; a removal that is lost, so the player object stays
+     in the landblock; physics structures changed under the physics tick.
+
+     HISTORY: the failsafe is #3643 (2021-08). Its description says it
+     should "resolve stuck in limbo for shutting down, while also not
+     directly resolving the root cause". #4175 (2024-09) added the same
+     forced logoff 15 minutes after any logout starts (PlayerManager.cs:93,
+     133-148): "a temporary workaround for characters that get stuck
+     logging out", mostly "logout on death". That one runs in
+     PlayerManager.Tick, on the world thread, and makes the same call. At
+     a shutdown the 5 minutes come first.
+
+     WHY A PLAYER IS STILL ONLINE AFTER 5 MINUTES. A logout is:
+     LogOut_Inner (Player.cs:527) queues the logout motion on the player's
+     own action queue, waits for the animation (5.67 s for the human motion
+     table 0x09000001, read from the dat), then runs FinalizeLogout on
+     WorldManager.ActionQueue. Ways it does not get there (c is
+     reproduced, the others are by reading):
+       a. the player's action queue is not run: W.19 (a save failed as
+          the logout started). REPRODUCED by injection, run 162;
+       b. the logout waits for a death that cannot finish: W.20;
+       c. nobody asks: the character came online after the one log-off
+          pass: M.20. REPRODUCED, run 161;
+       d. the pass skips a player whose session already has a logout
+          under way (Session.cs:242). That is every player that was
+          already stuck, for a, b or c, in the 15 minutes before;
+       e. the world thread is not running its queue. Then nobody is
+          logged off and the failsafe takes every player. Not seen.
+     An exception on the way does not stall a logout. It ends the process
+     (M.0a).
+
+     THE 2026-12-06 REPORT: at least 4 players, on landblocks 0x6144,
+     0x5753 and 0x8C04, each with CurrentLandblock set. All three are
+     dungeons by Landblock.IsDungeon's rule (checked against the dat), so
+     the group of one landblock in each report is normal (the line prints
+     one type name for each landblock, M.16). The excerpt has only the ERR
+     lines. Which of a-e it was cannot be told from it. Run 161 gives
+     the same report, line for line, through c, with every player on a
+     landblock as here. NOT ESTABLISHED: that the live server got there
+     the same way. Its log would say: for c, each forced character has
+     an "entered the world" line after "Logging off all players..."
+     (both DBG), and "5 minute log off failsafe reached and there are N
+     players still online" gives a small N. For e, N is everybody and
+     "Logging off all players..." is missing.
+     A player that is in no landblock (W.20) is forced off without this
+     report: FinalizeLogout skips RemoveWorldObject when CurrentLandblock
+     is null.
+
+     RUN 160 (20261208-0931-sdiag-1, loadtest-plan.txt C.25): the plain
+     case does not do it. 1,000 clients in the world, fighting in
+     dungeons, a healthy database, nobody logging in. The log-off pass
+     took 12 ms on the world thread. All 1,000 logouts were finalized
+     5.7 to 9.0 s after it (M.19), and the shutdown went on 9 s after
+     it. Nobody was left online. The number of players and the load do
+     not cause it by themselves. (The 186 runs before it log their
+     clients out before the shutdown.)
+     RUN 161 (20261208-2021-sdiag-ramp-1): REPRODUCED through M.20, with
+     no injected fault. stop-now came 55 s into a ramp of 10 logins a
+     second: 146 players online, and 162 more whose enter-world request
+     was accepted and waiting for the database. The pass logged the 146
+     off. The 162 came online in the next 46 s and were never asked to
+     leave (60 s after the pass: all 162 with IsLoggingOut false, on a
+     landblock that holds them, session WorldConnected). They played for
+     5 minutes. Then "5 minute log off failsafe reached and there are
+     162 players still online", 162 forced logoffs on the Shutdown
+     Server thread in 1.4 s, and for 76 of them the report above: the
+     same lines and the same stack as on the live server. The other 86
+     landed outside a parallel phase: no report, the same call. The
+     server did not crash. Each of the 162 was finalized a second time,
+     on the world thread, when the shutdown dropped its session 2 s
+     later (bugs-worldobjects.txt W.20 b).
+     RUN 162 (20261208-2031-sinject-1): 1,000 players in the world,
+     nobody logging in, and a fault injected for 350 of them at the pass
+     (bugs-worldobjects.txt W.19, W.20). 150 stayed online, the ones
+     predicted: 100 with a save that failed at the log-off request and
+     50 with a save that failed during a death. The failsafe forced them
+     off after 300 s, in 0.55 s, 57 of them with the report. A death by
+     itself, before, early or late in the logout, left nobody behind.
+     No crash.
+
+     FIX: 1. Queue the forced logoff on the world thread
+     (WorldManager.EnqueueAction, as the log-off pass 20 lines above it
+     does). FinalizeLogout then runs where a normal logout runs it. Keep
+     the direct call as a last resort, for when the queued action has not
+     run after a further wait (case e).
+     2. Before forcing, log each player's state: IsLoggingOut,
+     IsInDeathProcess, CurrentLandblock and whether that landblock holds
+     the player, the two save-failed flags, Teleporting, and the session's
+     state and logOffRequestTime. The next report then names its cause.
+     3. 5 minutes is far more than a logout needs (about 8 s with a death
+     in it). Not checked: what a shorter wait would cut off.
+
+M.19 Going offline queries the database twice on the world thread
+     [MEASURED on vm8, 2026-12-08, run 160. OBSERVED in run
+     20261206-1041-q23-base-1-r]
+     PlayerManager.cs:440-461 (SwitchPlayerFromOnlineToOffline), :448;
+     OfflinePlayer.cs:32-41; ShardDatabase.cs:661-669;
+     AuthenticationDatabase.cs:81-89
+
+     FinalizeLogout ends in SwitchPlayerFromOnlineToOffline, which builds
+     an OfflinePlayer inside the players write lock. Its constructor runs
+     GetCharacterStubByGuid (shard database) and GetAccountById (auth
+     database): both synchronous, each on a new context, on the world
+     thread. The first context is never disposed.
+     FAILURE: every logout stops the world thread, and every reader of the
+     players lock, for two database round trips. On vm8, with the database
+     host unreachable, a player was booted for BiotaSaveFailed at 11:49:21
+     and its session dropped at 11:49:23. The server logged no exit for it
+     and ended at 11:52:52 with RetryLimitExceededException on the world
+     thread, stack OfflinePlayer..ctor <- SwitchPlayerFromOnlineToOffline:
+     the world thread sat in that query for about 3.5 minutes.
+     MEASURED (run 160, 20261208-0931-sdiag-1: 1,000 players online at
+     the shutdown, a healthy database on another host): the 1,000
+     FinalizeLogout calls ran back to back on the world thread, from
+     09:50:23.30 to 09:50:26.61: 3.3 s, or 3.3 ms a logout. The sampled
+     trace has the world thread in FinalizeLogout for those 3.3 s (2,235
+     samples): 96.6% in SwitchPlayerFromOnlineToOffline, 79.6% waiting
+     for a reply from the database, 46.9% in GetAccountById. The two
+     queries are 37.5%. Another 45.3% is the reset of the pooled
+     connection that MySqlConnector does each time one is opened. The
+     saves of the 1,000 players were in the database queue at the same
+     time (1,512 entries 3 s later, 27 s to empty).
+     An ordinary logout makes the same calls. NOT MEASURED on its own:
+     if it also takes 3.3 ms, that is a fifth of a 16.7 ms update.
+     NOT LOOKED INTO: the connection reset, which every query of the
+     server pays (ConnectionReset in the connection string).
+     ALSO: the Player constructor reads the account the same way
+     (Player.cs:92, :120), on the world thread at every enter-world, and
+     OfflinePlayer.IsDeleted and IsPendingDeletion (OfflinePlayer.cs:43-44)
+     are one and two more queries there (CharacterHandler.cs:247).
+     FIX: give the OfflinePlayer the Player's Account instead of reading it
+     back. UNVERIFIED: check PlayerManager.cs:190 and every reader of
+     OfflinePlayer.Account first.
+
+M.20 A character can enter the world after shutdown has logged everybody
+     off  [REPRODUCED on vm8, 2026-12-08, run 161]
+     ServerManager.cs:129-141; CharacterHandler.cs:206-210, 263;
+     WorldManager.cs:94-113, 115; SerializedShardDatabase.cs:25, 177-184
+
+     CharacterEnterWorld refuses when ShutdownInProgress is set. A request
+     accepted before that still has its database load to do
+     (GetPossessedBiotasInParallel). The load waits in the shard
+     database's one queue, which one thread works through: saves,
+     character lists and other logins' loads are ahead of it. Its
+     callback queues DoPlayerEnterWorld on the same
+     WorldManager.ActionQueue as the one-off log-off pass, and
+     DoPlayerEnterWorld does not check ShutdownInProgress.
+     FAILURE: a character whose load finishes after the pass comes online,
+     is never told to log off, and stays in the world, playable, until the
+     5-minute failsafe (M.18), which forces it off from the shutdown
+     thread. The shutdown takes 5 minutes longer.
+     THE WINDOW is the time a login waits for its load (the server logs
+     it: "GetPossessedBiotasInParallel for X took N ms"). At 2 logins a
+     second, run 160: median 163 ms, at most 335 ms. At 10 a second, run
+     161, the server let in 3.5 a second and the wait grew: 9 s for the
+     50th login, 24 s for the 146th, 46 s for the last. So it takes
+     logins that come faster than the database loads them, or a queue
+     that is busy with something else. NOT MEASURED: a live server,
+     where characters carry far more than the test characters do. The
+     minutes after a restart, when everybody logs in at once, are the
+     likely case: a second shutdown then.
+     RUN 161 (20261208-2021-sdiag-ramp-1, loadtest-plan.txt C.25): when
+     stop-now came, 308 clients had asked to enter the world and 145
+     were in. All 308 got in: 163 of them after ShutdownInProgress was
+     set, 162 after the log-off pass, the last one 46 s after it. The
+     242 that asked after the flag were refused. The 162 stayed online
+     until the failsafe (M.18).
+     ALSO: the wait loop reads the online count at once. On vm8 "Waiting
+     for 80 authenticated sessions" is logged before "Logging off all
+     players" (run 20261208-0542). With nobody online yet the shutdown
+     moves on to dropping the sessions and unloading the landblocks, and a
+     character that comes online after that may not get through its logout
+     before the world stops. FinalizeLogout is what saves a player.
+     FIX: in DoPlayerEnterWorld, refuse when ShutdownInProgress, with the
+     character error the handler sends. Or have the wait loop repeat the
+     log-off for players that are online and not logging out.
+
 
 
 SECTION C - LOW SEVERITY
@@ -391,6 +601,20 @@ D.6  ServerPerformanceMonitor.RestartCumulativeEvents / RegisterCumulativeEvents
      both are called outside the parallel landblock section in UpdateGameWorld.
 D.7  EventManager.IsEventStarted:124 `return !StopEvent(...)` looks inverted but
      is correct - a successful stop means "not started".
+D.8  Stuck logouts (M.18): ruled out by reading on 2026-12-08, so that a
+     later pass does not look again:
+     - an exception in the logout or death chain: nothing on the world
+       thread catches one, so the process ends (M.0a) and no logout stalls;
+     - DelayManager losing a chain step: its SortedSet would drop an equal
+       entry, but DelayAction.CompareTo breaks ties with a sequence number;
+     - a relocation leaving a player in no list: RelocateObjectForPhysics
+       pairs each removal with an addition, and the pending lists cancel
+       for a move to another landblock and back within one tick;
+     - a new landblock that is never ticked: GetLandblock always puts it
+       on landblockGroupPendingAdditions;
+     - a death before, during or after the logout animation, for a player
+       that is ticked (bugs-worldobjects.txt W.20);
+     - Player.Session being null in the log-off pass (D.2).
 
 
 SECTION E - SUGGESTED PRIORITY
@@ -403,8 +627,12 @@ SECTION E - SUGGESTED PRIORITY
           ordinary world content.
   4. M.3, M.4 - the HouseManager NRE and the raced callback dictionary, both of
           which land on the unprotected world-tick thread.
-  5. M.8, M.11 - state-integrity fixes (leaked player, GUID range escape).
-  6. Remaining medium and low items.
+  5. M.18, M.20 - the shutdown failsafe: force the logoff on the world
+          thread and log why each player was stuck. With
+          bugs-worldobjects.txt W.19 and W.20.
+  6. M.8, M.11 - state-integrity fixes (leaked player, GUID range escape).
+  7. M.19 - database queries on the world thread at every logout.
+  8. Remaining medium and low items.
 
 ================================================================================
 END OF REPORT

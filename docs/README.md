@@ -115,6 +115,13 @@ Bugs seen in those runs: `bugs-command.txt` X.14, `bugs-managers.txt` M.16 and M
 and `bugs-physics.txt` Q.5. The run plan, what each run tests and the results log are in
 [loadtest-plan.txt](loadtest-plan.txt).
 
+Runs 160 to 162 (8 December) are shutdowns with the players still in the world. They
+reproduce the "cross-thread operation" report that live servers log at a shutdown
+(`bugs-managers.txt` M.18): characters that come online after the one log-off pass
+(M.20) are forced off 5 minutes later from the shutdown thread. They also measure the
+database queries on the world thread at every logout (M.19), and confirm
+`bugs-worldobjects.txt` W.19 and W.20 by injection.
+
 ---
 
 ## Highest-value fixes

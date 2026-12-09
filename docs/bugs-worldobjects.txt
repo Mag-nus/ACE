@@ -298,8 +298,8 @@ W.17 Appraising a creature adds a Deception skill to it   [VERIFIED by reading]
      portal dat).
 
 W.18 A played motion leaves the object on run turns
-     [VERIFIED by reading ACE and the 2013 client, 2026-12-08. Not measured,
-     not seen in game.]
+     [VERIFIED by reading ACE and the 2013 client, and MEASURED in a rig,
+     2026-12-08. Not seen in game.]
      WorldObject.cs:948 and :955 (ExecuteMotion)
          rawState.CurrentHoldKey = HoldKey.Run;
          ...
@@ -358,8 +358,120 @@ W.18 A played motion leaves the object on run turns
            this is Player ? HoldKey.Run : motionInterp.RawState.CurrentHoldKey
      ALSO CHANGES: a monster's first turn takes 1.5 times as long on the
      server as today, so it sets off, or shoots, that much later.
+     MEASURED (tools/turnrig, loadtest-plan.txt C.25): a real Creature
+     for each of 28 kinds, timed on the server's clock before and after
+     ExecuteMotion with a stance change. Master: the key is Run after
+     it for all 28, and a 170-degree turn-to goes from 0.75 to 0.50 s
+     (elementals), 2.10 to 1.40 s (shadow phantom), 1.60 to 1.10 s
+     (virindi). With the fix: None, and the same time before and after.
+     Turn rate after the motion, master against the fix: 1.43 to 1.51.
+     The fix is on the user's branch hold-key (PR-hold-key.md).
      NOT CHECKED: the 2015 client (its list of differences from 2013 names
      none of these functions); what retail's server did.
+
+W.19 A save that fails as a logout starts stops the logout
+     [REPRODUCED by injection on vm8, 2026-12-08, run 162]
+     Player_Tick.cs:38-68; Player_Database.cs:105-114, 123-133;
+     WorldObject_Database.cs:66-77; Session.cs:239-240; Player.cs:603-612
+         if (CharacterSaveFailed)
+         {
+             if (!IsLoggingOut) { ...boot...; CharacterSaveFailed = false; }
+             return;
+         }
+         (the same for BiotaSaveFailed)
+         actionQueue.RunActions();
+     A failed save sets one of the two flags from the database thread.
+     Player_Tick boots the player and clears the flag, but only when the
+     player is not logging out. When it is, the flag stays set, nothing is
+     logged, and every Player_Tick returns before actionQueue.RunActions().
+     FAILURE: a logout has steps on that queue.
+       - Its first step, the logout motion (Player.cs:603). The wait for
+         the animation and FinalizeLogout are chained behind it, so they
+         never start. The window is short: the flag has to be set
+         between the log-off request and the player's next tick. Once the
+         motion has gone out, FinalizeLogout runs on
+         WorldManager.ActionQueue and the flag no longer matters.
+       - The steps of a death (Player_Death.cs:231 and :264). With a flag
+         set during a death that the logout waits for, IsInDeathProcess
+         stays set and the logout chain gives up (Player.cs:610). This
+         window is the whole death, 2 s or more.
+     The player then stays in the world, on its landblock, until the
+     forced logoff 15 minutes later, or 5 at a shutdown (bugs-managers.txt
+     M.18). Until then the account gets "character in world".
+     A save fails only after two attempts ("[DATABASE] ... failed second
+     attempt"), so it needs a database fault at that moment.
+     RUN 162 (20261208-2031-sinject-1, loadtest-plan.txt C.25): 50
+     players for each case, the flag set by the diagnostic build.
+       - BiotaSaveFailed in the same pass as the log-off request: 50 of
+         50 stuck (IsLoggingOut true), until the failsafe at 300 s.
+       - CharacterSaveFailed the same way: 50 of 50 stuck.
+       - BiotaSaveFailed 1.0 s after the request: 50 of 50 left the world
+         as the others did, 5.7 to 8.0 s after it.
+       - A death 1.0 s after the request and BiotaSaveFailed 1.0 s after
+         that: 50 of 50 stuck, with IsInDeathProcess true.
+     FIX: run the action queue before the two checks, or do not return
+     while IsLoggingOut. UNVERIFIED: nothing was found that needs the queue
+     held back after a failed save, but why the return is there is not
+     recorded.
+W.20 A logout that waits for a death waits for ever when the death cannot
+     finish, and a logout can be finalized twice
+     [b REPRODUCED on vm8, 2026-12-08, runs 161 and 162. a by reading.]
+     Player.cs:575-578, 606-614, 653-662; Player_Death.cs:233-240, 257-292;
+     PlayerManager.cs:445
+
+     a. LogOut_Inner returns while IsInDeathProcess is set, and leaves the
+     logout to the last step of the death: an action on the player's own
+     queue, after the teleport to the lifestone, which clears the flag and
+     calls LogOut_Final(true). When that action never runs, the flag stays
+     set and no later logout request gets past the return. It never runs
+     when no landblock ticks the player:
+       - the lifestone's landblock was unloaded with the player in it
+         (fixed by #4582 on 2026-12-06; every earlier build has it);
+       - AddWorldObjectInternal could not place the player there
+         (Landblock.cs:886-906: CurrentLandblock = null, return false);
+       - W.19.
+     FAILURE: the character is in the world with no landblock and cannot
+     log out, and the account gets "character in world" until the forced
+     logoff. It matches what #4175 calls "logout on death characters that
+     get stuck". Traced for a player that is ticked: a death before,
+     during or after the logout animation (5.67 s; the death waits 2.07 s)
+     ends in FinalizeLogout every time. RUN 162 agrees, with 50 players
+     for each case: killed just before the log-off request, they left
+     the world 2.1-2.4 s after it; killed 1.0 s after it, at 3.2-3.5 s;
+     killed 4.5 s after it, at 8.1-8.4 s. Nobody stayed behind. (The
+     injected deaths left out vitae, the corpse and the loss of
+     enchantments.) NOT TESTED: a player in no landblock.
+     FIX: in LogOut_Inner, when IsInDeathProcess is set and
+     CurrentLandblock is null, call FinalizeLogout.
+
+     b. A player that dies in the first 3.4 seconds of the logout
+     animation is finalized by the death, about 2.2 s after it, and then
+     again by the logout chain at 5.67 s: the chain checks only
+     IsInDeathProcess, which is clear again by then. The second
+     FinalizeLogout saves the old Player again and calls
+     SwitchPlayerFromOnlineToOffline, which removes whatever Player is
+     online under that guid (PlayerManager.cs:445).
+     FAILURE: nothing while the character is still offline. If it is
+     online again by then, the new Player leaves the online dictionary
+     while it is in the world, so the character can be entered once more.
+     The session that asked for the logout is too slow for that (released
+     6 s after the request, Session.cs:153). A second login of the account
+     is a new session and is not held back. That part is not reproduced.
+     RUN 162: all 50 players killed 1.0 s after the log-off request left
+     the world twice, at 3.2-3.5 s and again at 5.7-8.0 s, each time
+     with a save and SwitchPlayerFromOnlineToOffline.
+     RUN 161: the 162 players that the shutdown failsafe forced off
+     (bugs-managers.txt M.18) were finalized again 2 s later, when
+     their sessions were dropped: DropSession -> LogOffPlayer -> LogOut
+     finds CurrentLandblock null and calls FinalizeLogout at once. A
+     player that had asked to log off is skipped there (Session.cs:242):
+     the 150 forced off in run 162 left once.
+     The same second call comes from PlayerManager.Tick when a PK logoff
+     timer ends (PlayerManager.cs:117-131) for a player that something
+     else has already logged off, such as the shutdown pass.
+     FIX: FinalizeLogout sets a flag and returns at its top when it is
+     set; SwitchPlayerFromOnlineToOffline removes the entry only when it is
+     this Player.
 
 
 SECTION D - INVESTIGATED, NOT A BUG
@@ -396,6 +508,8 @@ V.9  WorldObject.cs:838 Destroy() is idempotent via IsDestroyed, and the
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
+  1. W.20, W.19 - logouts that never finish, and a logout finalized twice
+          (with bugs-managers.txt M.18). Small guards.
   2. W.3  Vendor duplication - the player keeps the item AND the money.
   3. W.8  Corpse rare/PK protection bypass - trivially reachable by normal
           play, and it silently transfers other players' loot rights.

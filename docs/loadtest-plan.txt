@@ -508,6 +508,18 @@ measured window.
                       159 is sound and did not spread. 8 and 7 GC
                       heaps, as 157 and 158: its GC numbers
                       compare with 158's (C.25, RUN 159)
+  160  8th 09:31      sdiag-1                   sdiag    dungeons  done
+                      160 is not a measurement run: a shutdown
+                      with the 1,000 clients still in the world
+                      (C.25, RUN 160), on the user's word.
+  161  8th 20:21      sdiag-ramp-1              sdiag    dungeons  done
+                      161: a shutdown during the logins (C.25,
+                      RUN 161), on the user's word. It
+                      reproduces bugs-managers.txt M.18.
+  162  8th 20:31      sinject-1                 sinject  dungeons  done
+                      162: a shutdown with injected deaths and
+                      failed saves (C.25, RUN 162), on the
+                      user's word.
                       153-158: the first runs with 1,000 clients,
                       one run for each idea (C.25), started 21:43
                       on the user's word. About 83 min each (the
@@ -6396,6 +6408,140 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
      ACE.Server.Tests pass 57 of 57 on the visible-lists branch (54
      without its 3 new tests). The 4 failures that CLAUDE.md lists
      did not occur. Not looked into.
+     08:40-08:52, hold-key (bugs-worldobjects.txt W.18; the user's
+     branch hold-key, master a3e62c01f + one line): scratch branch
+     hold-key-pr aa34d6325, build hkpr. New tools/turnrig: for the
+     first spawn point of each of the 28 kinds of creature in
+     ace-phys's spawn file it makes a real Creature (hand-built
+     weenie, setup and motion table from the world database), and
+     times a 170-degree turn-to and the first turn of a move-to with
+     PhysicsObj.update_object at 60 calls a second, before and after
+     ExecuteMotion with a stance change. abm2 against hkpr, each
+     twice with the same output (runs/turnrig/abm2.txt, hkpr.txt):
+     key after the motion Run against None; turn rate after it 1.43
+     to 1.51 times as high on abm2. Burun ruuk turn more slowly in
+     the combat stance on both builds. The Olthoi egg does not turn.
+     ACE.Server.Tests pass 54 of 54 on the branch.
+     RUN 160, A SHUTDOWN WITH THE PLAYERS IN THE WORLD (8 December,
+     09:31-09:52, on the user's word). For bugs-managers.txt M.18:
+     a live server's shutdown of 2026-12-06 forced players off
+     from the shutdown thread after its 5-minute failsafe.
+     Build sdiag: scratch branch shutdown-diag e83a005a4 =
+     ab-master2 + logging in ServerManager.ShutdownServer (the
+     time of the log-off pass; one line for each player still
+     online 10, 20, 30 and 60 s after it, then every minute).
+     scripts/run-shutdown.sh: as runc.sh (1,000 clients, 0.5 s
+     apart, loadtest on 20 dungeons at 535 s, cache time 0), but
+     stop-now goes in at 18 min with every client in the world,
+     with a 45 s sampled trace round it. scripts/sdiag-report.sh
+     reads the result from the logs.
+       09:50:17.58  stop-now; 1,000 players online; server at
+                    2.05 cores, 7,930 MiB
+       09:50:17.61  log-off pass on the world thread: 12.2 ms
+       09:50:23.30  first FinalizeLogout (5.67 s: the logout
+                    animation)
+       09:50:26.61  last of the 1,000 (the order of the pass,
+                    but for one)
+       09:50:26.61  0 online; sessions dropped; 686 landblocks
+                    unloaded in 0.5 s
+       09:50:29.21  database queue 1,512; empty at 09:50:55.9
+       09:50:55.9   exit, 38 s after stop-now
+     RESULT: nobody was left online. No state dump, no failsafe,
+     no forced logoff, no cross-thread report. 1,000 entered,
+     1,000 exited. The plain case does not reproduce M.18.
+     NOT COVERED: no character died (0 corpses of players); no
+     save failed; no login was in flight (all 1,000 clients were
+     in the world; they got character error 4 when the sessions
+     were dropped at 09:50:26.67, and none logged in again
+     before the server ended).
+     MEASURED ON THE WAY (bugs-managers.txt M.19): the 1,000
+     FinalizeLogout calls held the world thread for 3.3 s, 3.3 ms
+     each, 96.6% of it in SwitchPlayerFromOnlineToOffline and
+     79.6% waiting for the database (two queries, and a reset
+     of the pooled connection before each).
+     Outside load 0.01-0.03 cores in the last 3 minutes; speed
+     probe 60.7 ms (max 62.5). The trace's .etlx was deleted
+     (90 MB, can be made again); the VM's disk has 733 MB free.
+     RUN 161, A SHUTDOWN DURING THE LOGINS (8 December, 20:21-
+     20:29, on the user's word). For bugs-managers.txt M.20: build
+     sdiag again, no injected fault. run-shutdown.sh with
+     CLIENTS=1000 CDELAY=0.1 BEFORE_S=55 TRACE=0: 10 logins a
+     second, loadtest on 20 dungeons at once, stop-now 55 s after
+     the server was ready.
+       20:22:17.45  stop-now. 549 clients started, 308 had asked
+                    to enter the world, 145 were in (the server
+                    let in 3.5 a second; the wait for the load
+                    of the possessions was 24 s by then)
+       20:22:17.47  log-off pass: 146 players, 2.0 ms
+       20:22:17.65  the first of 162 more enters the world
+       20:22:23     the 146 leave the world
+       20:23:03.17  the last of the 162 enters (its load waited
+                    46 s); online 34, 69, 106 and 162 at 10,
+                    20, 30 and 60 s after the pass, then 162
+                    for 4 minutes, at about 1.5 cores
+       20:27:17.46  "5 minute log off failsafe reached and there
+                    are 162 players still online"
+       20:27:17.46-18.88  162 forced logoffs on the Shutdown
+                    Server thread, 8.7 ms each; 76 with the
+                    cross-thread report (6 ERR lines and the
+                    stack FinalizeLogout <- ForceLogoff <-
+                    ShutdownServer), 86 without
+       20:27:18.89  308 sessions dropped
+       20:27:20     the 162 leave the world a second time, on
+                    the world thread (bugs-worldobjects.txt
+                    W.20 b)
+       20:27:34     exit, 317 s after stop-now. No crash.
+     RESULT: the live server's report of 2026-12-06 is reproduced
+     line for line. The 242 clients that asked to enter after
+     the flag was set were refused (character error 21). The
+     clients tried again until the end (1,564 more tries): none
+     got in.
+     The state dumps: all 162 with IsLoggingOut false, not in a
+     death, on a landblock that holds them, session
+     WorldConnected, no log-off asked.
+     Other processes, the clients among them: 0.69 cores (at
+     most 2.16); speed probe 67.2 ms (max 88.5): the host was in
+     use. That changes how fast the logins went, and not what
+     happened to them.
+     RUN 162, A SHUTDOWN WITH INJECTED FAULTS (8 December, 20:31-
+     20:50, on the user's word). For bugs-worldobjects.txt W.19
+     and W.20. Build sinject: scratch branch shutdown-inject
+     99e678a7d = shutdown-diag + faults in the log-off pass for 7
+     in 20 of the players, 50 for each case. An injected death
+     is Smite, with what would last on a test character left
+     out: vitae, the loss of enchantments, the corpse and its
+     items, the death count. run-shutdown.sh as for run 160, with
+     stop-now at 12 min and no trace. Pass at 20:43:28.92, 1,000
+     players, 14 ms.
+       case                         left the world   after, s
+       no fault (650)               once             5.67-8.07
+       killed, then the request     once             2.11-2.35
+       killed 1.0 s after it        TWICE            3.20-3.46
+                                                and  5.67-7.98
+       killed 4.5 s after it        once             8.14-8.36
+       biota save failed in the
+         pass                       forced           300.0-300.6
+       character save failed in
+         the pass                   forced           300.0-300.6
+       biota save failed 1.0 s
+         after the request          once             5.67-7.96
+       killed at 1.0 s, save
+         failed at 2.0 s            forced           300.0-300.6
+     Every case came out as predicted from the code. 150 players
+     stayed online for the 5 minutes (state dumps: IsLoggingOut
+     true for all, IsInDeathProcess true for the last case). The
+     failsafe forced them off on the Shutdown Server thread at
+     20:48:28.93-29.47, 57 of the 150 with the cross-thread
+     report. No crash; exit 307 s after stop-now.
+     The 800 ordinary FinalizeLogout calls ran back to back on
+     the world thread, 20:43:34.59-37.28: 2.7 s, 3.4 ms each
+     (bugs-managers.txt M.19).
+     The test characters: 200 injected deaths ([CORPSE] lines).
+     spellcount.sh gives the same after the three runs as before
+     them (8,488 characters, 31,068,696 spell rows, sum
+     81,466,724,688). Not checked: their other properties.
+     Other processes 0.23 cores (at most 1.26); speed probe
+     63.2 ms (max 73.8). The VM's disk has 436 MB free.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
