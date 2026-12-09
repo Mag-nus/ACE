@@ -520,6 +520,12 @@ measured window.
                       162: a shutdown with injected deaths and
                       failed saves (C.25, RUN 162), on the
                       user's word.
+  163  8th 21:12      trpr-ramp-1               trpr     dungeons  done
+  164  8th 21:16      trinj-1                   trinj    dungeons  done
+                      163 and 164: runs 161 and 162 again with
+                      the fix of the user's branch
+                      thread-race-condition (C.25, RUNS 163 AND
+                      164), on the user's word.
                       153-158: the first runs with 1,000 clients,
                       one run for each idea (C.25), started 21:43
                       on the user's word. About 83 min each (the
@@ -6542,6 +6548,54 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
      81,466,724,688). Not checked: their other properties.
      Other processes 0.23 cores (at most 1.26); speed probe
      63.2 ms (max 73.8). The VM's disk has 436 MB free.
+     RUNS 163 AND 164, THE FIX (8 December, 21:12-21:36, on the
+     user's word). The user's branch thread-race-condition
+     (9dd164255 = master a3e62c01f + 3 files; PR doc
+     PR-thread-race-condition.md): DoPlayerEnterWorld refuses
+     when ShutdownInProgress is set; the failsafe queues its
+     forced logoff on the world thread and logs each player's
+     state; FinalizeLogout runs once for a Player. Scratch
+     branches with the same change: thread-race-pr 0924e0a95 on
+     ab-master2 (build trpr) and thread-race-inject 57981bcdc on
+     shutdown-inject (build trinj). ACE.Server.Tests 54 of 54.
+     RUN 163 = run 161 with trpr (CDELAY=0.1 BEFORE_S=55):
+                                      161 (sdiag)  163 (trpr)
+       online at the pass                    146         178
+       accepted, still loading               162         130
+       came online after the pass            162           0
+       failsafe                         at 300 s        none
+       forced logoffs                        162           0
+       cross-thread reports                   76           0
+       left the world twice                  162           0
+       sessions dropped after the pass     301 s       6.5 s
+       exit after stop-now                 317 s        56 s
+     In 163 the 130 loads finished after the pass, 27 of them
+     before the world stopped, and none entered. 57 clients got
+     character error 21 after the pass. The shutdown waited 45 s
+     for the database queue (1,123 entries), which still held
+     the loads of the refused logins.
+     RUN 164 = run 162 with trinj (pass at 21:29:10.46, 1,000
+     players, 11.5 ms):
+       case                         162 (sinject)   164 (trinj)
+       killed 1.0 s after request   left twice      left once,
+                                                    3.12-3.33 s
+       killed before / 4.5 s after  left once       left once
+       failed save in the pass or   forced at 300 s on the
+         during a death (150)       Shutdown        World Manager
+                                    Server thread,  thread, no
+                                    57 reports      report
+       exit lines                   1,050           1,000
+     The 150 forced logoffs took 0.44 s on the world thread
+     (21:34:10.47-10.91). The new warning gave the state of each:
+     50 with BiotaSaveFailed, 50 with CharacterSaveFailed, 50
+     with BiotaSaveFailed and IsInDeathProcess, all with
+     IsLoggingOut true and on a landblock.
+     spellcount.sh after both runs: as before (8,488 characters,
+     31,068,696 spell rows, sum 81,466,724,688).
+     Other processes: 1.62 cores in the 2 minutes of run 163
+     (the clients' logins among them), 0.01 (at most 1.73) in
+     run 164; speed probe 62.6 ms in both (max 64.2 and 76.3).
+     The VM's disk has 439 MB free.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8

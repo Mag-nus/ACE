@@ -410,6 +410,14 @@ M.18 Shutdown's failsafe logs stuck players off from the shutdown thread
      itself, before, early or late in the logout, left nobody behind.
      No crash.
 
+     FIX WRITTEN, not merged: the user's branch thread-race-condition
+     (PR-thread-race-condition.md) does 1 and 2 below, the first fix of
+     M.20 and the flag of bugs-worldobjects.txt W.20 b. Runs 163 and 164
+     (loadtest-plan.txt C.25) repeat runs 161 and 162 with it: nobody
+     comes online after the pass and no failsafe (163); the 150 players
+     with a failed save are forced off on the world thread, with no
+     report, and nobody leaves the world twice (164). It does not fix
+     W.19 or W.20 a, and leaves the 5 minutes as they are.
      FIX: 1. Queue the forced logoff on the world thread
      (WorldManager.EnqueueAction, as the log-off pass 20 lines above it
      does). FinalizeLogout then runs where a normal logout runs it. Keep
@@ -506,6 +514,16 @@ M.20 A character can enter the world after shutdown has logged everybody
      FIX: in DoPlayerEnterWorld, refuse when ShutdownInProgress, with the
      character error the handler sends. Or have the wait loop repeat the
      log-off for players that are online and not logging out.
+     The first is WRITTEN, not merged (branch thread-race-condition,
+     M.18). RUN 163: 178 online at the pass, 130 accepted and loading,
+     0 came online after it; the sessions were dropped 6.5 s after the
+     pass and the server ended 56 s after stop-now (317 s in run 161).
+     The second was left out: DoPlayerEnterWorld is the only caller of
+     SwitchPlayerFromOfflineToOnline (through Player.PlayerEnterWorld),
+     and it runs on the same queue as the pass, so nothing is left for
+     a repeat to catch.
+     STILL OPEN after it: the loads of the refused logins stay in the
+     database queue, and the shutdown waits for them (45 of the 56 s).
 
 
 

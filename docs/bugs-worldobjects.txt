@@ -472,6 +472,10 @@ W.20 A logout that waits for a death waits for ever when the death cannot
      FIX: FinalizeLogout sets a flag and returns at its top when it is
      set; SwitchPlayerFromOnlineToOffline removes the entry only when it is
      this Player.
+     The flag is WRITTEN, not merged (the user's branch
+     thread-race-condition, bugs-managers.txt M.18). RUN 164: the 50
+     players killed 1.0 s after the log-off request left the world
+     once (twice in run 162): 1,000 exit lines against 1,050.
 
 
 SECTION D - INVESTIGATED, NOT A BUG
