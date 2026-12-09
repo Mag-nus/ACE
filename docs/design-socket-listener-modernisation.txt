@@ -34,6 +34,32 @@ It is not appropriate for the game protocol.
 THE CODE IS STILL WORTH MODERNISING - just with a different set of APIs. The
 rest of this document is that plan.
 
+[STATUS 2026-12-09 - READ THIS BEFORE SECTIONS 3, 4 AND 6. The measured
+ design is ONE DEDICATED THREAD PER LISTENER in a blocking
+ ReceiveFrom(Span, SocketFlags, SocketAddress): perf-network.txt NT.2 and
+ H.1. M2 (several receives in flight) and M3 (ReceiveFromAsync) below are
+ superseded, and the sketch in section 4 implements them: do not build it.
+ Re-measured on vm8 (8 vCPU, .NET 10.0.15, a master build of 2026-12-07):
+   process CPU per SendTo, by how the SAME socket is received on
+     plain socket, nothing receiving          2.6 us
+     thread blocked in ReceiveFrom            2.7 us
+     BeginReceiveFrom pending (today)        10.4 us  (real listener 10.8)
+     ReceiveFromAsync pending                10.7 us
+   the real receive loop, per datagram: 1,527-2,039 B and 11.3-13.1 us of
+   receive-side CPU (net-e2e e2e, log=none)
+ Checked in the source: BeginReceiveFrom at ConnectionListener.cs:79 is the
+ only async or APM socket call in ACE.Server, every send is the SendTo at
+ NetworkSession.cs:855 on a listener socket, and nothing calls
+ ConnectionListener.Shutdown.
+ NOT DONE: the change is not written and not load tested. Windows is not
+ measured (FrostfACE runs on Windows), and neither is what Close() does to
+ a thread blocked in ReceiveFrom. The saving in a real server is unknown:
+ in the 1,000-client run 20261207-2143-q28-base-1 the receive path's types
+ are not in the allocation report (141.7 MB/s in all), and its CPU trace
+ does not count kernel time.
+ net-e2e does not build against ACE from #4558 on: Env.cs wires log4net
+ for log=bridge. Remove those three lines and run with log=none.]
+
 
 --------------------------------------------------------------------------------
 1. WHAT THE CURRENT IMPLEMENTATION DOES
