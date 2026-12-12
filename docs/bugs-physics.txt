@@ -606,7 +606,7 @@ G.13 AFrame.Equals compares a value against itself
      fixes there. ***
 
 G.14 Position aliased rather than copied in part morphing
-     PhysicsPart.cs:115-121 and PartArray.cs:600
+     PhysicsPart.cs:115-121 and PartArray.cs:605
      Position is a CLASS in C#; the original C++ member was by value.
      MorphToExistingObject does `Pos = template.Pos`, and UpdateParts does
      `Parts[0].Pos = Owner.Position`.
@@ -617,9 +617,10 @@ G.14 Position aliased rather than copied in part morphing
      [2026-11-25: the stated failure is UNREACHABLE today. The only
       cross-object path is PartArray.MorphToExistingObject, which is dead
       (G.4). The live alias (InitParts -> PhysicsPart.MorphToExistingObject,
-      `Pos = template.Pos`) is per object and invisible, but it is what blocks
-      sharing Setup across objects (perf-physics.txt PG.8). After
-      `Parts[0].Pos = Owner.Position` (PartArray.cs:600), a later UpdateParts
+      `Pos = template.Pos`) is left for a simple setup (one mesh) only, whose
+      Setup belongs to one object: invisible. A setup from the dat is shared
+      between objects and has no parts of its own (#4592). After
+      `Parts[0].Pos = Owner.Position` (PartArray.cs:605), a later UpdateParts
       Combine would write into Owner.Position.Frame; reachability of that not
       verified.]
 

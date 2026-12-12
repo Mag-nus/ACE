@@ -90,35 +90,9 @@ is not guarded: bugs-managers.txt M.0a.
 SECTION A - HIGH SEVERITY
 ================================================================================
 
-N.2  Fragment reassembly buffers grow without bound - remote memory exhaustion
-     NetworkSession.cs:530-535, :562
-
-     partialFragments and outOfOrderFragments have no cap, no timeout and no
-     eviction; they are cleared only in ReleaseResources() on disconnect.
-
-     FAILURE: a client sends fragments with Header.Count = 2, Index = 0 and a
-     fresh Header.Sequence each time - or single fragments with sequences far
-     above lastReceivedFragmentSequence. Each creates a MessageBuffer or
-     ClientMessage retained forever. One socket at line rate exhausts server
-     memory.
-
-     Note the asymmetry: PACKET-level reordering has a guard
-     (DoRequestForRetransmission -> AbnormalSequenceReceived), but
-     FRAGMENT-level reordering has none.
-
-     FIX: cap entries per session, evict by age, and reject fragment sequences
-     more than N ahead of the current one.
-     CHECKED 2026-12-09 on master a3e62c01f, by reading: still no cap
-     (NetworkSession.cs:552-578, :605). Not demonstrated with a client. It
-     needs a session, so a login request the server accepts.
-     FIX WRITTEN 2026-12-09: branch fragment-buffer-cap, upstream PR #4590
-     (open; the branch is merged into Claude1, not into master). A session
-     that holds more than 16,384 fragments is ended. It does not cover
-     N.14.
-
 N.14 Out-of-order packets are held without a cap between retransmit requests
-     NetworkSession.cs:401-411 (the reordering stage), :438-447
-     (DoRequestForRetransmission), on master 067a85e10
+     NetworkSession.cs:411-421 (the reordering stage), :448-457
+     (DoRequestForRetransmission), on master fc77a7caf
 
      A packet whose sequence is ahead of the next expected one is put into
      outOfOrderPackets, however far ahead. The only range check (more than
@@ -129,19 +103,23 @@ N.14 Out-of-order packets are held without a cap between retransmit requests
 
      FAILURE: after one retransmit request, every packet with a far
      sequence that arrives within the next second is kept, with its
-     fragments' data. MEASURED 2026-12-09 on master with a rig that calls
-     NetworkSession.ProcessPacket (/home/user/ace-fragcap/rig, mode
-     "packets"): 100,000 such packets were all kept, 150 MB. The rig's
-     packets carry a plain checksum, which ProcessPacket accepts for
-     anything but a retransmit request.
+     fragments' data. MEASURED 2026-12-09 on master 067a85e10 with a rig
+     that calls NetworkSession.ProcessPacket (/home/user/ace-fragcap/rig,
+     mode "packets"): 100,000 such packets were all kept, 150 MB. The
+     rig's packets carry a plain checksum, which ProcessPacket accepts
+     for anything but a retransmit request. #4590, merged since, does not
+     change this path (by reading; the rig was not run again).
      The session ends only if the packet that triggers the next request is
      out of range itself. The client receives each request, so it can
      know when the next one is due.
      NOT DEMONSTRATED: growth past one second's burst, and any of it with
-     a client over a socket. It needs a session, as N.2 does.
+     a client over a socket. It needs a session, so a login request the
+     server accepts.
 
-     This is the packet-level guard that N.2's note calls present: it
-     limits what is asked for again, not what is held.
+     The cap on held fragments (MaxHeldFragments = 16,384,
+     NetworkSession.cs:53, :645-659) does not cover these packets: it
+     counts a fragment when ProcessFragment holds it, and a held packet's
+     fragments have not been through ProcessFragment.
 
      FIX (not written): check the range before the packet is stored, and
      cap the entries. Not measured: how far ahead a retail client's
@@ -357,9 +335,9 @@ I.9  AcknowledgeSequence trusts a client-supplied ack to purge cachedPackets,
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. N.2  Cap the fragment reassembly buffers. Remote memory exhaustion from a
-          single socket, with no guard at all today. N.14 is the same
-          weakness for whole packets, and N.2's fix does not cover it.
+  1. N.14 Check an out-of-order packet's range before it is held, and cap
+          the entries. Memory growth from one session, shown for one
+          burst with a rig.
   2. N.8  Contract tracker null check - a stale contract id makes a character
           permanently unable to log in.
   3. N.5  Re-validate SessionState at execution time - the delete-during-
@@ -372,8 +350,8 @@ SECTION E - SUGGESTED PRIORITY
           response".
   6. N.11, N.9, N.12, N.13 as follow-up.
 
-NOTE: N.2 and N.11 are the same class - unvalidated client-supplied
-counts used as allocation sizes or loop bounds. This is the same pattern that
+NOTE: N.11 and N.14 are the same class - unvalidated client-supplied
+numbers used as loop bounds or to decide what is kept. This pattern
 dominates bugs-datloader.txt, but here the input is REMOTE rather than
 operator-supplied, which raises the severity considerably. A sweep for
 `new T[clientValue]` and `for (i < clientValue)` across the Handlers/,

@@ -402,8 +402,9 @@ W.19 A save that fails as a logout starts stops the logout
          stays set and the logout chain gives up (Player.cs:610). This
          window is the whole death, 2 s or more.
      The player then stays in the world, on its landblock, until the
-     forced logoff 15 minutes later, or 5 at a shutdown (bugs-managers.txt
-     M.18). Until then the account gets "character in world".
+     forced logoff 15 minutes later (PlayerManager.cs:93, 133-148), or 5
+     at a shutdown (ServerManager.cs:151-167). Until then the account gets
+     "character in world".
      A save fails only after two attempts ("[DATABASE] ... failed second
      attempt"), so it needs a database fault at that moment.
      RUN 162 (20261208-2031-sinject-1, loadtest-plan.txt C.25): 50
@@ -420,12 +421,11 @@ W.19 A save that fails as a logout starts stops the logout
      held back after a failed save, but why the return is there is not
      recorded.
 W.20 A logout that waits for a death waits for ever when the death cannot
-     finish, and a logout can be finalized twice
-     [b REPRODUCED on vm8, 2026-12-08, runs 161 and 162. a by reading.]
-     Player.cs:575-578, 606-614, 653-662; Player_Death.cs:233-240, 257-292;
-     PlayerManager.cs:445
+     finish  [BY READING. Run 162 on vm8, 2026-12-08, tested only players
+     that a landblock ticks.]
+     Player.cs:575-578, 606-614; Player_Death.cs:233-240, 257-292
 
-     a. LogOut_Inner returns while IsInDeathProcess is set, and leaves the
+     LogOut_Inner returns while IsInDeathProcess is set, and leaves the
      logout to the last step of the death: an action on the player's own
      queue, after the teleport to the lifestone, which clears the flag and
      calls LogOut_Final(true). When that action never runs, the flag stays
@@ -449,39 +449,6 @@ W.20 A logout that waits for a death waits for ever when the death cannot
      enchantments.) NOT TESTED: a player in no landblock.
      FIX: in LogOut_Inner, when IsInDeathProcess is set and
      CurrentLandblock is null, call FinalizeLogout.
-
-     b. A player that dies in the first 3.4 seconds of the logout
-     animation is finalized by the death, about 2.2 s after it, and then
-     again by the logout chain at 5.67 s: the chain checks only
-     IsInDeathProcess, which is clear again by then. The second
-     FinalizeLogout saves the old Player again and calls
-     SwitchPlayerFromOnlineToOffline, which removes whatever Player is
-     online under that guid (PlayerManager.cs:445).
-     FAILURE: nothing while the character is still offline. If it is
-     online again by then, the new Player leaves the online dictionary
-     while it is in the world, so the character can be entered once more.
-     The session that asked for the logout is too slow for that (released
-     6 s after the request, Session.cs:153). A second login of the account
-     is a new session and is not held back. That part is not reproduced.
-     RUN 162: all 50 players killed 1.0 s after the log-off request left
-     the world twice, at 3.2-3.5 s and again at 5.7-8.0 s, each time
-     with a save and SwitchPlayerFromOnlineToOffline.
-     RUN 161: the 162 players that the shutdown failsafe forced off
-     (bugs-managers.txt M.18) were finalized again 2 s later, when
-     their sessions were dropped: DropSession -> LogOffPlayer -> LogOut
-     finds CurrentLandblock null and calls FinalizeLogout at once. A
-     player that had asked to log off is skipped there (Session.cs:242):
-     the 150 forced off in run 162 left once.
-     The same second call comes from PlayerManager.Tick when a PK logoff
-     timer ends (PlayerManager.cs:117-131) for a player that something
-     else has already logged off, such as the shutdown pass.
-     FIX: FinalizeLogout sets a flag and returns at its top when it is
-     set; SwitchPlayerFromOnlineToOffline removes the entry only when it is
-     this Player.
-     The flag is WRITTEN, not merged (the user's branch
-     thread-race-condition, bugs-managers.txt M.18). RUN 164: the 50
-     players killed 1.0 s after the log-off request left the world
-     once (twice in run 162): 1,000 exit lines against 1,050.
 
 
 SECTION D - INVESTIGATED, NOT A BUG
@@ -518,8 +485,7 @@ V.9  WorldObject.cs:838 Destroy() is idempotent via IsDestroyed, and the
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. W.20, W.19 - logouts that never finish, and a logout finalized twice
-          (with bugs-managers.txt M.18). Small guards.
+  1. W.20, W.19 - logouts that never finish. Small guards.
   2. W.3  Vendor sale of an item that could not be removed - no known
           trigger (see its REACH note).
   3. W.8  Corpse rare/PK protection bypass - trivially reachable by normal

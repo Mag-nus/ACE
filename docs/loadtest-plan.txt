@@ -131,7 +131,7 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
   pqsb     pq + a character's spell book is a SortedList, 8 B a spell
            (D.20 e, perf-managers.txt P.14) (pq-spell)
   pqpp     pq + a PartArray makes its parts once, from the setup's part
-           ids (D.20 j, perf-physics.txt S.8) (pq-parts)
+           ids (D.20 j) (pq-parts)
   pqrw     pq + a context does not track the spell book's rows, and
            BiotaUpdater writes their changes (D.20 c, perf-database.txt
            Q.13) (pq-rows)
@@ -515,7 +515,8 @@ measured window.
   161  8th 20:21      sdiag-ramp-1              sdiag    dungeons  done
                       161: a shutdown during the logins (C.25,
                       RUN 161), on the user's word. It
-                      reproduces bugs-managers.txt M.18.
+                      reproduces the forced logoff from the
+                      shutdown thread (bugs-managers.txt D.9).
   162  8th 20:31      sinject-1                 sinject  dungeons  done
                       162: a shutdown with injected deaths and
                       failed saves (C.25, RUN 162), on the
@@ -524,8 +525,8 @@ measured window.
   164  8th 21:16      trinj-1                   trinj    dungeons  done
                       163 and 164: runs 161 and 162 again with
                       the fix of the user's branch
-                      thread-race-condition (C.25, RUNS 163 AND
-                      164), on the user's word.
+                      thread-race-condition, now #4589 (C.25,
+                      RUNS 163 AND 164), on the user's word.
                       153-158: the first runs with 1,000 clients,
                       one run for each idea (C.25), started 21:43
                       on the user's word. About 83 min each (the
@@ -6429,8 +6430,8 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
      the combat stance on both builds. The Olthoi egg does not turn.
      ACE.Server.Tests pass 54 of 54 on the branch.
      RUN 160, A SHUTDOWN WITH THE PLAYERS IN THE WORLD (8 December,
-     09:31-09:52, on the user's word). For bugs-managers.txt M.18:
-     a live server's shutdown of 2026-12-06 forced players off
+     09:31-09:52, on the user's word). The reason (bugs-managers.txt
+     D.9): a live server's shutdown of 2026-12-06 forced players off
      from the shutdown thread after its 5-minute failsafe.
      Build sdiag: scratch branch shutdown-diag e83a005a4 =
      ab-master2 + logging in ServerManager.ShutdownServer (the
@@ -6454,7 +6455,7 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
        09:50:55.9   exit, 38 s after stop-now
      RESULT: nobody was left online. No state dump, no failsafe,
      no forced logoff, no cross-thread report. 1,000 entered,
-     1,000 exited. The plain case does not reproduce M.18.
+     1,000 exited. The plain case does not reproduce it.
      NOT COVERED: no character died (0 corpses of players); no
      save failed; no login was in flight (all 1,000 clients were
      in the world; they got character error 4 when the sessions
@@ -6469,7 +6470,8 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
      probe 60.7 ms (max 62.5). The trace's .etlx was deleted
      (90 MB, can be made again); the VM's disk has 733 MB free.
      RUN 161, A SHUTDOWN DURING THE LOGINS (8 December, 20:21-
-     20:29, on the user's word). For bugs-managers.txt M.20: build
+     20:29, on the user's word). For a character that comes online
+     after the log-off pass, which #4589 has ended: build
      sdiag again, no injected fault. run-shutdown.sh with
      CLIENTS=1000 CDELAY=0.1 BEFORE_S=55 TRACE=0: 10 logins a
      second, loadtest on 20 dungeons at once, stop-now 55 s after
@@ -6494,8 +6496,7 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
                     ShutdownServer), 86 without
        20:27:18.89  308 sessions dropped
        20:27:20     the 162 leave the world a second time, on
-                    the world thread (bugs-worldobjects.txt
-                    W.20 b)
+                    the world thread
        20:27:34     exit, 317 s after stop-now. No crash.
      RESULT: the live server's report of 2026-12-06 is reproduced
      line for line. The 242 clients that asked to enter after
@@ -6550,8 +6551,9 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
      63.2 ms (max 73.8). The VM's disk has 436 MB free.
      RUNS 163 AND 164, THE FIX (8 December, 21:12-21:36, on the
      user's word). The user's branch thread-race-condition
-     (9dd164255 = master a3e62c01f + 3 files; PR doc
-     PR-thread-race-condition.md): DoPlayerEnterWorld refuses
+     (9dd164255 = master a3e62c01f + 3 files; merged on 12
+     December as #4589, 09b62b503, whose changed lines are those
+     of build trpr): DoPlayerEnterWorld refuses
      when ShutdownInProgress is set; the failsafe queues its
      forced logoff on the world thread and logs each player's
      state; FinalizeLogout runs once for a Player. Scratch
@@ -7207,6 +7209,21 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
           1,120,000 moves. One object keeps 216 to 336 B less (human
           setup 6,184 -> 5,848 B). On run 107's 159,905 objects about
           40 MB, not the 60 guessed above.
+        - MERGED on 12 December as #4592 (fc2dc0ebc), both changes, from
+          the user's branch physics-parts-made-once. Its two files are
+          those of q28-parts, which run 156 tested (C.25).
+          MEASURED again on 9 December, master 067a85e10 against the
+          branch: the human setup 11,456 -> 5,896 B allocated, 9,200 ->
+          5,848 B kept, 1,286-1,318 -> 768-775 ns; 81 parts 23,992 ->
+          11,864 B allocated. 256 landblocks around Holtburg (29,218
+          physics objects, 88,009 parts): 29,218 -> 330 Setups, 124.0
+          -> 107.6 MB kept, the load time the same.
+          THE RIG ABOVE COULD NOT SEE SHARED PART POSITIONS: no two
+          objects of one setup were alive in it together. With a pass
+          over two live objects of each setup, a build made wrong on
+          purpose (a kept Setup that still carries its parts) differs
+          in all 5,935 setups, and the change gives the same file as
+          master (/home/user/ace-parts/pr).
      k. BY DESIGN, not a finding: the cached contexts. The user: "we
         keep the context until the biota is no longer valid. This makes
         the saving much quicker and only the properties changed are
@@ -7667,10 +7684,6 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
         CANDIDATES for the pauses:
         - The heartbeat list reuses its node, as the creature tick
           list does. NOT BUILT. Local to Landblock.cs.
-        - Parts made once (D.20 j, pq-parts, BUILT, rigs identical):
-          a new object with the human setup allocates 6,232 B where
-          it allocated 11,456, and half of (a)'s PhysicsParts and
-          their Positions are not made.
         - A lighter spell projectile. NOT LOOKED AT. 42% of the new
           world objects in gen1 are projectiles, each a whole
           WorldObject that lives for seconds, and
@@ -7750,9 +7763,6 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            ShardDatabase, as #4586 did: it has to be made again on
            master and its rig run again. Its NOT CHECKED list
            stands.
-        b. Parts made once and one Setup for each id (D.20 j, both
-           built): 2,689,494 PhysicsPart (194 MB), half of them a
-           Setup's unused copies. About 100 and 40 MB.
         c. Position tables (MEM-3, built on pn, C.15): 486,972
            Dictionary<PositionType, Position>, two for each world
            object, 39 MB and their arrays.
@@ -7797,8 +7807,7 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
      WHAT TO DO NEXT, by what is known:
      - Ready to become PRs (built, rigs identical; each needs its
        branch from master and a fresh A/B): pq-vis with pq-vis2
-       (about 9% of the allocation); pq-parts with pq-setup
-       (smaller new objects, about 140 MB).
+       (about 9% of the allocation).
      - To build: the heartbeat list's node; pq-rows again on master
        (0.68 GB at 500 online characters, and the saves'
        allocation); SelectTargetingTactic; the position update's
