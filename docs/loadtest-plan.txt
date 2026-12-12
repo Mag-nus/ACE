@@ -6391,8 +6391,8 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
        tppr (10,220). The names, the default of 70 (doubled on
        Unix) and the hexadecimal environment variable were re-read
        in dotnet/runtime release/10.0.
-     - visible-lists (run 159's change, q28-vis as measured; open
-       upstream as #4587). New ObjectMaintVisibleObjectsTests: 3
+     - visible-lists (run 159's change, q28-vis as measured; merged
+       on 9 December as #4587). New ObjectMaintVisibleObjectsTests: 3
        tests against the LINQ that was replaced, and each fails
        with a Clear() removed. The rig again at 08:02, abm2
        against q28v: identical files with players and without;
@@ -6415,7 +6415,7 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
      ACE.Server.Tests pass 57 of 57 on the visible-lists branch (54
      without its 3 new tests). The 4 failures that CLAUDE.md lists
      did not occur. Not looked into.
-     08:40-08:52, hold-key (bugs-worldobjects.txt W.18; the user's
+     08:40-08:52, hold-key (merged on 9 December as #4588; the user's
      branch hold-key, master a3e62c01f + one line): scratch branch
      hold-key-pr aa34d6325, build hkpr. New tools/turnrig: for the
      first spawn point of each of the 28 kinds of creature in
@@ -7683,7 +7683,8 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            3,380 uint[], made again after each change.
         CANDIDATES for the pauses:
         - The heartbeat list reuses its node, as the creature tick
-          list does. NOT BUILT. Local to Landblock.cs.
+          list does. BUILT in q28-small (C.25, run 157). What it does
+          to gen0's survivors is not measured.
         - A lighter spell projectile. NOT LOOKED AT. 42% of the new
           world objects in gen1 are projectiles, each a whole
           WorldObject that lives for seconds, and
@@ -7709,25 +7710,21 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            avoid create intermediate object" in the code) with an
            Origin and four 2-byte sequence arrays. NOT BUILT.
            PositionPack is a public field of the message (mods).
-        b. GetVisibleObjects and enter_cell_server, about 9:
-           PhysicsObj[] 4.21, the set's entries 2.49 and buckets
-           0.76 (Distinct's), CylSphere 1.88. BUILT: pq-vis and
-           pq-vis2 (D.21; rigs identical; run 120 measured the
-           first two cuts at 7.1 MB/s).
         c. Saves, 8.6 (SaveBiota, inclusive; DoSaveBiota 5.5 as a
-           first frame, LoadPopulatedCollections 1.9). pq-rows (D.20
-           c) takes the tracked spell rows' part: by its rig an
-           unchanged character's save allocates 0.13 MB where it
-           allocates 1.84. With cache time 0 a non-player save reads
-           the biota first: the setting, not a finding.
+           first frame, LoadPopulatedCollections 1.9). The user's
+           branch spell-rows (D.20 c, C.25) takes the tracked spell
+           rows' part: by pq-rows' rig an unchanged character's save
+           allocates 0.13 MB where it allocates 1.84. With cache time
+           0 a non-player save reads the biota first: the setting,
+           not a finding.
         d. Target tracking, 3.4: SendVoyeurUpdate (Position 1.19,
            TargetInfo 0.72), CheckAndUpdateVoyeur (0.71, 0.45),
            HandleUpdateTarget (Position 0.34).
         e. SelectTargetingTactic, 2.4: EnumHelper.GetFlags builds
            the flag list with LINQ and boxing for every target
-           search (EnumHelper.cs:17). NOT BUILT. A replacement has
-           to give the same list: index 0 is None and the pick is
-           from index 1 on.
+           search (EnumHelper.cs:17). BUILT in q28-small (C.25, run
+           157: gone from the trace; 896 picks the same as the old
+           code's). No PR yet.
         f. ShadowObj, 2.28 (P.4, built: cand-p4).
         g. MoveToManager.HandleMoveToPosition, 2.05: a new
            MovementParameters for every call (MoveToManager.cs:416).
@@ -7757,12 +7754,10 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
         a. THE TRACKED SPELL ROWS OF ONLINE CHARACTERS ARE NOW THE
            LARGEST BLOCK THAT CODE CAN TAKE OUT (D.20 c): 2,318,054
            tracked entries, 1,831,087 of them spell rows, each with
-           two snapshots and boxed keys. pq-rows is built on the
-           older base; run 111's dump had 0.68 GB less with it for
-           500 characters. It changes BiotaUpdater and
-           ShardDatabase, as #4586 did: it has to be made again on
-           master and its rig run again. Its NOT CHECKED list
-           stands.
+           two snapshots and boxed keys. Made again on master as the
+           user's branch spell-rows (C.25): run 154 has 1.4 GB less
+           live heap and 2.3 GB less peak RSS with 1,000 characters.
+           Not a PR yet: its numbers are one run of each build.
         c. Position tables (MEM-3, built on pn, C.15): 486,972
            Dictionary<PositionType, Position>, two for each world
            object, 39 MB and their arrays.
@@ -7798,23 +7793,25 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
         c. THREAD-POOL WORKERS WAITING FOR THE NEXT PARALLEL LOOP:
            12.8% of the managed samples have
            LowLevelLifoSemaphore.Wait or WaitForSignal as their leaf
-           (three Parallel.ForEach a tick, 180 a second). NOT KNOWN
-           how much of it is CPU. A run with the environment
-           variable DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0
-           would say: a runtime setting, not code, and no build.
+           (three Parallel.ForEach a tick, 180 a second). MEASURED in
+           run 158 (C.25) with the environment variable
+           DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0: 0.13 to 0.15
+           cores less, about 7% of the server's CPU, and the world
+           update no slower. The user's branch thread-pool sets it
+           in ACE.Server.csproj. Not a PR yet.
         d. Outside the tick: sending 7.1% of the managed samples,
            saves 4.3 (with the database driver's reads).
-     WHAT TO DO NEXT, by what is known:
-     - Ready to become PRs (built, rigs identical; each needs its
-       branch from master and a fresh A/B): pq-vis with pq-vis2
-       (about 9% of the allocation).
-     - To build: the heartbeat list's node; pq-rows again on master
-       (0.68 GB at 500 online characters, and the saves'
-       allocation); SelectTargetingTactic; the position update's
-       intermediate objects.
+     WHAT TO DO NEXT, by what is known (as of 12 December):
+     - Written, each with a PR doc from one run of each build
+       (C.25), and each needs a fresh A/B on master before its PR:
+       spell-rows (3a: 1.4 GB of live heap at 1,000 players) and
+       thread-pool (4c: 7% of the CPU).
+     - Built, one run, no branch for a PR: q28-small (the heartbeat
+       list's node and SelectTargetingTactic, run 157).
+     - To build: the position update's intermediate objects (2a,
+       8% of the allocated bytes).
      - To measure before building: the physics tick's walk (4b),
-       the spell projectile (1), target tracking (2d), the thread
-       pool's waiting (4c).
+       the spell projectile (1), target tracking (2d).
      - Not a candidate any more: lock waits (4a).
 
 

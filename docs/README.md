@@ -277,12 +277,11 @@ ordering.
 ### Tier 2 — Promotion. Allocations that live long enough to be copied.
 
 - **`perf-physics.txt` M.1** — visibility lists. `GetServerObjects` copies the whole
-  landblock plus 8 adjacents, then `.Where().ToList()`, then `.Except()` (builds a
-  HashSet), then `.Distinct()` (another). Four-plus collections of hundreds of
-  references **per cell transition** — large enough and live long enough to survive a
-  Gen0 collection under load. The clearest promotion path in physics; the fix is a
-  reusable per-observer list, and since they are per-observer there is no threading
-  hazard. *(Frequency corrected: an earlier draft said "per tick" — verified to be
+  landblock plus 8 adjacents, then `.Where().ToList()`: two lists of hundreds of
+  references **per cell transition** on the outdoor path — large enough and live long
+  enough to survive a Gen0 collection under load. The clearest promotion path in
+  physics; the fix is a list that each thread keeps, as the dungeon path has since
+  #4587. *(Frequency corrected: an earlier draft said "per tick" — verified to be
   per cell-transition, roughly an order of magnitude rarer. Still Tier 2, but do not
   expect 60Hz-scale returns.)*
 - **`perf-physics.txt` M.9** — `LinkedListNode` allocations hanging off long-lived

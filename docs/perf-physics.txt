@@ -200,20 +200,23 @@ P.7  Per-cell ReaderWriterLockSlim in the collision inner loop
      swapped on mutation, or a plain Monitor.
 
 P.8  Visible-object set fully recomputed on every cell change
-     PhysicsObj.cs:2749; ObjectMaint.cs:354, 387; Landblock.cs:660-671
+     PhysicsObj.cs:2744-2765; ObjectMaint.cs:400-428, 459-542;
+     Landblock.cs:660-671
 
      handle_visible_cells - called from enter_cell_server, i.e. several times
-     per second per running player - calls GetServerObjects(true), which copies
-     this landblock PLUS ALL ADJACENTS into a new List, then runs
-     .Where().ToList(), then .Except(...).ToList() (building a HashSet), and in
-     the dungeon path also .Distinct().ToList().
+     per second per running player - builds the whole visible list again and
+     compares it with the last one. Outdoors, and for a cell seen from
+     outside, GetServerObjects(true) copies this landblock PLUS ALL ADJACENTS
+     into a new List, and .Where().ToList() makes a second.
+     Since #4587 the dungeon path gathers the cells' objects into a list and
+     a set that each thread keeps, and the comparison with the last visible
+     set uses a kept set too. Their result lists are still new each time.
 
-     On a populated landblock that is thousands of elements copied and 4-5
-     intermediate collections per call.
+     On a populated landblock outdoors that is still thousands of elements
+     copied per call.
 
-     FIX: maintain the visible set incrementally; at minimum reuse scratch
-     List/HashSet buffers and drop the Distinct (the source cells are already
-     disjoint except for the SeenOutside merge).
+     FIX: maintain the visible set incrementally: cell enter/leave already
+     tells which cells changed.
 
 P.9  Per-frame allocations in the movement iterator
      Managers/MoveToManager.cs:414, 416
@@ -787,8 +790,8 @@ M.0  THE STRUCTURAL HEADLINE   [VERIFIED DIRECTLY]
 
 M.1  Visibility lists are the only reliably PROMOTED allocation
      Common/Landblock.cs:660 (GetServerObjects), called from
-     Common/ObjectMaint.cs:352, 382, reached from PhysicsObj.cs:2741/2780/2788/2796
-     via handle_visible_cells.
+     Common/ObjectMaint.cs:474, 509, reached from
+     PhysicsObj.cs:2757/2796/2805/2812 via handle_visible_cells.
 
      *** FREQUENCY CORRECTED - THIS FINDING WAS OVERSTATED ***   [VERIFIED DIRECTLY]
      This was originally written as "once per player/monster per TICK" (i.e. 60Hz).
@@ -811,11 +814,13 @@ M.1  Visibility lists are the only reliably PROMOTED allocation
      GetServerObjects(true) builds `new List<PhysicsObj>(ServerObjects)` then
      AddRanges up to 8 adjacents. On a busy landblock - say 400 objects across
      9 blocks - that is a 3.2 KB backing array; then
-     `ApplyFilter(...).Where(...).ToList()` produces a second; then
-     PhysicsObj.cs:2749 `.Except(visibleObjects)` allocates an internal
-     HashSet; and ObjectMaint.cs:387 adds `.Distinct()` (another HashSet).
+     `ApplyFilter(...).Where(...).ToList()` produces a second.
+     The two HashSets that followed (`.Except` in handle_visible_cells and
+     `.Distinct()` in the dungeon path) are kept for each thread since
+     #4587, and so is the dungeon path's list of the cells' objects.
 
-     Four-plus collections of hundreds of references, per observer, per tick.
+     Two lists of hundreds of references, per observer, per cell change, on
+     the outdoor path. Both paths make new result lists.
 
      WHY THIS ONE MATTERS MOST: these are large enough and live long enough -
      across the whole visibility pass - to survive a Gen0 collection under load
@@ -823,9 +828,8 @@ M.1  Visibility lists are the only reliably PROMOTED allocation
      count, not the garbage count, so promoted allocations are far more
      expensive per byte than the transient churn in M.11.
 
-     FIX: cache one reusable List<PhysicsObj> per ObjectMaint - they are
-     per-observer, so no cross-thread issue - and Clear()+refill instead of
-     `new`. Replace Except/Distinct with a reusable HashSet<uint> of IDs.
+     FIX: on the outdoor path, fill a list that the thread keeps in place of
+     GetServerObjects' new one, as the dungeon path does.
      RISK: low. Confirm no caller retains the returned list beyond the tick.
 
 M.2  The Transition object graph: ~650 B and ~20 objects per transition
@@ -1036,8 +1040,8 @@ This section cannot rank its findings by actual bytes per second. Needed:
 
 
 --- M: SUGGESTED ORDER ---
-  1. M.1  Reusable visibility lists. The only confirmed promotion path, and
-          per-observer state so there is no threading hazard.
+  1. M.1  A kept list for the outdoor visibility path. The only confirmed
+          promotion path.
   2. M.7  stackalloc the 8-element BBox corner arrays on the BSP descent path.
   3. M.8, M.6  List capacities and the matrix-free vector transform.
   4. M.9  LinkedList node churn on MotionState.
@@ -1200,40 +1204,6 @@ N.6  AddVisibleObjects scans every visible object against a usually-empty
      a locked public wrapper plus an unlocked private core, so the internal
      path acquires the lock once.
 
-N.7  The visible set is recomputed wholesale and diffed with LINQ every
-     transition
-     PhysicsObj.cs:2741-2756
-
-     GetVisibleObjects(CurCell) materialises every object in the landblock plus
-     8 adjacents; then line 2749 does
-     `ObjMaint.GetVisibleObjectsValues().Except(visibleObjects).ToList()`,
-     which copies the entire VisibleObjects dictionary into a List, builds an
-     internal HashSet<PhysicsObj> over visibleObjects, and allocates a third
-     list. Three collections per transition, none reused, plus a
-     PhysicsObj.GetHashCode per element.
-
-     Nothing here is incremental, even though cell enter/leave already tells
-     you exactly WHICH cells changed.
-
-     FIX (minimum): reuse thread-static scratch buffers and replace Except with
-     an explicit loop over VisibleObjects testing membership in a set built
-     once. (Proper fix: maintain the visible set incrementally.)
-
-N.8  GetVisibleObjects accumulates duplicates and then Distinct()s them
-     ObjectMaint.cs:365-388
-
-     Objects are appended from the current cell plus EVERY entry of
-     cell.VisibleCells (dozens in dungeons), duplicates included, optionally
-     plus the whole outdoor landblock - then run through ApplyFilter (one
-     iterator) -> .Where(...) (a second) -> .Distinct() (allocates a
-     HashSet<PhysicsObj>) -> .ToList().
-
-     Cost is O(sum of cell contents) with three iterator objects and two
-     collections.
-
-     FIX: accumulate directly into a reused HashSet<PhysicsObj> applying the
-     filter inline; drop Distinct and the closure chain entirely.
-
 N.9  Every ObjectMaint insert hashes the key twice
      ObjectMaint.cs:199/202, 435/447, 554/557, 768/771, 977/982, 1055/1061,
      1066/1071
@@ -1319,10 +1289,8 @@ path.
           mechanical, and together they remove roughly 3N lock acquisitions and
           N redundant hashes per transition.
   4. N.3  stackalloc the box corners (bundle with M.7 - same fix, same file).
-  5. N.7 + N.8  Reused buffers for the visibility diff. Bundle with M.1, which
-          is the same code path.
-  6. N.4  Delete the provably-dead Sphere copy; pool the rest with M.3.
-  7. N.10, N.11, N.12, N.13 as cleanup - note N.11 and N.13 are behaviour and
+  5. N.4  Delete the provably-dead Sphere copy; pool the rest with M.3.
+  6. N.10, N.11, N.12, N.13 as cleanup - note N.11 and N.13 are behaviour and
           correctness issues, not just cost.
 
 
