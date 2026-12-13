@@ -534,16 +534,35 @@ measured window.
                       times of 154-158 are estimates); 158 ends
                       about 06:00, after the user's 8 hours.
                       153, 154 and 156 end with a heap dump.
-  165  12th 22:00     q30-base-1                abm3     dungeons  queued
-  166  12th ~23:18    q30-r1-1                  q30r     dungeons  queued
-  167  13th ~00:36    q30-pos-1                 q30p     dungeons  queued
-  168  13th ~01:54    q30-base-2                abm3     dungeons  queued
-  169  13th ~03:14    q30-r1-2                  q30r     dungeons  queued
-  170  13th ~04:32    q30-pos-2                 q30p     dungeons  queued
-                      165-170: queue30 and queue31 (C.26), armed
-                      for 22:00 on the user's word. 1,000 clients,
-                      27% of the dungeons. 168 ends with a heap
-                      dump.
+  165  12th 22:00     q30-base-1                abm3     dungeons  done
+                      165 counts: 9.07 ms a world update, under
+                      the user's 10 (C.26, RUN 165)
+  166  12th 23:18     q30-r1-1                  q30r     dungeons  done
+                      166 counts for the averages: 7.70 ms a
+                      world update against 165's 9.07, 1.899
+                      cores against 2.227. Its longest update
+                      does not compare: the server stood still
+                      for 4.3 s at 00:10 (C.26, RUN 166)
+  167  13th 00:36     q30-pos-1                 q30p     dungeons  killed
+                      167 DOES NOT COUNT: its load spread over
+                      the mainland from 01:04, and at 01:50
+                      systemd-oomd killed the terminal's process
+                      group, the queues with it (C.26, RUN 167)
+                      165-167: queue30 (C.26), started 22:00 on
+                      the user's word. 1,000 clients, 27% of the
+                      dungeons. queue31 (the second runs) and
+                      queue32 (32%) were killed while they waited
+                      and ran nothing.
+  168  -              q33-base-1                abm3     dungeons  waits
+  169  -              q33-pos-1                 q30p     dungeons  waits
+  170  -              q33-r1-1                  q30r     dungeons  waits
+  171  -              q33-base-2                abm3     dungeons  waits
+  172  -              q33-pos-2                 q30p     dungeons  waits
+  173  -              q33-r1-2                  q30r     dungeons  waits
+                      168-173: queue33 (C.26), the whole test
+                      again at 27%. Prepared, NOT STARTED: it
+                      waits for the user's word. 171 ends with a
+                      heap dump.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -6709,6 +6728,203 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      q30-pos-1 (plan-q30.txt); then 168 q30-base-2 with the heap
      dump, 169 q30-r1-2, 170 q30-pos-2 (plan-q31.txt, read when
      queue30 ends). About 78 minutes each: the last ends about 05:50.
+     RUN 165 (q30-base-1, abm3) begun 22:00:13, ready after 20 s,
+     logins 22:00:33-22:08:52, /loadtest on at 22:09:27, window
+     22:30:32-23:15:32, ended 23:17:57.
+     IT COUNTS: 1,000 of 1,000 clients to the end, no error line on
+     the clients; the database answered to the end (8,990 saves in
+     the window); no far landblock; spell rows 31,068,696 and the
+     same sum; 6 GC heaps for the whole window. Outside CPU 0.35
+     cores: the client process (0.349). Outside RAM 2,722 MiB at
+     most (2,367 in run 153): the clients' 773 and a desktop with a
+     system monitor open.
+     THE SPEED PROBE IS 67.0 ms (max 89.1), and 66-69 ms in every 10
+     minutes since it was started again at 21:35, with or without a
+     server. It was 60.2-62.4 on the 8th. So the VM is about 10%
+     slower this evening than in queue28, by the host's use or since
+     the restart: not known which. If it changes during the night,
+     the runs on each side of the change do not compare.
+     SERVER ERRORS, 82: 68 are a portal that cannot be placed
+     ("Corrupted Energy ... failed to spawn"), new with the dungeons
+     that 27% adds; 8 logins moved to a free spot and 4 creature
+     teleports, the usual kinds; one other portal and one corpse
+     that could not be placed.
+     THE LOAD: 21,399 creatures (20,880-22,418), 533 dungeons and
+     34-46 outdoor landblocks active, 4-277 dormant; about 86,000
+     objects.
+     THE WINDOW:
+                                    165
+       cores                      2.227
+       client process, cores       0.35
+       world update, ms            9.07
+         physics tick              2.67
+         multi-threaded            4.41
+         single-threaded           1.98
+       Monster_Tick, ms           11.64
+       allocation, MB/s           132.0
+       collections                  907
+       pause each, ms              60.3
+       pause in all, s             54.7
+       longest update, ms           183
+       peak RSS, MiB             10,438
+       least MemAvailable, MiB    2,285
+       heap in use after full GCs  6.2-6.3 GB
+     THE LEVEL: 27% gives 9.07 ms, 0.93 under the user's 10. The
+     seven percent over 20 brought 22% more creatures than run 153
+     had (17,541) and 8% more update time (8.39): about 0.1 ms a
+     percent, where C.26 reckoned with 0.21-0.28. Other master, other
+     client and a slower VM, so that is a rough figure; by it 10 ms
+     is near 36%. In proportion to the creatures, over the 2.8 ms of
+     the clients alone, it is near 31%. Memory grew less than
+     reckoned too: 58 MiB of RSS a percent. queue31 stays at 27% so
+     that each build has two runs at one level.
+     QUEUE32 (scripts/queue32.sh and plan-q32.txt, armed 23:25 to
+     wait for queue31's end): the three builds at 32%, which should
+     give 9.6-10.2 ms and about 10.7 GB of RSS. IT NEVER RAN (RUN
+     167). The plan file is kept for when the user wants that level.
+     WHERE THE TWO CANDIDATES STAND IN THIS RUN: the physics tick's
+     own loop (the lambda in LandblockManager.TickPhysics, which
+     holds Landblock.TickPhysics) has 6.4% of the 60 s CPU trace's
+     samples to itself, and LandblockManager.TickPhysics 13.3% with
+     its callees. PositionPack is 1.7% of the allocated bytes (30 s
+     trace, 139.2 MB/s), not counting its Origin and the four 2-byte
+     arrays. The trace by type: Byte[] 7.8%, Position 3.3,
+     MovementParameters 2.8, PhysicsObj[] 2.6, Int32[] 2.2, the
+     dictionary enumerator 2.1, ShadowObj 1.9, TargetInfo 1.9,
+     MemoryStream 1.8, PositionPack 1.7.
+     DISK: deleted 165's cpu.nettrace.etlx and alloc.nettrace.etlx
+     after the reports; 17 GB free.
+
+     RUN 166 (q30-r1-1, q30r: the physics tick walks the creatures
+     and a list of the other objects) begun 23:18:42, ready after
+     20 s, logins 23:19:01-23:27:21, /loadtest on at 23:27:56, window
+     23:49:01-00:34:01, ended 00:36:25.
+     IT COUNTS FOR THE AVERAGES: 1,000 of 1,000 clients to the end,
+     no error line on the clients; the database answered to the end
+     (8,979 saves in the window); no far landblock; spell rows
+     31,068,696 and the same sum; 6 GC heaps for the whole window;
+     70 server errors of run 165's kinds (62 the portal); speed probe
+     67.7 ms (165: 67.0); nothing else ran (client process 0.322
+     cores).
+     THE LIST IS COMPLETE UNDER LOAD: 156,154 full walks in the
+     window (77,682 in the warm-up) found no object that should have
+     been in the list and was not. No "[R1]" warning.
+     WHAT THE LIST TAKES OFF: in a tick the landblocks that tick hold
+     83,601 objects, which master walks. This build walks 21,150
+     creatures and 440 others: 25.8% of them (30.7% in the warm-up).
+     41 wake-ups a second.
+     THE LOAD: 20,976 creatures (20,802-21,132; 2.0% under 165's),
+     528 dungeons and 23-41 outdoor landblocks active.
+     THE WINDOW, with run 165 (master):
+                                    165       166
+       cores                      2.227     1.899    -14.7%
+       cores a creature, millionths 104.1    90.5    -13.1%
+       world update, ms            9.07      7.70    -15.1%
+         physics tick              2.67      1.23    -53.8%
+         multi-threaded            4.41      4.50
+         single-threaded           1.98      1.96
+       Monster_Tick, ms           11.64     11.83
+       allocation, MB/s           132.0     132.7
+       collections                  907       908
+       pause each, ms              60.3      60.3
+       pause in all, s             54.7      54.7
+       longest update, ms           183     1,478
+       peak RSS, MiB             10,438    10,366
+       least MemAvailable, MiB    2,285     2,339
+       heap in use after full GCs 6.2-6.3   6.2-6.4 GB
+     One run of each, and the second runs did not happen (RUN 167):
+     queue33 repeats both. The other two phases
+     and the monster tick are the same in both, so the loads were
+     alike and the difference is the physics tick: 1.43 ms of the
+     world thread's time a tick and 0.33 cores, 15% of the server's
+     CPU. Allocation and the GC do not change, as expected: the walk
+     allocates nothing.
+     THE SERVER STOOD STILL FOR 4.3 s at 00:10:08.9 (no log line
+     from any thread; the longest gap in run 165 is 0.49 s), and six
+     gaps of 1.1-1.5 s followed 00:12:22-00:13:44. In the 4.3 s:
+     - the three database saves in flight took 4.5 s;
+     - no collection ran for 6.2 s, and none paused long (122 ms at
+       most in the window);
+     - the world thread was 3.6 s in NetworkManager.DoSessionWork
+       (TickOutbound; 0.11 s at most in 165), which this build does
+       not change;
+     - in the runtime's counters for those 10 s the process's CPU
+       time is 6% under its usual rate, with 27% less allocated, 46%
+       fewer thread-pool items and 47% fewer lock contentions.
+     CPU time that runs on while no work is done is what a guest sees
+     when the host does not run its virtual CPUs. The VM's journal,
+     disk, paging and swap figures show nothing at that time. NOT
+     PROVEN: nothing on the VM measures the host, and a spin inside
+     the server is not ruled out. The next runs of this build show
+     whether it returns. The longest update, 1,478 ms, has all three
+     phases slow at once (their longest are 0.49, 0.41 and 0.58 s).
+     These stalls are about 11 s of 2,700 and do not move the
+     averages.
+     NOT CHECKED: what a player sees of the changed order of the
+     updates; nothing was run with a real game client.
+     DISK: deleted 166's cpu.nettrace.etlx and alloc.nettrace.etlx
+     after the reports; 16 GB free.
+
+     RUN 167 (q30-pos-1, q30p: the position update without its
+     intermediate objects) begun 00:37:10, ready after 20 s,
+     /loadtest on at 00:46:24, window from 01:07:29, KILLED at
+     01:50:09, 2 min 20 s before the window's end.
+     IT DOES NOT COUNT: ITS LOAD SPREAD. The first far landblock is
+     in the log at 01:04:45 (4350-4555), 36 of them a minute later
+     and 164 the minute after. Status lines: 701-1,120 active
+     landblocks that are not dungeons (41-98 in run 166), up to
+     81,717 creatures and 205,059 objects, a world update of 19-43
+     ms (5-minute averages). Until then the run was as the others
+     (21,191-21,288 creatures, no error line on the clients). What
+     began it is not
+     traced; it is the event of RUN 115 (a character leaves through
+     its dungeon's surface portal), which hit runs 115, 117, 123 and
+     155 on other builds. It is the second of the ten runs with
+     1,000 clients.
+     MEMORY: the server's RSS passed 12 GB at 01:17 and was 10.6-13.3
+     GB from then on. The VM began to swap at 01:10 (497 MB in use at
+     01:17, 817 at 01:22, 2.0 GB at 01:49). MemAvailable stayed over
+     runc's 800 MB line (935 MiB at the least), so runc did not end
+     the run.
+     THE KILL: at 01:50:09 systemd-oomd killed the terminal's cgroup
+     (ptyxis-spawn-....scope: "memory pressure", 59% over 10 s; 24
+     processes; 13.9 GB at its peak and 1.7 GB of swap). In that
+     group were the server, the clients, matrixc and runc, queue31
+     and queue32 (setsid and nohup do not leave a cgroup), the GC
+     tracers, hostload.py, probe.py and the session that watched the
+     queue. Nothing ran from then until the user came back at 06:48.
+     AFTERWARDS: the database answers and has 8,488 characters,
+     31,068,696 spell rows and the same sum. The run's server logs
+     were moved out of builds/q30p into the run folder, now runs/
+     20261213-0037-q30-pos-1-killed. No .etlx was made. hostload.py
+     and probe.py run again from 06:51.
+     THE SPEED PROBE at 06:51-06:53, with nothing running: 62.1,
+     65.8 and 65.6 ms, against 67-69 through runs 165-167. Too few
+     readings to say that the VM is faster now. 165 and 166
+     compare with each other (67.0 and 67.7); whether they compare
+     with later runs is for those runs' probe to show.
+     THE HARNESS, so that one run cannot take the queue with it
+     again (scripts/runc.sh, 13 December):
+     - SWAPMAX (default 400): runc ends the run with rc 2, which
+       matrixc does not try again, when the VM's swap in use has
+       grown by more than that many MiB since the run began. A run
+       that swaps does not count anyway. Run 167 would have ended at
+       01:17, 33 minutes before the kill.
+     - SPREADMAX (default 0, no check): runc ends the run when a
+       status line has more than that many active landblocks that
+       are not dungeons. With 300, run 167 would have ended at its
+       first status line of the window, 01:07.
+     NOT DONE: moving the queue out of the terminal's cgroup (a
+     systemd user unit of its own). That would be a change to how
+     things are started on the VM, for the user to decide.
+     QUEUE33 (scripts/queue33.sh [HH:MM] and plan-q33.txt), PREPARED
+     AND NOT STARTED, it waits for the user's word: the whole test
+     again at 27% with SPREADMAX=300, so that each build has two
+     runs from one session. First runs first, the position update
+     before R.1 because it has no counted run: 168 q33-base-1, 169
+     q33-pos-1, 170 q33-r1-1, then 171 q33-base-2 with the heap
+     dump, 172 q33-pos-2, 173 q33-r1-2. About 78 minutes each, 7.8
+     hours in all.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8

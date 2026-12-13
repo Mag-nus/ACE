@@ -24,8 +24,9 @@ SOURCE OF THIS DOCUMENT
   CPU, by what the load tests still show (loadtest-plan.txt D.22, run 152):
       R.1  Landblock.TickPhysics calls UpdateObjectPhysics on every object,
            60 times a second: 11.3% of the managed samples have that loop
-           as their leaf. To be measured in the server before anything is
-           built.
+           as their leaf. A build that walks the creatures and a list of
+           the other objects: physics tick 2.67 -> 1.23 ms, 0.33 cores
+           less (15%), one run of each (run 166; to be repeated).
       S.1  On a populated surface the landblock groups merge, and the
            tick runs on about one thread.
       P.4  The shadow lists are torn down and rebuilt on every move. Built
@@ -1864,8 +1865,9 @@ R.1  [HIGH at scale] The per-object loop in Landblock.TickPhysics is NOT cold
      have this loop as their leaf, and 10.2% are in the updates it reaches.
      The physics tick takes 2.41 ms of wall time for 1.85 ms of thread time,
      on 4 world threads.
-     NOT MEASURED: how many of the objects walked get past the early-outs,
-     and how many world objects a production server holds.
+     NOT MEASURED: how many of the creatures walked get past the
+     early-outs, and how many world objects a production server holds. Of
+     the other objects, 440 of 62,451 a tick can need an update (run 166).
 
      FIX: E.1's physics-active list - iterate only objects that can need an
      update. The coupling surface is small, and was checked:
@@ -1897,7 +1899,26 @@ R.1  [HIGH at scale] The per-object loop in Landblock.TickPhysics is NOT cold
      list above) and a state-based leave rule. Every 600 ticks a landblock
      walks all its objects and counts what the list lacked. Without the
      load-test load: 407 such walks, nothing missing, and creatures are
-     70% of the objects walked. Under load: runs 166 and 169 (C.26).
+     70% of the objects walked.
+     UNDER LOAD (run 166 against run 165, master; 1,000 clients, 27% of the
+     dungeons, about 21,000 creatures; one run of each, to be repeated:
+     loadtest-plan.txt C.26): the landblocks that tick hold 83,601 objects
+     a tick;
+     the build walks 21,150 creatures and 440 others, 25.8%. 156,154 full
+     walks in the window found nothing missing from the list.
+                                  master    list
+        physics tick, ms            2.67    1.23    -53.8%
+        world update, ms            9.07    7.70    -15.1%
+        cores                      2.227   1.899    -14.7%
+        allocation, MB/s           132.0   132.7
+     The other phases are equal (multi-threaded 4.41 and 4.50 ms, single-
+     threaded 1.98 and 1.96). 0.33 cores for 62,000 objects not visited 60
+     times a second is 88 ns an object: above the 25-53 ns of the table,
+     as expected of a server that touches other memory between ticks.
+     NOT BUILT: the creatures (R.V's cases). NOT CHECKED: what a player
+     sees of the changed order of updates (creatures first, then the
+     list; an object that wakes during the physics tick is updated in the
+     next one); nothing was run with a real game client.
 
 R.3  [LOW] add_outside_cell fetches the cell before it checks the array
      Common/LandCell.cs:208-222
