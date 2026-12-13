@@ -51,9 +51,8 @@ benchmark code is in [benchmarks/](benchmarks/README.md).
 
 **Review of the measured deep dive (2026-11-25).** A second, independent pass checked
 those two sections against the source and re-measured them on the real classes:
-- `perf-physics.txt` Section R: the per-object tick loop measured (R.1), the global
-  landblock lock measured under threads and its fix made safe (R.2), and real
-  physics updates run end to end with every proposed fix (R.4).
+- `perf-physics.txt` Section R: the per-object tick loop measured (R.1), and real
+  physics updates run end to end (R.4, run again on master on 2026-12-12).
 - `perf-network.txt` Section H: Section G re-measured on the real session classes
   (H.A, H.B), the Linux send-cost finding (H.1), and the inbound action path on
   the world thread (H.I, findings IN.*).
@@ -66,7 +65,6 @@ H.E are the current priority lists. New bugs are in `bugs-network.txt` F.5-F.6 a
 A second review of Sections R and H re-ran their key measurements, and they reproduce.
 R.V and H.V list what it changed:
 - the R.1 active-list design misses several wake-up sources;
-- the R.2 lock is in effect a global mutex;
 - H.2 applies to hosts with 6+ vCPU and overlaps H.1;
 - NT.3's ratio is 2-5x;
 - `ReceiveFromAsync` is no better than today's receive.
@@ -96,20 +94,9 @@ FrostfACE (~300 players online) are in `perf-managers.txt` Section G (P.14) and
   the GC often collects every 160 MB instead of every ~530 MB: with less than ~2.6 GB of
   RAM free, .NET trims the young-generation budget by memory load, unless its DATAS tuner
   last changed the budget itself (S.4).
-- The verified physics fixes (Q.E items 1-5, the PC.1 pool and PC.4's AFrame struct)
-  cut process CPU by 10% and allocation by 63% on the dungeon load. PC.4 is worth far
-  more on the whole server than on single objects. DATAS then runs fewer GC heaps, so
-  each pause gets longer (25 -> 37 ms) and total pause stops falling (S.6). On the
-  surface only about half of base's allocation is physics. The largest of the rest are
-  creature spawns (8%), the enchantment heartbeat (4%, `perf-worldobjects.txt` O.6) and
-  landblock loads (2.5%).
-- Nearly half the live heap on the dungeon load, about 2.7 of 5.9 GB, is copies of the
-  same cell geometry: each EnvCell builds its own CellStruct, about 140 copies of each
-  structure (`perf-datloader.txt` P.4, now measured). Also new: per-cell visible-cell
-  dictionaries (0.4 GB), a GUID recycle queue that grows for 6 hours, and 12 eager cache
-  dictionaries on every WorldObject (S.7). In test runs a shared-geometry cache took
-  2.7 GB off the live heap, and the other three fixes another 0.5 GB: 5.7 to 2.5 GB live,
-  10.4 to 5.0 GB peak RSS, and 6.7% fewer cores (two runs of each build, in both halves).
+- The fixes that these runs tested are in master (#4560, #4561, #4572 to #4577, #4583,
+  #4587), and the findings have left the report. What each was worth under load is in
+  [loadtest-plan.txt](loadtest-plan.txt), D.8 and D.11.
 
 Bugs seen in those runs: `bugs-command.txt` X.14, `bugs-managers.txt` M.16 and M.17,
 and `bugs-physics.txt` Q.5. The run plan, what each run tests and the results log are in
@@ -158,12 +145,13 @@ verified only **9 of 404** `PropertyInt` members carry the attribute, and none o
 combat properties do. Plausibly outweighs everything in the other eleven performance
 reports combined — and carries the largest blast radius, so measure first.
 
-**Runner-up:** two *process-wide* locks — `LandblockManager.GetLandblock` and
-`ObjectMaint.rwLock` (the latter `static`, verified) — between them substantially
-negate the parallel landblock architecture. Both are in `perf-physics.txt`.
-**Caveat:** the `ObjectMaint` one is real but its obvious fix is not — making the
-lock per-instance would deadlock (see the resolved-assumptions note below). The
-`LandblockManager` lock is the safer of the two to act on.
+**The two *process-wide* locks in physics are no longer leads.**
+`LandblockManager.GetLandblock` returns a loaded landblock without its lock since
+#4575. `ObjectMaint.rwLock` is still `static`, and making it per-instance would
+deadlock (see the resolved-assumptions note below), but its hot reads take no lock
+since #4573, and the load test with 500 clients has no lock wait left to take
+(`perf-physics.txt` F.1). What that test does show in physics is the tick walking every
+object 60 times a second (R.1).
 
 **Largest memory finding** (measured on a live shard): `perf-managers.txt` P.14.
 `PlayerManager` keeps the full biota of every character, online or not, for the life
@@ -174,11 +162,12 @@ cached EF contexts hold the same spells again as tracked rows, ~0.3 GB more
 (`perf-database.txt` Q.13). The spellbook arrays hold no object references, so they
 are unlikely to lengthen young-GC pauses.
 
-**On physics heap pressure specifically:** `perf-physics.txt` Section M establishes
-that there is **not a single `struct` in the entire 162-file physics subsystem**
-(verified). Every value type — `Sphere` (16B payload), `AFrame` (28B), `Position`
-(80B across *two* objects) — is a heap-allocated class, because the C++ port turned
-stack values into references wholesale. Section M.12 is the practical part: it
+**On physics heap pressure specifically:** `perf-physics.txt` Section M: there is **one
+`struct` in the 164-file physics subsystem**, `AFrame`, since #4561. Every other value
+type — `Sphere` (16B payload), `Position` (48B) — is a heap-allocated class, because
+the C++ port turned stack values into references wholesale. Master pools the transition
+and reuses its spheres, so an update on flat ground allocates 128 B (R.4). Section M.12
+is the practical part: it
 separates cheap Gen0 churn, which should be attacked structurally rather than one
 allocation at a time, from the genuinely *promoted* allocations (M.1 visibility
 lists, M.9 `LinkedList` nodes, H.2 `CellArray` retention) that are worth fixing
@@ -298,11 +287,9 @@ ordering.
   recipient** — estimated ~600k `byte[68]`/sec at 100 mutually-visible players, order
   40 MB/sec. It is pure Gen0, so cheap per byte. The measured pass found that rate
   ~12-60x too high for players, and `NT.3` (serialise each packet once) is the fix.
-- **`perf-physics.txt` Section M** — the physics per-frame churn. `M.0` establishes
-  there is **not one `struct` in 162 files**; `Position` costs 80 bytes across two
-  objects for 32 bytes of data. Do not pick these off individually — the leverage is
-  structural: struct conversion (`M.4`, `M.5`) and pooling (`M.3`, which has a
-  verified escape hazard — read it before attempting).
+- **`perf-physics.txt` R.4** — what is left of the physics per-update churn, measured on
+  master: 128 B per update on flat ground, a `Sphere` copy in `LandCell.FindEnvCollisions`
+  (F.11) and a `ShadowObj` (P.4) for each transition.
 
 ### One multiplier that applies to all of it
 
@@ -321,14 +308,14 @@ volume.]*
 Under the load test (`perf-physics.txt` S.2-S.4, no players) Server GC is on with 8
 heaps, and each young collection stops the world for ~25 ms. Volume does cost: one
 stop per ~530 MB allocated (every 160 MB when free memory is low, S.4). With less
-allocation DATAS drops to fewer heaps, and each stop gets longer (S.6).
+allocation DATAS drops to fewer heaps, and each stop gets longer (S.4).
 The rest is not yet profiled.
 `dotnet-counters` on `gen-0/1/2-gc-count` and `alloc-rate`
 under a populated load settles the ranking above — specifically **whether
 promotion is actually occurring**, which is the premise for putting Tier 1 and 2 ahead
 of Tier 3. Also check `GCSettings.IsServerGC`, since Gen1 cost differs sharply between
-configurations. `perf-physics.txt` Section M closes with the full list of what a
-profiler would need to establish.
+configurations. What survives a collection with 500 clients was measured since:
+`loadtest-plan.txt` D.22.
 
 ---
 
@@ -400,10 +387,12 @@ extra scrutiny:
    "dead code" entries.
 2. **"Cache it, the data is immutable."** Verified false as a generalisation here.
    `bugs-datloader.txt` D.6 documents `Texture.GetBitmap` mutating a **cached**
-   `Palette` in place. `perf-datloader.txt` P.4 originally asserted `CellStruct`
+   `Palette` in place. An earlier `perf-datloader.txt` finding asserted `CellStruct`
    geometry was "immutable and safely shareable" — it has all-public mutable fields
-   and no `readonly`. Now flagged: audit every consumer for writes before sharing
-   instances, or a per-cell allocation becomes cross-cell corruption.
+   and no `readonly`. The audit was done before master shared the geometry (#4560): no
+   writes in-tree (`perf-physics.txt` Q.C). The rule stands: audit every consumer for
+   writes before sharing instances, or a per-cell allocation becomes cross-cell
+   corruption.
 3. **"Cache it at equip time, it's static per item."** `perf-worldobjects.txt` Q.6
    proposed caching armour level and resistances at equip time while parenthetically
    noting "unless tinkered" — but a player can tinker an item *while wearing it*, so
@@ -411,9 +400,10 @@ extra scrutiny:
    mutation source (tinker, imbue, admin command, post-creation mutation) or use a
    version stamp rather than a snapshot.
 4. **"Reuse a scratch buffer / pool the object."** Safe only if the object never
-   escapes. This one was mostly handled correctly in-line — `perf-physics.txt` M.3
-   documents a verified escape hazard (`transition()` returns to five external
-   callers), and M.1 carries a "confirm no caller retains the list" caveat — but
+   escapes. This one was mostly handled correctly in-line — the transition pool had
+   a verified escape hazard (`transition()` returns its object to callers outside
+   physics; #4561 releases it only at the internal owner scopes), and
+   `perf-physics.txt` M.1 carries a "confirm no caller retains the list" caveat — but
    apply the same check to any new pooling.
 
 **Both previously-flagged assumptions have now been resolved by direct verification,
@@ -423,13 +413,13 @@ and both were wrong** — one seriously:
   would **deadlock the server**. There are twelve cross-instance calls inside
   `ObjectMaint.cs` of the form `obj.ObjMaint.<Method>(PhysicsObj)`, maintaining
   visibility "for both parties" — and they are made *while holding the lock*
-  (`AddKnownObject`, lines 194-215). With one static lock declared
+  (`AddKnownObject`, from line 279). With one static lock declared
   `SupportsRecursion` that is safe same-thread re-entry; with per-instance locks it
   is a textbook lock inversion, triggered by two players simply entering each other's
   visibility range on different worker threads. The static lock is **load-bearing,
-  not an oversight**. The contention is still real, but the fix must be lock-free
-  reads, or hoisting the paired writes out of the lock, or a total lock order — not
-  changing the field modifier. Corrected in `perf-physics.txt` F.1, which was
+  not an oversight**. Lock-free reads of the hot tables are in master (#4573). Beyond
+  that the fix must be hoisting the paired writes out of the lock, or a total lock
+  order — not changing the field modifier. Corrected in `perf-physics.txt` F.1, which was
   previously and wrongly labelled "the single best change in this document".
 - **The `ObjDesc` invalidation list was incomplete.** Reading both
   `CalculateObjDesc` implementations shows it depends on `ClothingBase`,
@@ -539,9 +529,8 @@ these together rather than fixing each twice.
 `AFrame.Equals` compares a value against itself, so pure rotation reads as
 "unchanged" and skips `transition()` entirely. Fixing it is correct, but it will
 route every rotating creature through the full collision path and *increase*
-per-frame cost. It must land alongside the allocation fixes in `perf-physics.txt`,
-or it will look like the fix caused a regression. Full note in `perf-physics.txt`
-Section E.
+per-frame cost. Measure it under load before it lands, or it will look like the fix
+caused a regression. Full note in `perf-physics.txt`, pass 2, Section E.
 
 **Work proportional to content rather than activity.** The landblock tick, broadcast
 recipient lists, and physics cell tracking all scale with total objects rather than

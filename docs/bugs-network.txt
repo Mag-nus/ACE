@@ -39,7 +39,7 @@ N.0c [MEDIUM] TailSize miscalculated for exact multiples of 448 bytes
      2026-11-27) contains this exact change, with a test at 448 and 896 bytes.
 
 N.0d [MEDIUM, SECURITY] Anti-speedhack check is fully bypassable by the client
-     NetworkSession.cs:623-628
+     NetworkSession.cs:717-722
 
          if (lastClientTime == 0)
          {
@@ -54,21 +54,7 @@ N.0d [MEDIUM, SECURITY] Anti-speedhack check is fully bypassable by the client
      always send. A modified client reporting clientTime = 0 on every echo
      causes the server to re-arm its baseline every time instead of ever
      measuring drift, permanently bypassing the speedhack-disconnect logic at
-     lines 633-660.
-
-N.0e [LOW] Wrong argument to Stream.Read corrupts LoginRequest parsing
-     PacketHeaderOptional.cs:75
-
-         var i = reader.BaseStream.Read(loginBytes, (int)position, (int)length);
-
-     The second argument to Stream.Read is the DESTINATION BUFFER OFFSET, not a
-     stream position. loginBytes is exactly `length` bytes, so this only works
-     when position == 0. A client sending LoginRequest together with
-     AckSequence makes position == 4, and the read throws ArgumentException -
-     caught by ClientPacket.Unpack's handler, so it manifests as silently
-     rejected logins rather than a crash.
-
-     FIX: Read(loginBytes, 0, (int)length).
+     lines 729-760.
 
 N.0f [WITHDRAWN] A suspected handshake-window race was later RESOLVED
      The initial sweep flagged the reorder-check-then-mutate sequence in
@@ -125,28 +111,6 @@ N.14 Out-of-order packets are held without a cap between retransmit requests
      cap the entries. Not measured: how far ahead a retail client's
      packets arrive in the captures, which sets the safe range.
      Confidence: one burst VERIFIED with the rig; the rest by reading.
-
-N.3  Turbine chat length encoding is wrong in two ways
-     GameMessages/Messages/GameMessageTurbineChat.cs:98, :104
-
-     REACHABILITY (verified 2026-11-22): (a) sits in the `senderName.Length >= 128`
-     branch, which no player or NPC name reaches - wrong code, but dead in
-     practice. (b) is the live defect: any message of 256+ characters. Fixing (a)
-     alone changes nothing observable; fix (b) at both sites.
-
-     (a) Line 98 uses message.Length where senderName.Length is intended -
-         a copy-paste error.
-     (b) Both lines write `(ushort)(0x80 | (len << 8))`, which serialises
-         little-endian as `0x80, len & 0xFF` - the high bits are lost. The
-         matching reader (TurbineChatHandler.cs:49-54) expects high-byte-first.
-
-     FAILURE: a player sends a 300-character turbine chat message. The writer
-     emits length 0x2C (44); every recipient's client reads 44 characters and
-     then misparses the remainder of the chat blob, so speakerGuid and chatType
-     are garbage. It works by accident only for lengths 128-255.
-
-     FIX: `Write((byte)(0x80 | (len >> 8))); Write((byte)(len & 0xFF));` and
-     use senderName.Length on line 98.
 
 
 SECTION B - MEDIUM SEVERITY
@@ -343,12 +307,10 @@ SECTION E - SUGGESTED PRIORITY
   3. N.5  Re-validate SessionState at execution time - the delete-during-
           enter-world window marks the sender's own character for
           deletion.
-  4. N.3  Turbine chat length encoding - two bugs, both breaking any message
-          over 255 characters.
-  5. N.4, N.6, N.7, N.10 - the appraisal/character-handler null and bounds
+  4. N.4, N.6, N.7, N.10 - the appraisal/character-handler null and bounds
           cluster. All are "one bad object silently kills a client-visible
           response".
-  6. N.11, N.9, N.12, N.13 as follow-up.
+  5. N.11, N.9, N.12, N.13 as follow-up.
 
 NOTE: N.11 and N.14 are the same class - unvalidated client-supplied
 numbers used as loop bounds or to decide what is kept. This pattern

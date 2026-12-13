@@ -1,0 +1,162 @@
+a: a  creature, flat, inside one cell   [master]   4000 updates, dt 0.2000
+   calls per update_object                                         all   same/1c
+   (number of updates in class)                                   4000      4000
+   PhysicsObj.update_object                                       1.00      1.00
+   PhysicsObj.UpdateObjectInternal                                2.00      2.00
+   PhysicsObj.transition                                          2.00      2.00
+   PhysicsObj.SetPositionInternal(Transition)                     2.00      2.00
+   PhysicsObj.set_frame                                           2.00      2.00
+   PhysicsObj.handle_all_collisions                               2.00      2.00
+   PhysicsObj.report_collision_end                                2.00      2.00
+   PhysicsObj.remove_shadows_from_cells                           2.00      2.00
+   PhysicsObj.add_shadows_to_cell(CellArray)                      2.00      2.00
+   PhysicsObj.get_object_info                                     2.00      2.00
+   PhysicsObj.UpdatePositionInternal                              2.00      2.00
+   Transition.FindTransitionalPosition                            2.00      2.00
+   Transition.TransitionalInsert                                  2.00      2.00
+   Transition.InsertIntoCell                                      2.00      2.00
+   Transition.CheckOtherCells                                     2.00      2.00
+   Transition.ValidateTransition                                  2.00      2.00
+   Transition.SetCurrentCheckPos                                  2.00      2.00
+   Transition.AdjustOffset                                        2.00      2.00
+   SpherePath.SetCheckPos                                         4.00      4.00
+   SpherePath.CacheGlobalSphere                                   8.00      8.00
+   SpherePath.AddOffsetToCheckPos(Vector3)                        2.00      2.00
+   ObjCell.find_cell_list(Position,int,List<Sphere>,...)          2.00      2.00
+   ObjCell.FindObjCollisions                                      2.00      2.00
+   LandCell.FindEnvCollisions                                     2.00      2.00
+   LandCell.find_transit_cells(sphere)                            2.00      2.00
+   LandCell.add_all_outside_cells(sphere)                         4.00      4.00
+   LandCell.add_outside_cell(x,y)                                 4.00      4.00
+   LScape.get_landcell                                            6.00      6.00
+   LScape.get_landblock                                           6.00      6.00
+   LandblockManager.GetLandblock (P.1 lock)                       6.00      6.00
+   Sequence.apply_physics                                         2.00      2.00
+   MoveToManager.UseTime                                          2.00      2.00
+   new AFrame (any ctor)                                          6.00      6.00
+   new Sphere (any ctor)                                          2.00      2.00
+   new ShadowObj                                                  2.00      2.00
+   new ObjectInfo                                                 2.00      2.00
+a-edge: a2 creature, flat, along a cell edge (2 cells)   [master]   4000 updates, dt 0.2000
+   calls per update_object                                         all   same/2c
+   (number of updates in class)                                   4000      4000
+   PhysicsObj.update_object                                       1.00      1.00
+   PhysicsObj.UpdateObjectInternal                                2.00      2.00
+   PhysicsObj.transition                                          2.00      2.00
+   PhysicsObj.SetPositionInternal(Transition)                     2.00      2.00
+   PhysicsObj.set_frame                                           2.00      2.00
+   PhysicsObj.handle_all_collisions                               2.00      2.00
+   PhysicsObj.report_collision_end                                2.00      2.00
+   PhysicsObj.remove_shadows_from_cells                           2.00      2.00
+   PhysicsObj.add_shadows_to_cell(CellArray)                      2.00      2.00
+   PhysicsObj.get_object_info                                     2.00      2.00
+   PhysicsObj.UpdatePositionInternal                              2.00      2.00
+   Transition.FindTransitionalPosition                            2.00      2.00
+   Transition.TransitionalInsert                                  2.00      2.00
+   Transition.InsertIntoCell                                      2.00      2.00
+   Transition.CheckOtherCells                                     2.00      2.00
+   Transition.ValidateTransition                                  2.00      2.00
+   Transition.SetCurrentCheckPos                                  2.00      2.00
+   Transition.AdjustOffset                                        2.00      2.00
+   SpherePath.SetCheckPos                                         4.00      4.00
+   SpherePath.CacheGlobalSphere                                   8.00      8.00
+   SpherePath.AddOffsetToCheckPos(Vector3)                        2.00      2.00
+   ObjCell.find_cell_list(Position,int,List<Sphere>,...)          2.00      2.00
+   ObjCell.FindObjCollisions                                      4.00      4.00
+   LandCell.FindEnvCollisions                                     4.00      4.00
+   LandCell.find_transit_cells(sphere)                            4.00      4.00
+   LandCell.add_all_outside_cells(sphere)                         6.00      6.00
+   LandCell.add_outside_cell(x,y)                                 8.00      8.00
+   LScape.get_landcell                                           10.00     10.00
+   LScape.get_landblock                                          10.00     10.00
+   LandblockManager.GetLandblock (P.1 lock)                      10.00     10.00
+   Sequence.apply_physics                                         2.00      2.00
+   MoveToManager.UseTime                                          2.00      2.00
+   new AFrame (any ctor)                                          6.00      6.00
+   new Sphere (any ctor)                                          2.00      2.00
+   new ShadowObj                                                  4.00      4.00
+   new ObjectInfo                                                 2.00      2.00
+b-diag: b2 creature, flat, diagonal through a cell corner   [master]   4000 updates, dt 0.2000
+   calls per update_object                                         all   same/1c   same/4c   cell/4c
+   (number of updates in class)                                   4000      3500       250       250
+   PhysicsObj.update_object                                       1.00      1.00      1.00      1.00
+   PhysicsObj.UpdateObjectInternal                                2.00      2.00      2.00      2.00
+   PhysicsObj.transition                                          2.00      2.00      2.00      2.00
+   PhysicsObj.SetPositionInternal(Transition)                     2.00      2.00      2.00      2.00
+   PhysicsObj.set_frame                                           2.00      2.00      2.00      2.00
+   PhysicsObj.change_cell                                         0.06      0.00      0.00      1.00
+   PhysicsObj.handle_all_collisions                               2.00      2.00      2.00      2.00
+   PhysicsObj.report_collision_end                                2.00      2.00      2.00      2.00
+   PhysicsObj.remove_shadows_from_cells                           2.00      2.00      2.00      2.00
+   PhysicsObj.add_shadows_to_cell(CellArray)                      2.00      2.00      2.00      2.00
+   PhysicsObj.get_object_info                                     2.00      2.00      2.00      2.00
+   PhysicsObj.handle_visible_cells_non_player                     0.06      0.00      0.00      1.00
+   PhysicsObj.UpdatePositionInternal                              2.00      2.00      2.00      2.00
+   Transition.FindTransitionalPosition                            2.00      2.00      2.00      2.00
+   Transition.TransitionalInsert                                  2.00      2.00      2.00      2.00
+   Transition.InsertIntoCell                                      2.00      2.00      2.00      2.00
+   Transition.CheckOtherCells                                     2.00      2.00      2.00      2.00
+   Transition.ValidateTransition                                  2.00      2.00      2.00      2.00
+   Transition.SetCurrentCheckPos                                  2.00      2.00      2.00      2.00
+   Transition.AdjustOffset                                        2.00      2.00      2.00      2.00
+   SpherePath.SetCheckPos                                         4.00      4.00      4.00      4.00
+   SpherePath.CacheGlobalSphere                                   8.00      8.00      8.00      8.00
+   SpherePath.AddOffsetToCheckPos(Vector3)                        2.00      2.00      2.00      2.00
+   ObjCell.find_cell_list(Position,int,List<Sphere>,...)          2.00      2.00      2.00      2.00
+   ObjCell.FindObjCollisions                                      2.75      2.11      6.50      8.00
+   LandCell.FindEnvCollisions                                     2.75      2.11      6.50      8.00
+   LandCell.find_transit_cells(sphere)                            2.75      2.11      6.50      8.00
+   LandCell.add_all_outside_cells(sphere)                         4.75      4.11      8.50     10.00
+   LandCell.add_outside_cell(x,y)                                 5.50      4.21     13.00     16.00
+   LScape.get_landcell                                            7.50      6.21     15.00     18.00
+   LScape.get_landblock                                           7.56      6.21     15.00     19.00
+   LandblockManager.GetLandblock (P.1 lock)                       7.56      6.21     15.00     19.00
+   ObjectMaint.GetVisibleObjects(cell,type)                       0.06      0.00      0.00      1.00
+   Landblock.GetServerObjects                                     0.06      0.00      0.00      1.00
+   Sequence.apply_physics                                         2.00      2.00      2.00      2.00
+   MoveToManager.UseTime                                          2.00      2.00      2.00      2.00
+   new AFrame (any ctor)                                          6.00      6.00      6.00      6.00
+   new Sphere (any ctor)                                          2.00      2.00      2.00      2.00
+   new ShadowObj                                                  2.75      2.11      6.50      8.00
+   new ObjectInfo                                                 2.00      2.00      2.00      2.00
+d: d  creature, 9.5 deg slope, inside one cell   [master]   4000 updates, dt 0.2000
+   calls per update_object                                         all   same/1c
+   (number of updates in class)                                   4000      4000
+   PhysicsObj.update_object                                       1.00      1.00
+   PhysicsObj.UpdateObjectInternal                                2.00      2.00
+   PhysicsObj.transition                                          2.00      2.00
+   PhysicsObj.SetPositionInternal(Transition)                     2.00      2.00
+   PhysicsObj.set_frame                                           2.00      2.00
+   PhysicsObj.handle_all_collisions                               2.00      2.00
+   PhysicsObj.report_collision_end                                2.00      2.00
+   PhysicsObj.remove_shadows_from_cells                           2.00      2.00
+   PhysicsObj.add_shadows_to_cell(CellArray)                      2.00      2.00
+   PhysicsObj.get_object_info                                     2.00      2.00
+   PhysicsObj.UpdatePositionInternal                              2.00      2.00
+   Transition.FindTransitionalPosition                            2.00      2.00
+   Transition.TransitionalInsert                                  6.00      6.00
+   Transition.InsertIntoCell                                      6.00      6.00
+   Transition.CheckOtherCells                                     6.00      6.00
+   Transition.ValidateTransition                                  2.00      2.00
+   Transition.SetCurrentCheckPos                                  2.00      2.00
+   Transition.StepDown                                            2.00      2.00
+   Transition.AdjustOffset                                        2.00      2.00
+   SpherePath.SetCheckPos                                         4.00      4.00
+   SpherePath.SaveCheckPos                                        2.00      2.00
+   SpherePath.CacheGlobalSphere                                  18.00     18.00
+   SpherePath.AddOffsetToCheckPos(Vector3)                        6.00      6.00
+   ObjCell.find_cell_list(Position,int,List<Sphere>,...)          6.00      6.00
+   ObjCell.FindObjCollisions                                      6.00      6.00
+   LandCell.FindEnvCollisions                                     8.00      8.00
+   LandCell.find_transit_cells(sphere)                            6.00      6.00
+   LandCell.add_all_outside_cells(sphere)                        12.00     12.00
+   LandCell.add_outside_cell(x,y)                                12.00     12.00
+   LScape.get_landcell                                           18.00     18.00
+   LScape.get_landblock                                          18.00     18.00
+   LandblockManager.GetLandblock (P.1 lock)                      18.00     18.00
+   Sequence.apply_physics                                         2.00      2.00
+   MoveToManager.UseTime                                          2.00      2.00
+   new AFrame (any ctor)                                          6.00      6.00
+   new Sphere (any ctor)                                          8.00      8.00
+   new ShadowObj                                                  2.00      2.00
+   new ObjectInfo                                                 2.00      2.00

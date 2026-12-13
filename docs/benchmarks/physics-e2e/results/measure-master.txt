@@ -1,0 +1,126 @@
+a              a  creature, flat, inside one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     128.0 B (reps 128.0..128.0; first rep 128.0)   time best      769 ns  median      777 ns   n=155000x9   hash20k=8B00AC7656D1EF77
+      no cell change    shadowCells=1  n= 200000  bytes mean    128.0 (min 128, median 128, max 128)  time median     750 ns  p10     720 ns
+a-edge         a2 creature, flat, along a cell edge (2 cells)  [ShadowObjects dictionary entries: 2, live: 2]
+   [master] per update_object (dt 0.2000 s):     240.0 B (reps 240.0..240.0; first rep 240.0)   time best     1025 ns  median     1028 ns   n=117000x9   hash20k=7C86FFEF13920E07
+      no cell change    shadowCells=2  n= 200000  bytes mean    240.0 (min 240, median 240, max 240)  time median    1000 ns  p10     980 ns
+b              b  creature, flat, crossing a cell boundary  [ShadowObjects dictionary entries: 2, live: 2]
+   [master] per update_object (dt 0.2000 s):     217.5 B (reps 217.5..217.5; first rep 217.5)   time best      801 ns  median      812 ns   n=149000x9   hash20k=88974CCFC3F5FDE2
+      no cell change    shadowCells=1  n= 181250  bytes mean    176.0 (min 176, median 176, max 176)  time median     750 ns  p10     720 ns
+      no cell change    shadowCells=2  n=   6250  bytes mean    208.0 (min 208, median 208, max 208)  time median     880 ns  p10     860 ns
+      cell change       shadowCells=1  n=   6250  bytes mean    808.0 (min 808, median 808, max 808)  time median    1209 ns  p10    1190 ns
+      cell change       shadowCells=2  n=   6250  bytes mean    840.0 (min 840, median 840, max 840)  time median    1270 ns  p10    1240 ns
+b-diag         b2 creature, flat, diagonal through a cell corner  [ShadowObjects dictionary entries: 4, live: 1]
+   [master] per update_object (dt 0.2000 s):     189.5 B (reps 189.5..189.5; first rep 189.5)   time best      902 ns  median      905 ns   n=132000x9   hash20k=957EFF75519C4D02
+      no cell change    shadowCells=1  n= 175000  bytes mean    131.4 (min 128, median 128, max 224)  time median     750 ns  p10     720 ns
+      no cell change    shadowCells=4  n=  12500  bytes mean    272.0 (min 224, median 320, max 320)  time median    1450 ns  p10    1100 ns
+      cell change       shadowCells=4  n=  12500  bytes mean    920.0 (min 920, median 920, max 920)  time median    1820 ns  p10    1790 ns
+c              c  creature, flat, crossing a landblock boundary  [ShadowObjects dictionary entries: 2, live: 2]
+   [master] per update_object (dt 0.2000 s):     217.5 B (reps 217.5..217.5; first rep 217.5)   time best      816 ns  median      824 ns   n=144000x9   hash20k=4428709E5C82A7BE
+      no cell change    shadowCells=1  n= 181250  bytes mean    176.0 (min 176, median 176, max 176)  time median     760 ns  p10     720 ns
+      no cell change    shadowCells=2  n=   6250  bytes mean    208.0 (min 208, median 208, max 208)  time median     910 ns  p10     890 ns
+      landblock change  shadowCells=1  n=   6250  bytes mean    808.0 (min 808, median 808, max 808)  time median    1260 ns  p10    1240 ns
+      landblock change  shadowCells=2  n=   6250  bytes mean    840.0 (min 840, median 840, max 840)  time median    1350 ns  p10    1320 ns
+c-diag         c2 creature, flat, diagonal through a landblock corner  [ShadowObjects dictionary entries: 4, live: 1]
+   [master] per update_object (dt 0.2000 s):     189.5 B (reps 189.5..189.5; first rep 189.5)   time best      878 ns  median      883 ns   n=137000x9   hash20k=53A75CB7FE9B1808
+      no cell change    shadowCells=1  n= 175000  bytes mean    131.4 (min 128, median 128, max 224)  time median     720 ns  p10     700 ns
+      no cell change    shadowCells=4  n=  12500  bytes mean    272.0 (min 224, median 320, max 320)  time median    1610 ns  p10    1140 ns
+      landblock change  shadowCells=4  n=  12500  bytes mean    920.0 (min 920, median 920, max 920)  time median    1950 ns  p10    1930 ns
+d              d  creature, 9.5 deg slope, inside one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     368.0 B (reps 368.0..368.0; first rep 368.0)   time best     1418 ns  median     1432 ns   n=84000x9   hash20k=CB0B616DFA2E99EC
+      no cell change    shadowCells=1  n= 168000  bytes mean    368.0 (min 368, median 368, max 368)  time median    1380 ns  p10    1340 ns
+d-cross        d2 creature, 9.5 deg slope, crossing a cell boundary  [ShadowObjects dictionary entries: 2, live: 1]
+   [master] per update_object (dt 0.2000 s):     409.7 B (reps 409.7..409.7; first rep 409.7)   time best     1492 ns  median     1496 ns   n=78000x9   hash20k=0A00DC0BE61E22EF
+      no cell change    shadowCells=1  n= 141042  bytes mean    368.2 (min 368, median 368, max 400)  time median    1410 ns  p10    1360 ns
+      no cell change    shadowCells=2  n=   5342  bytes mean    406.4 (min 400, median 400, max 432)  time median    1689 ns  p10    1660 ns
+      cell change       shadowCells=1  n=   3740  bytes mean   1000.0 (min 1000, median 1000, max 1000)  time median    2020 ns  p10    1990 ns
+      cell change       shadowCells=2  n=   5876  bytes mean   1032.0 (min 1032, median 1032, max 1032)  time median    2200 ns  p10    2170 ns
+d-hills        d3 creature, rolling hills, 90 m diagonal  [ShadowObjects dictionary entries: 34, live: 1]
+   [master] per update_object (dt 0.2000 s):     397.8 B (reps 397.8..397.9; first rep 397.8)   time best     1538 ns  median     1557 ns   n=77000x9   hash20k=3E3D787CA501DC1A
+      no cell change    shadowCells=1  n= 141255  bytes mean    368.1 (min 272, median 368, max 400)  time median    1410 ns  p10    1380 ns
+      no cell change    shadowCells=2  n=   5974  bytes mean    413.7 (min 400, median 400, max 432)  time median    1890 ns  p10    1760 ns
+      cell change       shadowCells=1  n=    715  bytes mean    952.9 (min 904, median 1000, max 1000)  time median    2030 ns  p10    1850 ns
+      cell change       shadowCells=2  n=   3347  bytes mean    998.6 (min 936, median 1032, max 1032)  time median    2350 ns  p10    2060 ns
+      landblock change  shadowCells=1  n=    364  bytes mean   1000.0 (min 1000, median 1000, max 1000)  time median    2240 ns  p10    2120 ns
+      landblock change  shadowCells=2  n=   2345  bytes mean   1032.0 (min 1032, median 1032, max 1032)  time median    2540 ns  p10    2480 ns
+e              e  creature standing still (MovementManager => stays Active)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):       0.0 B (reps 0.0..0.0; first rep 0.0)   time best       46 ns  median       46 ns   n=2545000x9   hash20k=7C6C8100C243FE85
+      no cell change    shadowCells=1  n= 200000  bytes mean      0.0 (min 0, median 0, max 0)  time median      70 ns  p10      60 ns
+e-inactive     e2 object standing still, no MovementManager (goes inactive)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):       0.0 B (reps 0.0..0.0; first rep 0.0)   time best        9 ns  median        9 ns   n=12735000x9   hash20k=67BD2AF06BF0DF85
+      no cell change    shadowCells=1  n= 200000  bytes mean      0.0 (min 0, median 0, max 0)  time median      20 ns  p10      20 ns
+f-near-0       f  creature passing 0 cylsphere objects in its cell, no contact  (crowd=0)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     176.0 B (reps 176.0..176.0; first rep 176.0)   time best      775 ns  median      779 ns   n=153000x9   hash20k=8B00AC7656D1EF77
+      no cell change    shadowCells=1  n= 200000  bytes mean    176.0 (min 176, median 176, max 176)  time median     770 ns  p10     740 ns
+f-near-5       f  creature passing 5 cylsphere objects in its cell, no contact  (crowd=5)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     128.0 B (reps 128.0..128.0; first rep 128.0)   time best      920 ns  median      935 ns   n=129000x9   hash20k=8B00AC7656D1EF77
+      no cell change    shadowCells=1  n= 200000  bytes mean    128.0 (min 128, median 128, max 128)  time median     910 ns  p10     890 ns
+f-near-20      f  creature passing 20 cylsphere objects in its cell, no contact  (crowd=20)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     176.0 B (reps 176.0..176.0; first rep 176.0)   time best     1479 ns  median     1487 ns   n=81000x9   hash20k=8B00AC7656D1EF77
+      no cell change    shadowCells=1  n= 162000  bytes mean    176.0 (min 176, median 176, max 176)  time median    1460 ns  p10    1429 ns
+f-near-50      f  creature passing 50 cylsphere objects in its cell, no contact  (crowd=50)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     176.0 B (reps 176.0..176.0; first rep 176.0)   time best     2554 ns  median     2586 ns   n=47000x9   hash20k=8B00AC7656D1EF77
+      no cell change    shadowCells=1  n=  94000  bytes mean    176.0 (min 176, median 176, max 176)  time median    2500 ns  p10    2460 ns
+f-slide-5      f  creature sliding along a wall, 5 cylsphere objects in its cell  (crowd=5 wall=5)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     303.7 B (reps 303.7..303.8; first rep 303.8)   time best     1202 ns  median     1210 ns   n=98000x9   hash20k=448BF0E3BD3F46D6
+      no cell change    shadowCells=1  n= 196000  bytes mean    303.8 (min 192, median 304, max 456)  time median    1200 ns  p10     990 ns
+f-slide-20     f  creature sliding along a wall, 20 cylsphere objects in its cell  (crowd=20 wall=11)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     352.5 B (reps 352.5..352.7; first rep 352.5)   time best     1923 ns  median     1937 ns   n=62000x9   hash20k=88E549F28F33C263
+      no cell change    shadowCells=1  n= 124000  bytes mean    352.6 (min 240, median 352, max 504)  time median    1910 ns  p10    1530 ns
+f-slide-50     f  creature sliding along a wall, 50 cylsphere objects in its cell  (crowd=50 wall=11)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     303.9 B (reps 303.9..304.7; first rep 304.0)   time best     3424 ns  median     3435 ns   n=35000x9   hash20k=88E549F28F33C263
+      no cell change    shadowCells=1  n=  70000  bytes mean    304.7 (min 192, median 304, max 456)  time median    3430 ns  p10    2550 ns
+m              B  missile r=0.1, 20 m/s, 30 Hz, flat  [ShadowObjects dictionary entries: 2, live: 1]
+   [master] per update_object (dt 0.0334 s):     324.3 B (reps 324.3..324.3; first rep 324.3)   time best     1222 ns  median     1229 ns   n=98000x9   hash20k=5B06648CCFDCF6C2
+      no cell change    shadowCells=1  n= 180922  bytes mean    304.0 (min 304, median 304, max 304)  time median    1160 ns  p10    1140 ns
+      no cell change    shadowCells=2  n=   7539  bytes mean    336.0 (min 336, median 336, max 336)  time median    1590 ns  p10    1320 ns
+      cell change       shadowCells=2  n=   7539  bytes mean    800.0 (min 800, median 800, max 800)  time median    1650 ns  p10    1470 ns
+m-big          B  missile r=0.3, 20 m/s, 30 Hz, flat  [ShadowObjects dictionary entries: 2, live: 1]
+   [master] per update_object (dt 0.0334 s):     196.3 B (reps 196.3..196.3; first rep 196.3)   time best      667 ns  median      672 ns   n=177000x9   hash20k=FC4264001470469D
+      no cell change    shadowCells=1  n= 184614  bytes mean    176.0 (min 176, median 176, max 176)  time median     630 ns  p10     610 ns
+      no cell change    shadowCells=2  n=   7693  bytes mean    208.0 (min 208, median 208, max 208)  time median     870 ns  p10     790 ns
+      cell change       shadowCells=2  n=   7693  bytes mean    672.0 (min 672, median 672, max 672)  time median     960 ns  p10     930 ns
+m-big-slow     B  missile r=0.3, 8 m/s (1 step per transition), 30 Hz, flat  [ShadowObjects dictionary entries: 2, live: 1]
+   [master] per update_object (dt 0.0334 s):     136.0 B (reps 136.0..136.0; first rep 136.0)   time best      391 ns  median      395 ns   n=310000x9   hash20k=B34108FDB7C15CA6
+      no cell change    shadowCells=1  n= 176921  bytes mean    114.8 (min 112, median 112, max 144)  time median     360 ns  p10     340 ns
+      no cell change    shadowCells=2  n=  15386  bytes mean    144.0 (min 144, median 144, max 144)  time median     480 ns  p10     460 ns
+      cell change       shadowCells=2  n=   7693  bytes mean    608.0 (min 608, median 608, max 608)  time median     660 ns  p10     630 ns
+a-free         a  creature (AllowFreeHeading setup), flat, one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     176.0 B (reps 176.0..176.0; first rep 176.0)   time best      752 ns  median      762 ns   n=159000x9   hash20k=8B00AC7656D1EF77
+      no cell change    shadowCells=1  n= 200000  bytes mean    176.0 (min 176, median 176, max 176)  time median     750 ns  p10     720 ns
+a-anim         a  creature + cyclic 30 fps animation, flat, one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     128.0 B (reps 128.0..128.0; first rep 128.0)   time best      831 ns  median      844 ns   n=136000x9   hash20k=8B00AC7656D1EF77
+      no cell change    shadowCells=1  n= 200000  bytes mean    128.0 (min 128, median 128, max 128)  time median     820 ns  p10     790 ns
+a-moveto       a  creature with a MoveToPosition in progress (MoveToManager.UseTime live), flat, one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     419.0 B (reps 419.0..419.0; first rep 419.0)   time best      832 ns  median      845 ns   n=144000x9   hash20k=8B00AC7656D1EF77
+      no cell change    shadowCells=1  n= 200000  bytes mean    419.0 (min 416, median 416, max 464)  time median     850 ns  p10     810 ns
+a-roamed       a  creature, flat, one cell, after touring 256 cells  (ShadowObjects.Count=256)  [ShadowObjects dictionary entries: 256, live: 1]
+   [master] per update_object (dt 0.2000 s):     176.0 B (reps 176.0..176.0; first rep 176.0)   time best     1023 ns  median     1030 ns   n=115000x9   hash20k=64806AE3BF920B27
+      no cell change    shadowCells=1  n= 200000  bytes mean    176.0 (min 176, median 176, max 176)  time median    1029 ns  p10     990 ns
+a-1part        a  creature with 1 part, flat, one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     128.0 B (reps 128.0..128.0; first rep 128.0)   time best      727 ns  median      735 ns   n=165000x9   hash20k=8B00AC7656D1EF77
+      no cell change    shadowCells=1  n= 200000  bytes mean    128.0 (min 128, median 128, max 128)  time median     710 ns  p10     680 ns
+a-34parts      a  creature with 34 parts, flat, one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     176.0 B (reps 176.0..176.0; first rep 176.0)   time best      794 ns  median      802 ns   n=150000x9   hash20k=8B00AC7656D1EF77
+      no cell change    shadowCells=1  n= 200000  bytes mean    176.0 (min 176, median 176, max 176)  time median     780 ns  p10     760 ns
+a-fast         a  creature at 7 m/s (2 steps per transition), flat, one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     192.0 B (reps 192.0..192.0; first rep 192.0)   time best     1118 ns  median     1124 ns   n=105000x9   hash20k=7F98FCB45B7C6A05
+      no cell change    shadowCells=1  n= 200000  bytes mean    192.0 (min 192, median 192, max 192)  time median    1110 ns  p10    1080 ns
+a-30hz         a  creature, flat, one cell, dt 1/30  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.0334 s):      64.0 B (reps 64.0..64.0; first rep 64.0)   time best      373 ns  median      377 ns   n=316000x9   hash20k=5B266938487B9395
+      no cell change    shadowCells=1  n= 200000  bytes mean     64.0 (min 64, median 64, max 64)  time median     380 ns  p10     370 ns
+f-sph-near-20  f  creature passing 20 sphere objects in its cell, no contact  (crowd=20)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     128.0 B (reps 128.0..128.0; first rep 128.0)   time best     1573 ns  median     1585 ns   n=76000x9   hash20k=8B00AC7656D1EF77
+      no cell change    shadowCells=1  n= 152000  bytes mean    128.0 (min 128, median 128, max 128)  time median    1530 ns  p10    1500 ns
+b-pop-50       b  creature, flat, crossing a cell boundary, 50 other objects in the landblock  (pop=50)  [ShadowObjects dictionary entries: 2, live: 1]
+   [master] per update_object (dt 0.2000 s):     242.5 B (reps 242.5..242.5; first rep 242.5)   time best      832 ns  median      836 ns   n=145000x9   hash20k=88974CCFC3F5FDE2
+      no cell change    shadowCells=1  n= 181250  bytes mean    176.0 (min 176, median 176, max 176)  time median     740 ns  p10     720 ns
+      no cell change    shadowCells=2  n=   6250  bytes mean    208.0 (min 208, median 208, max 208)  time median     870 ns  p10     850 ns
+      cell change       shadowCells=1  n=   6250  bytes mean   1208.0 (min 1208, median 1208, max 1208)  time median    1569 ns  p10    1540 ns
+      cell change       shadowCells=2  n=   6250  bytes mean   1240.0 (min 1240, median 1240, max 1240)  time median    1610 ns  p10    1580 ns
+b-pop-200      b  creature, flat, crossing a cell boundary, 200 other objects in the landblock  (pop=200)  [ShadowObjects dictionary entries: 2, live: 2]
+   [master] per update_object (dt 0.2000 s):     317.5 B (reps 317.5..317.5; first rep 317.5)   time best      899 ns  median      910 ns   n=131000x9   hash20k=88974CCFC3F5FDE2
+      no cell change    shadowCells=1  n= 181250  bytes mean    176.0 (min 176, median 176, max 176)  time median     770 ns  p10     750 ns
+      no cell change    shadowCells=2  n=   6250  bytes mean    208.0 (min 208, median 208, max 208)  time median     910 ns  p10     890 ns
+      cell change       shadowCells=1  n=   6250  bytes mean   2408.0 (min 2408, median 2408, max 2408)  time median    2140 ns  p10    2080 ns
+      cell change       shadowCells=2  n=   6250  bytes mean   2440.0 (min 2440, median 2440, max 2440)  time median    2170 ns  p10    2120 ns

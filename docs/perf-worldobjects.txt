@@ -144,7 +144,7 @@ O.6  Top-layer queries: no per-tick memo, group-by plus triple OrderByDescending
      form, with the same group by and three sorts, and it is never cached.
      EnchantmentManager.HeartBeat (EnchantmentManager.cs:1222) runs it every
      5 s for every object that has enchantments.
-     MEASURED (perf-physics.txt S.6, base build, 30 s allocation sample):
+     MEASURED (loadtest-plan.txt D.13, base build, 30 s allocation sample):
      EnchantmentManager.HeartBeat is 3.9% of everything allocated on the
      surface load, about 7 MB/s, and 0.4% on the dungeon load. The same
      single-pass scan fixes it.

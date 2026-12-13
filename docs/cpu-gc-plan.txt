@@ -159,14 +159,6 @@ behaviour change. Each needs its own validation.
     ownership of fragment data, so review the send path carefully.
         -> perf-network.txt P.2
 
-18. Lock-free fast path in LandblockManager.GetLandblock.
-    A global upgradeable ReaderWriterLockSlim permits ONE upgradeable reader
-    process-wide, entered up to 9x per sphere per step by every physics thread.
-    Read landblocks[x,y] volatile first, return if non-null, lock only to load.
-    Concurrency change - but contained, and it is the safer of the two
-    process-wide locks.
-        -> perf-physics.txt P.1, and F.12 (which removes 9x redundant entries)
-
 
 ================================================================================
 TIER 3 - COUPLING-HEAVY: VERIFY THE INVARIANT BEFORE TOUCHING
@@ -192,35 +184,27 @@ Measure before and after - several are large enough to regress if done wrong.
     Making rwLock per-instance WOULD DEADLOCK: twelve cross-instance
     `obj.ObjMaint.<Method>()` calls are made WHILE HOLDING the lock, safe today
     only because one static lock with SupportsRecursion is re-entered on the
-    same thread. Do the lock-free-reads variant, or hoist the paired writes out
-    of the lock first.
-        -> perf-physics.txt F.1 (retraction and three alternatives)
+    same thread. The hot reads take no lock since #4573, and the load test
+    with 500 clients has no lock wait left to take. What is left is to hoist
+    the paired writes out of the lock.
+        -> perf-physics.txt F.1 (the retraction and what is left)
 
 21. CellArray rewrite (bugs-physics.txt H.2 / Section H).
     Simultaneously a correctness bug and an uptime-proportional performance
-    problem; a prerequisite for item 26. Full replacement class is written up.
+    problem. Full replacement class is written up.
 
 22. Skip shadow teardown/rebuild when the cell set is unchanged.
-    Depends on item 25 landing first (otherwise the "unchanged" comparison is
-    never true), and on the cell-set comparison being reliable.
+    BUILT AND LOAD-TESTED TWICE: 1.6-1.7% less allocation, no gain in tick
+    time. Not in a PR.
         -> perf-physics.txt P.4
 
-23. Transition pooling.
-    VERIFIED ESCAPE HAZARD: transition() returns the object and five callers
-    OUTSIDE physics retain it (WorldObject.cs:332/370/392/421,
-    Player_Inventory.cs:1492). Needs an explicit release point or the data
-    copied out. Also needs items 25, the SpherePath.InitSphere append fix, and
-    CollisionInfo.CollideObject clearing - otherwise the pool becomes a leak.
-        -> perf-physics.txt M.3
-
-24. Struct conversions (AFrame/Position/Sphere).
-    Position costs 80 bytes across two objects for 32 bytes of data; there is
-    not one struct in the whole 162-file physics subsystem.
-    RISK: AFrame fields are mutated through shared references; Sphere is mutated
-    through shared LIST references (list[i].Center = x does not compile for a
-    struct, and foreach mutation silently no-ops).
+24. Struct conversions (Sphere and the small types).
+    AFrame is a struct since #4561, and Position stays a class
+    (perf-physics.txt PC.5).
+    RISK: Sphere is mutated through shared LIST references (list[i].Center = x
+    does not compile for a struct, and foreach mutation silently no-ops).
     Convert only the verified-safe set first: Ray, BBox, Vertex, ObjectInfo.
-        -> perf-physics.txt M.4, M.5
+        -> perf-physics.txt M.5
 
 25. Caching derived combat values.
     Armor totals/resistances, CreatureSkill.Current, ObjDesc, enchantment
@@ -231,18 +215,6 @@ Measure before and after - several are large enough to regress if done wrong.
         (@morph), which would render the old model to every observer
     PREFER A VERSION STAMP over an enumerated hook list.
         -> perf-worldobjects.txt Q.4, Q.6, O.4, O.6, P.2
-
-26. CellStruct sharing.
-    perf-datloader.txt P.4 assumed "geometry is immutable and safely shareable".
-    CellStruct has all-public mutable fields, and this codebase has a PROVEN
-    counterexample of a cached dat object being mutated in place
-    (bugs-datloader.txt D.6, the Palette). Audit consumers for writes first.
-    [AUDITED 2026-11-25: no post-construction writes to Polygon, Vertex,
-     BSPNode or their Spheres in-tree; sharing is safe except against mods.
-     See perf-physics.txt Q.C.]
-    [MEASURED 2026-11-27: about 140 copies of each cell structure on the
-     dungeon load test, about 2.7 GB of a 5.9 GB live heap. Do this before
-     PG.4. See perf-physics.txt S.7.]
 
 27. Quadratic insertion nesting (O.1).
     Real 3-5x structural multiplier - but it also changes HOW MANY
@@ -260,10 +232,7 @@ harness). That is now the binding constraint, not the accuracy of the analysis.
 
 [UPDATE 2026-11-25. Physics and networking now have measurements and harnesses:
  docs/benchmarks/, perf-physics.txt Sections Q-R and perf-network.txt Sections
- G-H. They change this plan's order in four places:
-   - The global landblock lock (perf-physics.txt P.1) is measured: total
-     throughput FALLS as threads are added. Its fix as first written is
-     unsafe; use perf-physics.txt R.2. With PG.1 this is the top physics item.
+ G-H. They change this plan's order in three places:
    - The per-object physics tick loop (perf-entity-server.txt E.1) is
      measured at up to ~0.8 CPU-seconds per second at 300,000 loaded objects
      (perf-physics.txt R.1). Count objects on a live server to place it.
@@ -303,8 +272,8 @@ SUMMARY
           substantial and they reduce measurement noise.
   MEASURE Establish the baseline. Without it the Tier 2/3 ordering is a
           hypothesis.
-  TIER 2   8 items, local reasoning but real algorithm or behaviour changes.
-  TIER 3   9 items, containing the biggest claimed wins AND every retraction.
+  TIER 2   7 items, local reasoning but real algorithm or behaviour changes.
+  TIER 3   7 items, containing the biggest claimed wins AND every retraction.
           Establish the invariant first, every time.
 
 If you do nothing else: Tier 1 items 1, 2, 4 and 5. That is one config flag

@@ -75,7 +75,7 @@ outputs of the runs the reports quote.
 
 ### physics-e2e
 
-This harness does not use `AceBin`. It builds its own copies of ACE.Server from a
+By default this harness takes no `AceBin`. It builds its own copies of ACE.Server from a
 copy of the repo's `Source/` folder, one per proposed fix:
 
 ```
@@ -88,10 +88,15 @@ dotnet out/base/PhysE2E.dll measure a
 dotnet out/pg1/PhysE2E.dll measure a
 ```
 
-- `variants/<name>/source.diff` is each fix as a source diff. Every one applies to
-  the current tree with `git apply -p1` from the repo root. `items1to5` is
-  Section Q.E items 1-5 together; `q2` is Q.E item 2 (PC.7 + PC.8 + PC.11);
-  `pc2naive` is the deliberately wrong version used as a negative control.
+- `variants/<name>/source.diff` is each fix as a source diff, written against the
+  code before #4560. Master has each fix in some form except `pg7`, the only diff
+  that still applies (`git apply -p1` from the repo root). `pc2naive` is the
+  deliberately wrong version used as a negative control.
+- `results/measure-master.txt`, `count-master.txt` and `ab-master.txt` are the runs on
+  master (2026-12-12). For those the harness was built once against a Release build
+  of ACE.Server, with no variants:
+  `dotnet build PhysE2E.csproj -c Release -p:AceBin=<ACE.Server bin folder>
+  -p:UseAsp=true -o out/master`.
 - `walk --dump` and `walk --compare` run the identical-results check.
 - Count calls with `DOTNET_JitNoInline=1`. A Harmony prefix is bypassed wherever
   the JIT inlined its target.

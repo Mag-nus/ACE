@@ -327,8 +327,8 @@ SECTION D - INVESTIGATED, NOT A BUG
 ================================================================================
 Recorded so a later pass does not re-burn effort on these.
 
-D.1  Cells.Values.ElementAt(i) inside loops that APPEND to the same collection
-     (PhysicsObj.cs:2490, ObjCell.cs:357, Transition.cs:163) is INTENTIONAL
+D.1  CellArray.GetCellAt(i) inside loops that APPEND to the same collection
+     (PhysicsObj.cs:2506, ObjCell.cs:357, Transition.cs:163) is INTENTIONAL
      grow-during-iteration. Commented-out snapshot code nearby shows a previous
      author tried .ToList() and reverted it - a snapshot silently drops transit
      cells discovered mid-loop. BOTH passes independently found this same
@@ -498,8 +498,8 @@ G.5  Mismatched action-stamp masks break command sequencing after ~32k actions
 
 G.6  Three independent defects in InterpolationManager (latent)
      Managers/InterpolationManager.cs:253, 9/41, 163
-     (a) `frame = offset;` rebinds a LOCAL - AFrame is a class, so the caller's
-         frame is untouched. Siblings StickyManager.cs:99-121 and
+     (a) `frame = offset;` writes a LOCAL - the parameter is by value, so the
+         caller's frame is untouched. Siblings StickyManager.cs:99-121 and
          ConstraintManager.cs:71-76 correctly mutate in place.
      (b) PositionQueue is declared but NEVER ALLOCATED anywhere in the tree -
          NRE on first use at line 41.
@@ -509,8 +509,8 @@ G.6  Three independent defects in InterpolationManager (latent)
          - Position.Subtract mutates first.Position.Frame in place and returns
            that same AFrame, so every call corrupts the queued interpolation
            target.
-         - It is also the alias that turns (a) live if AFrame ever becomes a
-           struct and the parameter becomes `ref` (perf-physics.txt PC.4).
+         - It is also the alias that turns (a) live if the parameter ever
+           becomes `ref` (AFrame is a struct since #4561).
      All dormant only because PhysicsObj.InterpolateTo has no callers. Wiring
      it up would fail immediately in four different ways.
 
@@ -597,19 +597,18 @@ G.12 SetHoldKey has no HoldKey.Run case
      (Player_Tick.cs:277).
 
 G.13 AFrame.Equals compares a value against itself
-     Animation/AFrame.cs:231-234
+     Animation/AFrame.cs:146-149
      `frame.Orientation.X - frame.Orientation.X` - self minus self - on all
      four terms, so orientation is NEVER tested and equality degrades to
      origin-only.
      FAILURE: a creature turning in place looks "unchanged" to
-     PhysicsObj.UpdateObjectInternal (PhysicsObj.cs:1670), which zeroes
+     PhysicsObj.UpdateObjectInternal (PhysicsObj.cs:1675), which zeroes
      CachedVelocity and skips transition(). No cell or collision
      re-evaluation happens for pure rotation.
      *** SEQUENCING WARNING: this bug is currently acting as an accidental
      PERFORMANCE OPTIMISATION - see perf-physics.txt Section E. Fixing it will
      route every rotating creature through the full transition path and
-     increase per-frame cost, so it must land together with the allocation
-     fixes there. ***
+     raise the CPU cost of its updates. Measure it under load first. ***
 
 G.14 Position aliased rather than copied in part morphing
      PhysicsPart.cs:115-121 and PartArray.cs:605
@@ -916,8 +915,7 @@ Q.2  Landblock.adjust_scene_obj_height does nothing   [VERIFIED by reading]
          obj.set_initial_frame(obj.Position.Frame); // re-sets the unchanged frame
 
      Static objects are never snapped to the terrain height this method
-     computes. This is the silent-copy class of bug that an AFrame struct
-     conversion must avoid (perf-physics.txt PC.4).
+     computes. This is the silent-copy class of bug.
      FIX: assign obj.Position.Frame.Origin = new Vector3(objPos.X, objPos.Y, adjZ).
      CAVEAT: this moves static objects that have been placed unchanged for
      years. Compare positions on a sample of landblocks before shipping.

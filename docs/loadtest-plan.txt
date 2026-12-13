@@ -42,7 +42,8 @@ SECTION A - SETUP
   Scripts    /home/user/ace-lt/scripts on the VM (run.sh one run, matrix.sh a
              plan file, queue2.sh / queue3.sh the chained queues)
 
-BUILDS (all Release; finding IDs are in perf-physics.txt)
+BUILDS (all Release; the finding IDs are the ones perf-physics.txt had
+        then: a finding that master has fixed has left that report)
   base     LoadTest as committed, plus the harness
   pg1      PG.1: cell lists stop re-adding outside cells, so 40-78% fewer
            landblock lookups
@@ -54,9 +55,9 @@ BUILDS (all Release; finding IDs are in perf-physics.txt)
   q5pa     q5p + PC.4, AFrame as a struct
   q5par2   q5pa + R.2. Diff: scripts/variants/q5par2.diff
   q5pacs   q5pa + P.4, CellStruct shared by (environment, cell structure)
-           (perf-physics.txt S.7). Diff on top of q5pa:
+           (D.11). Diff on top of q5pa:
            scripts/variants/cs.diff
-  q5pacsm2 q5pacs + the second memory set from S.7: VisibleCells as two
+  q5pacsm2 q5pacs + the second memory set from D.11: VisibleCells as two
            arrays (VisibleCellMap), the GUID recycle queue as value tuples,
            and the 12 enchantment cache dictionaries created on first
            write. Diff on top of q5pacs: scripts/variants/m2.diff
@@ -868,7 +869,7 @@ C.1  Physics fixes end to end (runs 1-8)
      allocates 63% less than base. Both ABBA halves agree within 1.1 points,
      and no new error types. PC.4 pays far more than in the single-object
      harness. DATAS runs fewer GC heaps as allocation falls, so each pause
-     gets longer. See D.8, D.10 and perf-physics.txt S.6.
+     gets longer. See D.8 and D.10.
 
 C.2  What the memory is (runs 9-10)
      QUESTION: which objects make up the 6.5-7.5 GB live heap and the 1-5.7 GB
@@ -880,8 +881,8 @@ C.2  What the memory is (runs 9-10)
      A/B-tested like C.1.
      RESULT (15:20): the live heap is 5.75-5.93 GB and flat after 40 min.
      About 2.7 GB of it is copies of the same cell geometry: 134,117 physics
-     CellStructs built from 958 distinct ones (perf-datloader.txt P.4). Three
-     smaller items are new. See D.11 and perf-physics.txt S.7.
+     CellStructs built from 958 distinct ones. Three smaller items are new.
+     See D.11.
 
 C.3  Replicate pass 1 (runs 11-16)
      QUESTION: are pass 1's single-run results real? R.2 showed 3.4% fewer
@@ -1179,7 +1180,7 @@ C.7  The memory fixes and R.2 on the dungeon load (runs 23-30)
      RSS peaked at 10.36 GB with 3.29 GB of RAM left. Errors: the same
      9-10 teleport and portal lines as ab-q5pa-1.
      RUN 24 (q5pacs): eleven background gen2s left 2.97-3.10 GB, 2.7 GB
-     less than run 23: the saving S.7 predicted. Peak RSS 6.54 GB (-3.8),
+     less than run 23: the saving D.11 predicted. Peak RSS 6.54 GB (-3.8),
      memory load 53% (-25 points), 7.13 GB of RAM left. The gen2s come
      twice as often (3.6 min apart), since the GC sizes the gen2 budget
      from the smaller gen2, and take 0.42-0.52 s. Allocation, collection
@@ -1194,7 +1195,7 @@ C.7  The memory fixes and R.2 on the dungeon load (runs 23-30)
      landblock 0x0275: each stuck corpse logs about 7,000 over its life
      (bugs-physics.txt Q.5), and run 24 had five against run 23's four.
      RUN 25 (q5pacsm2): eleven background gen2s left 2.50-2.57 GB, 0.47 GB
-     less than run 24: the ~0.5 GB S.7 predicted. Peak RSS 4.99 GB (-1.55
+     less than run 24: the ~0.5 GB D.11 predicted. Peak RSS 4.99 GB (-1.55
      against run 24), memory load 41-44%, 8.70 GB of RAM left. RSS is
      flat after 30 min (4.90 -> 4.96 GB), where q5pacs climbs 5.90 ->
      6.51 GB and q5pa 9.64 -> 10.34 GB: the gen2 they carry, garbage
@@ -1477,7 +1478,7 @@ C.10 The three candidates on the new baseline (runs 50-57)
      of #4560. The load-test build adds LoadTest a651d60ad and the harness
      patch.
      CANDIDATES, each one change on nb:
-       nbr2   R.2 (perf-physics.txt R.2): readyLandblocks, read without the
+       nbr2   R.2 (in master as #4575): readyLandblocks, read without the
               lock by GetLandblock. 22 lines added, LandblockManager.cs.
        nbp4   P.4 (perf-physics.txt P.4): PhysicsObj.update_shadows leaves
               the shadows alone when the object's live shadows are in
@@ -1893,8 +1894,8 @@ C.12 F.1 for reads again, on the new baseline, and what follows it
      - Allocation (30 s sample, 352 MB/s): Position objects are 32% of
        the bytes (TransitionalInsert 10.3, CacheLocalSpaceSphere 9.5,
        Transition.Reset 4.9, EnvCell.FindEnvCollisions 2.9) and Sphere
-       14% (step_sphere_down 4.9, TransitionalInsert 3.2). perf-physics.txt
-       PC.2 and O.4 describe a checked way to reuse the Positions.
+       14% (step_sphere_down 4.9, TransitionalInsert 3.2). Master reuses
+       both since #4561, #4572 and #4583.
      - The lock: the next readers in line (C.11, run 67).
      - Whether P.4, D.18 and R.2 pay once the lock no longer hides them.
      WHERE THE POSITIONS COME FROM (a counting build, 3 min at 50%, 30.0
@@ -6633,7 +6634,7 @@ D.7  On the dungeon load PG.1 + R.2 uses 2.8-3.4% fewer cores than base in
      both passes; PG.1 alone shows no gain beyond noise, so the gain is
      R.2's. Surface runs vary too much to show either. (C.3)
 D.8  The physics fixes on the whole server (runs 1-8, ABBA, dungeon load;
-     the mean of two runs each; detail in perf-physics.txt S.6):
+     the mean of two runs each):
                     cores          alloc      GCs    pause per GC  total pause
          base       1.618          450 MB/s   1,517  25.4 ms       38.5 s
          q5         1.536  -5.1%   309  -31%  1,046  27.9          29.2
@@ -6654,7 +6655,7 @@ D.10 DATAS runs fewer GC heaps when allocation falls: 8 on base, 7-8 on q5
      threads, so each pause gets longer: gen0 22.6 -> 33.1 ms, gen1
      33.3 -> 51.1 ms (59 ms at most). Total pause stops falling after q5p.
      The intake into gen2 still falls by a third, 10.1 -> 6.3 MB/s.
-     A floor on the heap count is for the GC-setting phase. (S.6)
+     A floor on the heap count is for the GC-setting phase.
 D.11 The live heap on the dungeon load is 5.75-5.93 GB, flat after 40 min.
      About 2.7 GB of it is copies of the same cell geometry: every EnvCell
      builds its own CellStruct, 134,117 of them from 958 distinct dat
@@ -6662,7 +6663,7 @@ D.11 The live heap on the dungeon load is 5.75-5.93 GB, flat after 40 min.
      items: VisibleCells dictionaries 0.4 GB; 12 empty cache dictionaries on
      every WorldObject, 0.2 GB; a GUID recycle queue that holds every
      destroyed object's GUID for 6 hours (1.24 -> 3.77 million entries in
-     40 min). (S.7) On q5pacs, which shares the geometry, 2.97-3.10 GB
+     40 min). On q5pacs, which shares the geometry, 2.97-3.10 GB
      survive each background gen2 (C.7, run 24); on q5pacsm2, 2.50-2.57 GB
      (run 25), and 2.63-2.71 GB after forced full GCs (run 36, C.8).
 D.12 In three of the four base surface runs the GC collected every 160 MB
@@ -6697,7 +6698,7 @@ D.13 What base allocates on the surface (run 13, 30 s sample): 55% under
      PhysicsObj.update_object, against 82% on the dungeon load. Creature
      spawns are 8.1%, the enchantment heartbeat 3.9% (its top-layer query
      runs a group by and three sorts every 5 s per enchanted object;
-     perf-worldobjects.txt O.6) and landblock loads 2.5%. (S.6)
+     perf-worldobjects.txt O.6) and landblock loads 2.5%.
 D.14 On the surface the world update grows much faster than the load:
          run              landblocks  creatures  world update  gen0 pause
          p1-base-outdoor    6,050       61,200     25.1 ms

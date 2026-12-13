@@ -85,51 +85,6 @@ P.3  The directory tree is walked twice, retained forever, and AllFiles is not
 SECTION B - LANDBLOCK-LOAD PATH (steady state, during play)
 ================================================================================
 
-P.4  Derived physics geometry cached at the wrong granularity
-     ACE.Server/Physics/Common/EnvCell.cs:70-74 -> Common/CellStruct.cs:25-47
-
-     FileCache correctly caches the parsed Environment dat file, but every
-     physics EnvCell rebuilds a full CellStruct: new dictionaries plus
-     PolygonCache.Get(...), which ALWAYS allocates new Polygon(p, v) and only
-     dedupes when PolygonCache.Enabled is true. Both PolygonCache.Enabled and
-     BSPCache.Enabled are hardcoded false
-     (Physics/Entity/PolygonCache.cs:10, BSPCache.cs:10).
-
-     Dungeon cells share a small set of prefab environments, so the same
-     geometry is rebuilt hundreds of times per dungeon - and again after every
-     landblock unload/reload cycle.
-
-     MEASURED (2026-11-27, heap dump of the dungeon load test,
-     perf-physics.txt S.7): 134,117 physics CellStructs built from 958
-     distinct dat CellStructs, about 140 copies of each. The copies are
-     about 2.7 GB of a 5.9 GB live heap.
-
-     FIX: a ConcurrentDictionary<(uint envId, ushort cellStructId), CellStruct>.
-     Alternatively, enable the two existing caches - though they are disabled,
-     so first confirm why.
-
-     *** ASSUMPTION FLAGGED - VERIFY BEFORE IMPLEMENTING ***
-     An earlier version of this entry asserted "the geometry is immutable and
-     safely shareable". That is NOT verified, and this doc set contains a
-     counterexample.
-
-     CellStruct (Physics/Common/CellStruct.cs:13-16) exposes ALL-PUBLIC MUTABLE
-     fields - List<Vector3> VertexArray, Dictionary<ushort, Polygon> Polygons
-     and PhysicsPolygons, List<Polygon> Portals - with no readonly and no
-     encapsulation. Nothing structurally prevents a consumer mutating a shared
-     instance.
-
-     And it demonstrably happens elsewhere in this codebase: bugs-datloader.txt
-     D.6 records Texture.GetBitmap MUTATING THE CACHED Palette obtained from
-     FileCache (`pal.Colors[entry.Key] = entry.Value;`), permanently poisoning
-     it for every later reader. So "dat-derived objects are immutable" is a
-     known-false generalisation here.
-
-     BEFORE SHARING CellStruct INSTANCES: audit every consumer of
-     VertexArray, Polygons, PhysicsPolygons and Portals for writes. If any
-     mutates, sharing converts a per-cell allocation into cross-cell state
-     corruption - a strictly worse outcome than the allocation being removed.
-
 P.5  First entry into a dungeon transitively loads the whole dungeon while
      holding two locks
      ACE.Server/Physics/Common/LScape.cs:145-164
@@ -242,15 +197,13 @@ SECTION E - SUGGESTED PRIORITY
   1. P.2  Rewrite the block walk (single read per sector, pooled buffer,
           ideally RandomAccess). Biggest single win, and it unblocks removing
           streamMutex.
-  2. P.4  Cache CellStruct by (envId, cellStructId). Removes repeated geometry
-          rebuilds during dungeon play - the main steady-state cost.
-  3. P.6  Pre-size collections in UnpackableExtensions. One file, broad effect;
+  2. P.6  Pre-size collections in UnpackableExtensions. One file, broad effect;
           bundle with the validation fix from bugs-datloader.txt Section E.
-  4. P.3  Single-pass directory build, pre-sized AllFiles, release the tree.
+  3. P.3  Single-pass directory build, pre-sized AllFiles, release the tree.
           Cuts startup time and ~13k retained objects.
-  5. P.5  Move visible-cell construction out of the lock.
-  6. P.1  Only if DDD patching is enabled on your shard - then it is item 1.
-  7. P.8, P.7, P.10 as cleanup.
+  4. P.5  Move visible-cell construction out of the lock.
+  5. P.1  Only if DDD patching is enabled on your shard - then it is item 1.
+  6. P.8, P.7, P.10 as cleanup.
 
 Note the strong overlap with bugs-datloader.txt: streamMutex, the block-walk
 rewrite and the UnpackableExtensions changes each fix a correctness problem and

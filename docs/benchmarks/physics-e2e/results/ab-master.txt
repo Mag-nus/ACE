@@ -1,0 +1,189 @@
+# master fc77a7caf against 7aab12bbd (the commit before #4560), same session, 2026-12-12
+== pass 1 build old
+a              a  creature, flat, inside one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [old] per update_object (dt 0.2000 s):    4880.0 B (reps 4880.0..4880.0; first rep 4880.0)   time best     1326 ns  median     1333 ns   n=90000x9   hash20k=8B00AC7656D1EF77
+== pass 1 build master
+a              a  creature, flat, inside one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     128.0 B (reps 128.0..128.0; first rep 128.0)   time best      755 ns  median      759 ns   n=156000x9   hash20k=8B00AC7656D1EF77
+== pass 1 build old
+a-edge         a2 creature, flat, along a cell edge (2 cells)  [ShadowObjects dictionary entries: 2, live: 2]
+   [old] per update_object (dt 0.2000 s):    5104.0 B (reps 5104.0..5104.0; first rep 5104.0)   time best     1880 ns  median     1897 ns   n=63000x9   hash20k=7C86FFEF13920E07
+== pass 1 build master
+a-edge         a2 creature, flat, along a cell edge (2 cells)  [ShadowObjects dictionary entries: 2, live: 2]
+   [master] per update_object (dt 0.2000 s):     192.0 B (reps 192.0..192.0; first rep 192.0)   time best     1023 ns  median     1034 ns   n=114000x9   hash20k=7C86FFEF13920E07
+== pass 1 build old
+d-hills        d3 creature, rolling hills, 90 m diagonal  [ShadowObjects dictionary entries: 34, live: 2]
+   [old] per update_object (dt 0.2000 s):    5613.7 B (reps 5613.7..5613.7; first rep 5613.7)   time best     2451 ns  median     2474 ns   n=47000x9   hash20k=3E3D787CA501DC1A
+== pass 1 build master
+d-hills        d3 creature, rolling hills, 90 m diagonal  [ShadowObjects dictionary entries: 34, live: 1]
+   [master] per update_object (dt 0.2000 s):     397.8 B (reps 397.8..397.9; first rep 397.9)   time best     1504 ns  median     1517 ns   n=79000x9   hash20k=3E3D787CA501DC1A
+== pass 1 build old
+e              e  creature standing still (MovementManager => stays Active)  [ShadowObjects dictionary entries: 1, live: 1]
+   [old] per update_object (dt 0.2000 s):     448.0 B (reps 448.0..448.0; first rep 448.0)   time best      137 ns  median      138 ns   n=856000x9   hash20k=7C6C8100C243FE85
+== pass 1 build master
+e              e  creature standing still (MovementManager => stays Active)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):       0.0 B (reps 0.0..0.0; first rep 0.0)   time best       47 ns  median       47 ns   n=2505000x9   hash20k=7C6C8100C243FE85
+== pass 1 build old
+f-near-20      f  creature passing 20 cylsphere objects in its cell, no contact  (crowd=20)  [ShadowObjects dictionary entries: 1, live: 1]
+   [old] per update_object (dt 0.2000 s):   10160.0 B (reps 10160.0..10160.0; first rep 10160.0)   time best     3502 ns  median     3543 ns   n=33000x9   hash20k=8B00AC7656D1EF77
+== pass 1 build master
+f-near-20      f  creature passing 20 cylsphere objects in its cell, no contact  (crowd=20)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     176.0 B (reps 176.0..176.0; first rep 176.0)   time best     1501 ns  median     1515 ns   n=79000x9   hash20k=8B00AC7656D1EF77
+== pass 1 build old
+f-slide-20     f  creature sliding along a wall, 20 cylsphere objects in its cell  (crowd=20 wall=11)  [ShadowObjects dictionary entries: 1, live: 1]
+   [old] per update_object (dt 0.2000 s):   11881.9 B (reps 11881.9..11886.2; first rep 11884.4)   time best     4399 ns  median     4442 ns   n=26000x9   hash20k=88E549F28F33C263
+== pass 1 build master
+f-slide-20     f  creature sliding along a wall, 20 cylsphere objects in its cell  (crowd=20 wall=11)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     352.5 B (reps 352.5..352.7; first rep 352.4)   time best     1904 ns  median     1920 ns   n=62000x9   hash20k=88E549F28F33C263
+== pass 1 build old
+m              B  missile r=0.1, 20 m/s, 30 Hz, flat  [ShadowObjects dictionary entries: 2, live: 1]
+   [old] per update_object (dt 0.0334 s):    4000.0 B (reps 4000.0..4000.0; first rep 4000.0)   time best     1719 ns  median     1726 ns   n=69000x9   hash20k=5B06648CCFDCF6C2
+== pass 1 build master
+m              B  missile r=0.1, 20 m/s, 30 Hz, flat  [ShadowObjects dictionary entries: 2, live: 1]
+   [master] per update_object (dt 0.0334 s):     324.3 B (reps 324.3..324.3; first rep 324.3)   time best     1227 ns  median     1237 ns   n=98000x9   hash20k=5B06648CCFDCF6C2
+== pass 1 build old
+a-anim         a  creature + cyclic 30 fps animation, flat, one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [old] per update_object (dt 0.2000 s):    5475.2 B (reps 5475.2..5475.2; first rep 5475.2)   time best     1510 ns  median     1519 ns   n=78000x9   hash20k=8B00AC7656D1EF77
+== pass 1 build master
+a-anim         a  creature + cyclic 30 fps animation, flat, one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     176.0 B (reps 176.0..176.0; first rep 176.0)   time best      840 ns  median      842 ns   n=146000x9   hash20k=8B00AC7656D1EF77
+== pass 2 build master
+a              a  creature, flat, inside one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     128.0 B (reps 128.0..128.0; first rep 128.0)   time best      773 ns  median      776 ns   n=156000x9   hash20k=8B00AC7656D1EF77
+== pass 2 build old
+a              a  creature, flat, inside one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [old] per update_object (dt 0.2000 s):    4880.0 B (reps 4880.0..4880.0; first rep 4880.0)   time best     1312 ns  median     1326 ns   n=90000x9   hash20k=8B00AC7656D1EF77
+== pass 2 build master
+a-edge         a2 creature, flat, along a cell edge (2 cells)  [ShadowObjects dictionary entries: 2, live: 2]
+   [master] per update_object (dt 0.2000 s):     240.0 B (reps 240.0..240.0; first rep 240.0)   time best     1011 ns  median     1020 ns   n=118000x9   hash20k=7C86FFEF13920E07
+== pass 2 build old
+a-edge         a2 creature, flat, along a cell edge (2 cells)  [ShadowObjects dictionary entries: 2, live: 2]
+   [old] per update_object (dt 0.2000 s):    5104.0 B (reps 5104.0..5104.0; first rep 5104.0)   time best     1890 ns  median     1904 ns   n=63000x9   hash20k=7C86FFEF13920E07
+== pass 2 build master
+d-hills        d3 creature, rolling hills, 90 m diagonal  [ShadowObjects dictionary entries: 34, live: 1]
+   [master] per update_object (dt 0.2000 s):     397.8 B (reps 397.8..397.8; first rep 397.8)   time best     1572 ns  median     1578 ns   n=75000x9   hash20k=3E3D787CA501DC1A
+== pass 2 build old
+d-hills        d3 creature, rolling hills, 90 m diagonal  [ShadowObjects dictionary entries: 34, live: 2]
+   [old] per update_object (dt 0.2000 s):    5613.7 B (reps 5613.7..5613.7; first rep 5613.7)   time best     2399 ns  median     2423 ns   n=49000x9   hash20k=3E3D787CA501DC1A
+== pass 2 build master
+e              e  creature standing still (MovementManager => stays Active)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):       0.0 B (reps 0.0..0.0; first rep 0.0)   time best       46 ns  median       46 ns   n=2616000x9   hash20k=7C6C8100C243FE85
+== pass 2 build old
+e              e  creature standing still (MovementManager => stays Active)  [ShadowObjects dictionary entries: 1, live: 1]
+   [old] per update_object (dt 0.2000 s):     448.0 B (reps 448.0..448.0; first rep 448.0)   time best      140 ns  median      142 ns   n=848000x9   hash20k=7C6C8100C243FE85
+== pass 2 build master
+f-near-20      f  creature passing 20 cylsphere objects in its cell, no contact  (crowd=20)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     128.0 B (reps 128.0..128.0; first rep 128.0)   time best     1461 ns  median     1467 ns   n=81000x9   hash20k=8B00AC7656D1EF77
+== pass 2 build old
+f-near-20      f  creature passing 20 cylsphere objects in its cell, no contact  (crowd=20)  [ShadowObjects dictionary entries: 1, live: 1]
+   [old] per update_object (dt 0.2000 s):   10160.0 B (reps 10160.0..10160.0; first rep 10160.0)   time best     3522 ns  median     3549 ns   n=34000x9   hash20k=8B00AC7656D1EF77
+== pass 2 build master
+f-slide-20     f  creature sliding along a wall, 20 cylsphere objects in its cell  (crowd=20 wall=11)  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     352.5 B (reps 352.5..352.7; first rep 352.4)   time best     1933 ns  median     1947 ns   n=61000x9   hash20k=88E549F28F33C263
+== pass 2 build old
+f-slide-20     f  creature sliding along a wall, 20 cylsphere objects in its cell  (crowd=20 wall=11)  [ShadowObjects dictionary entries: 1, live: 1]
+   [old] per update_object (dt 0.2000 s):   11883.5 B (reps 11883.5..11887.1; first rep 11884.2)   time best     4426 ns  median     4474 ns   n=27000x9   hash20k=88E549F28F33C263
+== pass 2 build master
+m              B  missile r=0.1, 20 m/s, 30 Hz, flat  [ShadowObjects dictionary entries: 2, live: 1]
+   [master] per update_object (dt 0.0334 s):     324.3 B (reps 324.3..324.3; first rep 324.3)   time best     1226 ns  median     1235 ns   n=98000x9   hash20k=5B06648CCFDCF6C2
+== pass 2 build old
+m              B  missile r=0.1, 20 m/s, 30 Hz, flat  [ShadowObjects dictionary entries: 2, live: 1]
+   [old] per update_object (dt 0.0334 s):    4000.0 B (reps 4000.0..4000.0; first rep 4000.0)   time best     1739 ns  median     1753 ns   n=69000x9   hash20k=5B06648CCFDCF6C2
+== pass 2 build master
+a-anim         a  creature + cyclic 30 fps animation, flat, one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     128.0 B (reps 128.0..128.0; first rep 128.0)   time best      802 ns  median      809 ns   n=145000x9   hash20k=8B00AC7656D1EF77
+== pass 2 build old
+a-anim         a  creature + cyclic 30 fps animation, flat, one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [old] per update_object (dt 0.2000 s):    5475.2 B (reps 5475.2..5475.2; first rep 5475.2)   time best     1555 ns  median     1585 ns   n=75000x9   hash20k=8B00AC7656D1EF77
+== place old
+place [old] n=1500 in 60x60 m, 6 rounds (same hash every round: True): placed 1500, pushed off the requested spot 584 (mean shift 0.70 m), hash=300D90EA79BD883D; last round: 72512 B and 53.6 us per enter_world
+== place master
+place [master] n=1500 in 60x60 m, 6 rounds (same hash every round: True): placed 1500, pushed off the requested spot 584 (mean shift 0.70 m), hash=300D90EA79BD883D; last round: 7785 B and 17.7 us per enter_world
+== place master
+place [master] n=1500 in 60x60 m, 6 rounds (same hash every round: True): placed 1500, pushed off the requested spot 584 (mean shift 0.70 m), hash=300D90EA79BD883D; last round: 7785 B and 17.9 us per enter_world
+== place old
+place [old] n=1500 in 60x60 m, 6 rounds (same hash every round: True): placed 1500, pushed off the requested spot 584 (mean shift 0.70 m), hash=300D90EA79BD883D; last round: 72512 B and 54.3 us per enter_world
+== lbload old
+[old] new Physics.Common.Landblock(CellLandblock): allocated 113616 B, retained 73480 B, 18.6 us each (n=400)
+== lbload master
+[master] new Physics.Common.Landblock(CellLandblock): allocated 109544 B, retained 71456 B, 16.3 us each (n=400)
+== lbload master
+[master] new Physics.Common.Landblock(CellLandblock): allocated 109544 B, retained 71456 B, 16.3 us each (n=400)
+== lbload old
+[old] new Physics.Common.Landblock(CellLandblock): allocated 113616 B, retained 73480 B, 18.0 us each (n=400)
+== types master a
+a: a  creature, flat, inside one cell
+   4915500 updates, 629184000 B allocated on the measuring thread = 128.0 B/update; 5914 GCAllocationTick samples on this thread (23 on other threads ignored); thread filter on
+   by type (GCAllocationTick, byte-weighted sample): share of samples  ~bytes/update
+       50.1% +-0.7        64 B  ACE.Server.Physics.Sphere
+       49.9% +-0.7        64 B  ACE.Server.Physics.Common.ShadowObj
+== types master f-near-20
+f-near-20: f  creature passing 20 cylsphere objects in its cell, no contact
+   4915500 updates, 629184000 B allocated on the measuring thread = 128.0 B/update; 5916 GCAllocationTick samples on this thread (21 on other threads ignored); thread filter on
+   by type (GCAllocationTick, byte-weighted sample): share of samples  ~bytes/update
+       50.1% +-0.7        64 B  ACE.Server.Physics.Common.ShadowObj
+       49.9% +-0.7        64 B  ACE.Server.Physics.Sphere
+== walk seed 1
+walk seed=1 n=200000 [old] obstacles=1499: hash=155634CD2600A219  final cell=44240005 origin=<9.060577, 105.109215, 32.477966>
+   distinct cells 385, cell changes 7017, landblock changes 836, updates with a live collision record 10135, with Sliding set 2016, not moving although driven 88; 6.93 us/update (untimed mode, incl. bookkeeping)
+   trajectory written to walk-old-1.bin
+walk seed=1 n=200000 [master] obstacles=1499: hash=155634CD2600A219  final cell=44240005 origin=<9.060577, 105.109215, 32.477966>
+   distinct cells 385, cell changes 7017, landblock changes 836, updates with a live collision record 10135, with Sliding set 2016, not moving although driven 88; 5.67 us/update (untimed mode, incl. bookkeeping)
+   compared with walk-old-1.bin (200000 updates): position/cell/orientation/state mismatches 0 (first at -1); updates with identical position but a different shadow-cell set 0
+== walk seed 2
+walk seed=2 n=200000 [old] obstacles=1499: hash=E21C5E089FEC760B  final cell=42230014 origin=<65.15242, 83.47815, 22.79279>
+   distinct cells 396, cell changes 7167, landblock changes 666, updates with a live collision record 9899, with Sliding set 2033, not moving although driven 17; 6.89 us/update (untimed mode, incl. bookkeeping)
+   trajectory written to walk-old-2.bin
+walk seed=2 n=200000 [master] obstacles=1499: hash=E21C5E089FEC760B  final cell=42230014 origin=<65.15242, 83.47815, 22.79279>
+   distinct cells 396, cell changes 7167, landblock changes 666, updates with a live collision record 9899, with Sliding set 2033, not moving although driven 17; 5.75 us/update (untimed mode, incl. bookkeeping)
+   compared with walk-old-2.bin (200000 updates): position/cell/orientation/state mismatches 0 (first at -1); updates with identical position but a different shadow-cell set 0
+== end
+== lbload on master and on master with variants/pg7/source.diff (pg7m), 2026-12-12
+[master] new Physics.Common.Landblock(CellLandblock): allocated 109544 B, retained 71456 B, 15.8 us each (n=400)
+[pg7m] new Physics.Common.Landblock(CellLandblock): allocated 71456 B, retained 71246 B, 10.5 us each (n=400)
+[pg7m] new Physics.Common.Landblock(CellLandblock): allocated 71456 B, retained 71246 B, 10.4 us each (n=400)
+[master] new Physics.Common.Landblock(CellLandblock): allocated 109544 B, retained 71456 B, 16.1 us each (n=400)
+== types master b
+   2893000 updates, 629227832 B allocated on the measuring thread = 217.5 B/update; 5901 GCAllocationTick samples on thi
+   by type (GCAllocationTick, byte-weighted sample): share of samples  ~bytes/update
+       30.9% +-0.6        67 B  ACE.Server.Physics.Common.ShadowObj
+       28.7% +-0.6        62 B  ACE.Server.Physics.Sphere
+       22.3% +-0.5        48 B  ACE.Server.Physics.Animation.ObjectInfo
+        6.3% +-0.3        14 B  ListWhereIterator`1[ACE.Server.Physics.PhysicsObj]
+        5.3% +-0.3        12 B  System.Func`2[ACE.Server.Physics.PhysicsObj,System.Boolean]
+        4.7% +-0.3        10 B  System.Collections.Generic.List`1[ACE.Server.Physics.PhysicsObj]
+        0.9% +-0.1         2 B  ACE.Server.Physics.PhysicsObj[]
+        0.9% +-0.1         2 B  <>c__DisplayClass1_0`1[ACE.Server.Physics.PhysicsObj]
+== types master d
+   1710000 updates, 629280000 B allocated on the measuring thread = 368.0 B/update; 5898 GCAllocationTick samples on thi
+   by type (GCAllocationTick, byte-weighted sample): share of samples  ~bytes/update
+       69.4% +-0.6       255 B  ACE.Server.Physics.Sphere
+       17.9% +-0.5        66 B  ACE.Server.Physics.Common.ShadowObj
+       12.7% +-0.4        47 B  ACE.Server.Physics.Animation.ObjectInfo
+== types master f-slide-20
+   1571000 updates, 629296568 B allocated on the measuring thread = 400.6 B/update; 5905 GCAllocationTick samples on thi
+   by type (GCAllocationTick, byte-weighted sample): share of samples  ~bytes/update
+       24.1% +-0.6        96 B  ACE.Server.Physics.Animation.ObjectInfo
+       23.4% +-0.6        94 B  ACE.Server.Physics.Sphere
+       16.0% +-0.5        64 B  ACE.Server.Physics.Common.ShadowObj
+       15.7% +-0.5        63 B  System.Collections.Generic.List`1[System.UInt32]
+       10.7% +-0.4        43 B  ACE.Server.Physics.Collision.ObjCollisionProfile
+        6.7% +-0.3        27 B  ACE.Server.Physics.Collision.CollisionRecord
+        3.4% +-0.2        14 B  System.UInt32[]
+== types master m
+   2277000 updates, 629152656 B allocated on the measuring thread = 276.3 B/update; 5909 GCAllocationTick samples on thi
+   by type (GCAllocationTick, byte-weighted sample): share of samples  ~bytes/update
+       80.6% +-0.5       223 B  ACE.Server.Physics.Sphere
+       12.6% +-0.4        35 B  ACE.Server.Physics.Common.ShadowObj
+        2.0% +-0.2         6 B  System.Collections.Generic.List`1[ACE.Server.Physics.PhysicsObj]
+        2.0% +-0.2         6 B  ListWhereIterator`1[ACE.Server.Physics.PhysicsObj]
+        1.9% +-0.2         5 B  System.Func`2[ACE.Server.Physics.PhysicsObj,System.Boolean]
+        0.5% +-0.1         1 B  ACE.Server.Physics.PhysicsObj[]
+        0.4% +-0.1         1 B  <>c__DisplayClass1_0`1[ACE.Server.Physics.PhysicsObj]
+== types master a-moveto
+   1696000 updates, 629216000 B allocated on the measuring thread = 371.0 B/update; 5905 GCAllocationTick samples on thi
+   by type (GCAllocationTick, byte-weighted sample): share of samples  ~bytes/update
+       39.5% +-0.6       146 B  ACE.Server.Physics.Animation.MovementParameters
+       26.0% +-0.6        97 B  ACE.Server.Physics.Common.Position
+       18.6% +-0.5        69 B  ACE.Server.Physics.Common.ShadowObj
+       15.9% +-0.5        59 B  ACE.Server.Physics.Sphere

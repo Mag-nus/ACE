@@ -1,52 +1,52 @@
 ================================================================================
 ACE.Server/Physics - PERFORMANCE REPORT
 ================================================================================
-Scope   : Source/ACE.Server/Physics  (162 files, ~27,200 lines)
-Date    : 2026-07-25
+Scope   : Source/ACE.Server/Physics  (164 files, ~27,800 lines)
+Date    : 2026-07-25. Checked against master fc77a7caf on 2026-12-12: a
+          finding that is fixed there has left the report, so the IDs
+          have gaps.
 Companion document: bugs-physics.txt (all three bug passes)
 
 SOURCE OF THIS DOCUMENT
-  FIVE independent performance passes, consolidated here.
-      Pass 1  collision/transition core       10 findings -> Sections A-C
-      Pass 2  targeted at the coverage gap    13 findings -> SECTION F
-      Pass 3  memory layout / GC behaviour    12 findings -> SECTION M
-      Pass 4  ObjectMaint algorithms + BSP     13 findings -> SECTION N
-      Pass 5  the collision math core          12 findings -> SECTION O
-      Pass 6  MEASURED deep dive (2026-11-25)  26 findings -> SECTION Q
-      Pass 7  review of pass 6, end-to-end runs (2026-11-25)  -> SECTION R
+  EIGHT passes, consolidated here.
+      Pass 1  collision/transition core             -> Sections B-C
+      Pass 2  targeted at the coverage gap          -> SECTION F
+      Pass 3  memory layout / GC behaviour          -> SECTION M
+      Pass 4  ObjectMaint algorithms + BSP          -> SECTION N
+      Pass 5  the collision math core               -> SECTION O
+      Pass 6  MEASURED deep dive (2026-11-25)       -> SECTION Q
+      Pass 7  review of pass 6, end-to-end runs     -> SECTION R
+      Pass 8  the whole server under load           -> SECTION S
   Pass 2 covers a disjoint region - Animation/, Common/ in depth, Managers/,
   Trajectory.cs, PartArray.cs - so its findings are kept in their own section.
 
-*** THE MOST IMPORTANT ITEMS ACROSS ALL THREE PASSES ***
-  CONTENTION - there are TWO process-wide locks, and between them they
-  substantially negate the parallel landblock architecture:
-      P.1  LandblockManager.GetLandblock's global upgradeable lock (Section A)
-      F.1  ObjectMaint.rwLock is `static` - one lock for the entire server's
-           visibility system (Section F, VERIFIED DIRECTLY)
-  PG.1 (Section Q, measured) shows the P.1 lock is entered 1.7-4.6x more often
-  than necessary because of a one-line missing flag; fixing it multiplies the
-  payoff. (F.12's "9x" is superseded.)
-  R.2 (Section R) measures that lock: total throughput FALLS as threads are
-  added, and P.1's fix as first written is unsafe - use R.2's version.
-  R.1 measures the per-object tick loop: up to ~0.8 CPU-seconds per second at
-  300,000 loaded objects.
+*** THE MOST IMPORTANT ITEMS ***
+  CPU, by what the load tests still show (loadtest-plan.txt D.22, run 152):
+      R.1  Landblock.TickPhysics calls UpdateObjectPhysics on every object,
+           60 times a second: 11.3% of the managed samples have that loop
+           as their leaf. To be measured in the server before anything is
+           built.
+      S.1  On a populated surface the landblock groups merge, and the
+           tick runs on about one thread.
+      P.4  The shadow lists are torn down and rebuilt on every move. Built
+           and load-tested twice: it does not shorten the tick.
+  The two process-wide locks that earlier passes led with are not leads
+  any more. GetLandblock returns a loaded landblock without its lock
+  (#4575). ObjectMaint's lock is still static (F.1), but the hot reads no
+  longer take it (#4573), and run 152 has no lock wait left to take.
 
-  MEMORY - Section M establishes that there is NOT ONE `struct` in the entire
-  subsystem (VERIFIED). Every value type - Sphere, AFrame, Position, BBox -
-  is a heap-allocated class, which is the root cause of the allocation
-  pressure catalogued in Sections B and F. Section M.12 separates the cheap
-  Gen0 churn (attack structurally, not one at a time) from the genuinely
-  PROMOTED allocations (M.1, M.9, H.2) that are worth fixing individually.
+  MEMORY - AFrame is a struct and transitions are pooled (#4561), so most
+  of the per-transition garbage that Sections B, F and M catalogued is
+  gone. R.4 has what an update costs on master: 128 B on flat ground, a
+  Sphere (F.11) and a ShadowObj (P.4) for each transition. M.12 separates
+  the Gen0 churn that is left from the PROMOTED allocations (M.1, M.9, H.2)
+  that are worth fixing individually.
 
-  If you act on only two things in this document: P.1, and N.2 (the
-  15-iteration no-op loop in the innermost per-frame path).
-  NOTE: F.1 was previously listed here. Its contention analysis stands, but the
-  fix originally proposed for it would deadlock - read F.1 before acting on it.
-
-Sections A-O are UNPROFILED: a static read of the code weighted by call
+Sections B-O are UNPROFILED: a static read of the code weighted by call
 frequency, not measured hot spots. Section Q (2026-11-25) is MEASURED, and its
 Q.C corrects several earlier findings. Section R reviews Section Q, corrects
-it (R.C), and adds end-to-end measurements. Validate before optimising.
+it (R.C), and adds end-to-end measurements. Section S is the whole server
+under load. Validate before optimising.
 
 CALL-FREQUENCY MODEL
   LandblockManager.TickPhysics runs from WorldManager.UpdateGameWorld at
@@ -59,74 +59,20 @@ CALL-FREQUENCY MODEL
 ALSO FILED AS CORRECTNESS DEFECTS (full fix in bugs-physics.txt Section H)
   CellArray.Cells is never cleared -> unbounded growth, so per-crossing cost
   rises monotonically with server uptime.
-  Cells.Values.ElementAt(i) inside loops -> O(n^2) at PhysicsObj.cs:2490,
-  ObjCell.cs:357, Transition.cs:163.
+  CellArray.GetCellAt(i) inside loops walks the dictionary from its start
+  for every index -> O(n^2) at PhysicsObj.cs:2506, ObjCell.cs:357,
+  Transition.cs:163.
   Both are simultaneously correctness bugs AND performance problems. Fix them
   once, from bugs-physics.txt Section H, which carries the full replacement
   class and call-site list.
 ================================================================================
 
 
-SECTION A - THREADING (the parallelism is largely defeated)
-================================================================================
-
-P.1  A global upgradeable lock serialises the parallel physics tick
-     LandblockManager.cs:482, via Common/LScape.cs:53-63
-
-     LScape.get_landcell -> LScape.get_landblock -> LandblockManager.GetLandblock,
-     which takes landblockLock.EnterUpgradeableReadLock().
-
-     ReaderWriterLockSlim permits only ONE upgradeable reader process-wide.
-     get_landcell is called from LandCell.add_outside_cell (Common/LandCell.cs:216)
-     up to 9 times per find_cell_list, and find_cell_list runs per transition
-     step per insertion attempt. Every physics thread in the Parallel.ForEach
-     therefore collides on this single lock thousands of times per second.
-
-     This is the finding that matters most: the multi-threaded landblock design
-     is substantially negated by it.
-
-     FIX: add a lock-free fast path to GetLandblock - read landblocks[x,y]
-     (volatile) first and return immediately when non-null; take the lock only
-     on the load path.
-     [Pass 7: UNSAFE AS WRITTEN - the landblock is published before Init()
-     has built its buildings and static objects. Use the ready-array version
-     in R.2, which also has the measured cost of this lock.]
-
-
 SECTION B - ALLOCATION ON THE PER-OBJECT-PER-FRAME PATH
 ================================================================================
 
-P.2  Roughly 20 heap objects allocated per transition() call
-     Transition.cs:29-32, 604-611
-
-     The Transition constructor calls Init(), which builds ObjectInfo,
-     SpherePath (4 Positions -> 4 AFrames, 1 Sphere, 5 List<Sphere>),
-     CollisionInfo and its List, CellArray and its Dictionary - roughly 20
-     objects. transition() runs at least once per moving object per frame
-     (PhysicsObj.cs:1692, 1779, 4352), so this is a steady, high-rate source of
-     Gen0 garbage.
-
-     FIX: add a [ThreadStatic] Transition pool with a Reset(). The
-     CleanupTransition stub at Transition.cs:237 is where the original static
-     pool used to live, which is a strong hint the port dropped it.
-     See M.2 and M.3 for sizing and for why a naive free-list will not work.
-
-P.3  new Position per transition step
-     SpherePath.cs:271-277, 257-263, 265-269
-
-     SetCheckPos unconditionally does `CheckPos = new Position(position)`,
-     which also allocates a new AFrame. It is called from CheckCollisions,
-     FindPlacementPos (inside the numSteps x rad DOUBLE LOOP at
-     Transition.cs:402), FindTransitionalPosition:516, CheckWalkable:232,
-     SetEdgeSlide, plus RestoreCheckPos/SaveCheckPos/SetCurrentCheckPos. A
-     single player frame does this tens of times.
-
-     FIX: copy into the existing CheckPos/BackupCheckPos instances
-     (CopyFrom(position)) rather than reallocating.
-     [Pass 6: unsafe as written because of the CurPos = CheckPos alias; see PC.2.]
-
 P.4  Shadow-object teardown and rebuild every frame
-     PhysicsObj.cs:1970-1997 and 3229-3239, driven from :1266-1272
+     PhysicsObj.cs:1976-2004 and 3245-3266, driven from :1269-1270
 
      SetPositionInternal calls remove_shadows_from_cells() then
      add_shadows_to_cell(cellArray) EVERY FRAME for EVERY MOVING OBJECT. That
@@ -142,8 +88,10 @@ P.4  Shadow-object teardown and rebuild every frame
      objects usually stay in the same cells between frames. Otherwise reuse
      ShadowObj instances and diff the sets.
 
-     NOTE: this interacts directly with the CellArray bug in bugs-physics.txt -
-     fix that first, or the "unchanged" comparison will never be true.
+     NOTE: the CellArray bug in bugs-physics.txt (H.2) was expected to keep
+     the "unchanged" comparison from ever being true. In the build below
+     nearly every update took the skip on the dungeon load, so it did not
+     there.
 
      MEASURED under load (surface, 60 s CPU profile after the window, share
      of the landblock tick's samples): remove_shadows_from_cells is 5.7%
@@ -155,32 +103,28 @@ P.4  Shadow-object teardown and rebuild every frame
      (loadtest-plan.txt C.7, runs 23-26): the largest ACE method in the
      profile.
 
+     BUILT AND LOAD-TESTED, NO GAIN IN TICK TIME (cand-p4; loadtest-plan.txt
+     C.10 run 55 and C.14 run 90): the shadows are left alone when they
+     are already in exactly the cells of the new cell array.
+     remove_shadows_from_cells leaves the profile and the allocation
+     falls by 1.6-1.7%, but the cores and the world update stay inside
+     the noise (-0.5% and +0.1%; -0.7% and -0.8%). Run 90 logged one
+     cross-thread warning for five projectiles, cause not known. No PR.
+     With 500 clients ShadowObj is 2.28% of the allocated bytes (run
+     152, D.22 2f).
+
 P.5  Throwaway ObjectInfo on the hottest path
-     PhysicsObj.cs:2587-2623
+     PhysicsObj.cs:2603-2639
 
      get_object_info allocates a new ObjectInfo(), but the only field ever read
-     at its two call sites (PhysicsObj.cs:4072, 2206) is .State - and
+     at its two call sites (PhysicsObj.cs:4088, 2212) is .State - and
      trans.InitObject then recomputes everything from scratch anyway.
 
      FIX: change the return type to ObjectInfoState and drop the allocation
      entirely.
-
-P.6  AFrame is a class, not a struct
-     Animation/AFrame.cs:8
-
-     It holds only a Vector3 plus a Quaternion (28 bytes) yet is heap-allocated
-     everywhere: UpdatePositionInternal allocates one per call
-     (PhysicsObj.cs:1865); AFrame.Combine allocates its result (AFrame.cs:43-49,
-     called at PhysicsObj.cs:1879); and every `new Position(...)` allocates
-     another (Position.cs:50, 61). UpdateObjectInternal alone allocates 3-4 per
-     object per frame (PhysicsObj.cs:1665).
-
-     FIX (low risk): give Combine an in-place overload and reuse a per-object
-     scratch AFrame for offsetFrame.
-     FIX (high value, invasive): convert AFrame to a struct. Blast radius is
-     large - it is used across physics and ACE.Entity - so treat this as its
-     own project.
-     [Pass 6: blast radius measured by compiling; see PC.4 and Q.C.]
+     MEASURED on master (R.4): 0-96 B per update_object (two transitions).
+     It differs between runs of one scenario, because the JIT keeps the
+     object on the stack in some of them.
 
 
 SECTION C - LOCKING AND COLLECTIONS IN THE INNER LOOP
@@ -222,7 +166,7 @@ P.9  Per-frame allocations in the movement iterator
      Managers/MoveToManager.cs:414, 416
 
      HandleMoveToPosition is called every frame from UseTime for every moving
-     NPC. It allocates `new Position(PhysicsObj.Position)` (2 objects) used
+     NPC. It allocates `new Position(PhysicsObj.Position)` (48 B) used
      only for a read-only curPos.heading(...) call - PhysicsObj.Position works
      directly - and a `new MovementParameters()` (~30 fields) used only to
      carry Speed, HoldKeyToApply and CancelMoveTo.
@@ -230,16 +174,19 @@ P.9  Per-frame allocations in the movement iterator
      FIX: use PhysicsObj.Position directly and hold one reusable
      MovementParameters field per manager. Also PendingActions.First()
      (line 773) should be PendingActions[0].
+     MEASURED with 500 clients (run 152, loadtest-plan.txt D.22 2g):
+     HandleMoveToPosition is 2.05% of the allocated bytes. Not checked:
+     whether a callee keeps the MovementParameters.
 
 P.10 Double dictionary lookups and LINQ in cell-list building
-     Common/CellArray.cs:31-47; ObjCell.cs:390, 453
+     Common/CellArray.cs:32-58; ObjCell.cs:390, 453
 
      add_cell does ContainsKey then Add (two hashes - use TryAdd); remove_cell
      does ContainsKey then Remove (use Remove's bool return).
      ObjCell.find_cell_list:390 calls `cellArray.Cells.Values.ToList()` on every
      indoor find_cell_list, and the nested loop over VisibleCells.Values inside
      it is O(cells x visible) where a ContainsKey on the existing VisibleCells
-     dictionary is O(1). ObjCell.cs:453 allocates
+     does the same test (F.8). ObjCell.cs:453 allocates
      `new List<Sphere>{ sphere }` per call; Transition.InitSphere:657 does the
      same for every sphere-less object.
 
@@ -260,7 +207,7 @@ D.2  Common/TextureMergeInfo.cs:24-45 - heavy Enumerable.Repeat/Where/ToList
 D.3  Common/Landblock.cs:699 ServerObjects.OrderBy(...).ToList() and
      Landblock.cs:88 ServerObjects.Contains(obj) - object add/sort paths, not
      per-frame.
-D.4  BSPNode.Equals / GetHashCode (BSP/BSPNode.cs:327-374) - fully recursive
+D.4  BSPNode.Equals / GetHashCode (BSP/BSPNode.cs:332-379) - fully recursive
      over the whole tree, but used only for dat-file comparison, never during
      traversal.
 D.5  EnvCell.build_visible_cells / PostInit - one-time per cell load. (Though
@@ -275,34 +222,27 @@ D.7  Enum.HasFlag is used pervasively; the JIT has intrinsified it since
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. P.1  Lock-free fast path in GetLandblock. Without this the parallel
-          landblock design does not deliver, and it is a contained change.
-  2. Fix the CellArray bug (bugs-physics.txt H.2 and Section H).
-     It is a prerequisite for P.4 and removes the uptime-proportional
-     degradation.
-  3. P.4  Skip shadow teardown/rebuild when the cell set is unchanged.
-  4. P.3, P.5, P.9 - remove per-frame Position/ObjectInfo/MovementParameters
-          allocations.
-  5. P.7  Lighter locking in FindObjCollisions.
-  6. P.8  Incremental visible-set maintenance.
-  7. P.6  AFrame - the in-place Combine overload first; treat the
-          struct conversion as a separate project.
-  8. P.10 as cleanup, folded into the CellArray rewrite.
+  1. Fix the CellArray bug (bugs-physics.txt H.2 and Section H). It removes
+     the uptime-proportional degradation.
+  2. P.5, P.9 - the per-frame ObjectInfo, Position and MovementParameters
+     allocations.
+  3. P.7  Lighter locking in FindObjCollisions.
+  4. P.8  Incremental visible-set maintenance.
+  5. P.10 as cleanup, folded into the CellArray rewrite.
 
-Sequence note: items 1-3 are all about the same thing - the physics tick is
-supposed to be parallel and allocation-light, and currently is neither. Doing
-them together will show far more than doing them individually.
+P.4 is not on the list: it was built and load-tested, and it does not
+shorten the tick (see P.4).
 
 
 ================================================================================
 ================================================================================
 PASS 2 - TARGETED AT THE COVERAGE GAP
    (Animation/, Common/ in depth, Managers/, Trajectory.cs, PartArray.cs)
-   Findings are numbered F.1-F.13 and do not collide with P.1-P.10 above.
+   Findings are numbered F.1-F.13 and do not collide with P.4-P.10 above.
    Section letters below are pass 2's own internal lettering.
 ================================================================================
 ================================================================================
-SECTION A - THE HEADLINE: A PROCESS-WIDE LOCK
+SECTION A - A PROCESS-WIDE LOCK
 ================================================================================
 
 F.1  ObjectMaint.rwLock is STATIC - one global lock for the entire server
@@ -311,28 +251,26 @@ F.1  ObjectMaint.rwLock is STATIC - one global lock for the entire server
          private static readonly ReaderWriterLockSlim rwLock =
              new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
 
-     Referenced 91 times in that file. Every Known / Visible / KnownPlayers /
-     VisibleTargets READ AND WRITE, for every player and every creature in the
+     Referenced 94 times in that file. Every write to the Known / Visible /
+     KnownPlayers / VisibleTargets tables, and every read that is not
+     served from a snapshot, for every player and every creature in the
      world, serialises on this ONE lock.
 
      It is taken on:
-       - every network broadcast - GetKnownPlayersValuesAsPlayer, called from
-         WorldObject_Networking.cs:1051, 1357, 1393, 1436, 1474
-       - every monster target scan - Monster_Awareness.cs:242, 351, 513, at 5Hz
-         times every monster on the shard
-       - every cell change
+       - every cell change (the visible and known tables are written)
+       - every read of KnownObjects and VisibleObjects
+       - the rebuild of a known-player or visible-target snapshot after
+         that table changed
+     Since #4573 the hot reads take no lock while their table is
+     unchanged: broadcasts (GetKnownPlayersValuesAsPlayer, called from
+     WorldObject_Networking.cs:1051, 1357, 1393, 1436, 1457, 1474) and
+     monster target scans (Monster_Awareness.cs:242, 351, 513, at 5Hz
+     times every monster on the shard) read an array that is made again
+     after each change.
 
-     WRITE locks (AddVisibleObject / RemoveObject) stall ALL READERS GLOBALLY -
-     and they are taken from inside the Parallel.ForEach physics tick.
-
-     This means the visibility system is effectively single-threaded across the
-     whole server, and it is on the path of both the physics tick and every
-     outbound broadcast.
-
-     Together with the already-reported global landblock lock
-     (perf-physics.txt P.1), this is the second of two process-wide
-     serialisation points that between them negate most of the benefit of the
-     parallel landblock design.
+     WRITE locks (AddVisibleObject / RemoveObject) stall every reader that
+     does take the lock, on every landblock group's thread - and they are
+     taken from inside the Parallel.ForEach physics tick.
 
      *** THE ORIGINAL FIX PROPOSED HERE WAS WRONG AND WOULD DEADLOCK THE
          SERVER. RESOLVED BY DIRECT VERIFICATION - SEE BELOW. ***
@@ -346,11 +284,11 @@ F.1  ObjectMaint.rwLock is STATIC - one global lock for the entire server
      WHY IT IS WRONG   [VERIFIED DIRECTLY]
      The doc comment is accurate about OWNERSHIP but says nothing about
      COUPLING. There are TWELVE cross-instance calls inside ObjectMaint.cs -
-     lines 208, 245, 450, 500, 941, 951, 968, 986, 1127, 1132, 1135, 1138 - all
-     of the form `obj.ObjMaint.<Method>(PhysicsObj)`, maintaining visibility
+     lines 293, 330, 610, 660, 1100, 1110, 1127, 1152, 1347, 1352, 1355, 1358 -
+     all of the form `obj.ObjMaint.<Method>(PhysicsObj)`, maintaining visibility
      "for both parties".
 
-     And they are made WHILE HOLDING THE LOCK. AddKnownObject (lines 194-215):
+     And they are made WHILE HOLDING THE LOCK. AddKnownObject (from line 279):
 
          public bool AddKnownObject(PhysicsObj obj)
          {
@@ -361,7 +299,7 @@ F.1  ObjectMaint.rwLock is STATIC - one global lock for the entire server
                  // maintain KnownPlayers for both parties
                  if (obj.IsPlayer)
                      AddKnownPlayer(obj);
-                 obj.ObjMaint.AddKnownPlayer(PhysicsObj);   // <-- INSIDE the lock
+                 obj.ObjMaint.AddKnownPlayer(PhysicsObj);  // <-- IN the lock
                  return true;
              }
              finally { rwLock.ExitWriteLock(); }
@@ -381,129 +319,74 @@ F.1  ObjectMaint.rwLock is STATIC - one global lock for the entire server
      is not a theoretical race - it is the ordinary case the code exists to
      handle.
 
-     THE CONTENTION PROBLEM IS STILL REAL. The fix has to respect the coupling.
-     In rough order of practicality:
+     THE COUPLING IS STILL THERE. The first of the three ways round it,
+     lock-free reads of the hot tables, is in master (#4573). The other
+     two, in rough order of practicality:
 
-       1. MAKE THE READS LOCK-FREE, keep the static write lock.
-          The hot path is READS - broadcasts, monster target scans, cell
-          changes - not the paired writes. Publishing an immutable snapshot
-          (or using ConcurrentDictionary for the read paths) removes most of
-          the contention WITHOUT touching the write coupling at all. This is
-          the lowest-risk option and probably captures most of the benefit.
-       2. HOIST THE PAIRED WRITES OUT OF THE LOCK. Collect the "other party"
+       1. HOIST THE PAIRED WRITES OUT OF THE LOCK. Collect the "other party"
           updates while holding the lock, release, then apply them. Removes the
           nesting, after which per-instance locks become viable.
-       3. PER-INSTANCE LOCKS WITH A TOTAL ORDER - always acquire in ascending
+       2. PER-INSTANCE LOCKS WITH A TOTAL ORDER - always acquire in ascending
           ObjectGuid order. Standard, correct, and the most invasive.
 
      Do NOT simply change the modifier on the field.
 
-     REVISED RATING: the contention is real and worth addressing, but this is
-     NOT a low-risk change and it is not "the single best change in this
-     document". Treat P.1 (the landblock lock) as the safer headline.
+     REVISED RATING: this is NOT a low-risk change and it is not "the
+     single best change in this document". At the loads measured since
+     #4573 it is not worth making either:
 
-     MEASURED (loadtest-plan.txt C.5, runs 31-34, surface load, no players):
-     with today's ticking, where one landblock group holds most of the
-     surface, waits on this lock are 0.4-1.2% of the landblock tick's CPU
-     samples. With the landblocks ticked in parallel colour phases they are
-     3.9-6.2%; in run 32 two thirds of it was reads
-     (VisibleTargetsContainsKey 2.9%, GetKnownPlayersValuesAsPlayer 1.4%).
-     So it matters once the surface ticks in parallel, and option 1 covers
-     most of it.
+     MEASURED on master with 500 clients (run 152, loadtest-plan.txt D.22
+     4a): WaitOnEvent, for every ReaderWriterLockSlim and not only this
+     one, is 2.5% of the landblock tick's samples, and no caller has more
+     than 0.6% (enter_cell_server).
+     No lock wait is left to take.
+     NOT MEASURED AGAIN since #4573: the surface ticked in parallel colour
+     phases, where waits on this lock were 3.9-6.2% of the tick's samples
+     and two thirds of them reads (C.5, runs 31-34).
+     FOR SCALE (docs/benchmarks/landblock-lock): a lookup under a
+     ReaderWriterLockSlim read lock costs 13 ns a call on one thread and
+     59 ns on four; a lock-free read costs 0.7 ns at any thread count.
 
-F.2  Visibility accessors allocate a LINQ chain plus a List per call, on the
-     broadcast path
-     Common/ObjectMaint.cs:709, 722, 735, 875, 888, 901 (also 168, 181, 287,
-     300, 313)
+F.2  The broadcast path copies the known players into a new List per call
+     Common/ObjectMaint.cs:869, 1053 (LINQ left at 448, 888)
 
-         KnownPlayers.Values.Select(v => v.WeenieObj.WorldObject)
-                            .OfType<Player>()
-                            .ToList()
+     GetKnownPlayersValuesAsPlayer and GetVisibleTargetsValuesOfTypeCreature
+     read a snapshot array (#4573) and fill a new List from it, with one
+     weak-reference dereference per entry - per broadcast, per object.
+     The LINQ chain (Select, OfType, ToList) is left on
+     GetVisibleObjectsValuesOfTypeCreature (448; caller
+     Player_Monster.cs:21) and GetKnownObjectsValuesAsCreature (888;
+     caller Player.cs:867).
 
-     Three enumerators, a List, and one weak-reference dereference per entry -
-     per broadcast, per object.
+     FIX: fill a list that the calling thread keeps, as #4587 does in the
+     visibility pass. That needs every caller to be done with the list
+     before the next call on its thread (not checked).
+     Do NOT hand out a typed Player[] snapshot: WorldObject is a weak
+     reference that is read on every call on purpose (the comment at
+     ObjectMaint.cs:1055), and a typed snapshot would hold the Player.
 
-     FIX: maintain a materialised List<Player> alongside the dictionary, or
-     expose a struct-enumerator iteration under the lock.
-
-     NOTE: three separate audits have now independently found this same
-     allocation from three different directions - perf-network.txt P.9,
-     perf-entity-server.txt E.3, and here. That convergence is strong evidence
-     it is real and worth fixing once, properly.
+     NOTE: two other audits found this allocation from other directions -
+     perf-network.txt P.9 and perf-entity-server.txt E.3.
 
 
 SECTION B - ANIMATION (never examined for performance before)
 ================================================================================
 
-F.3  Every appended animation deep-copies the dat animation
-     Animation/AnimSequenceNode.cs:98-99 -> Animation/Animation.cs:17-27
-     [VERIFIED DIRECTLY]
-
-         PosFrames = new List<AFrame>();
-         foreach (var posFrame in anim.PosFrames)
-             PosFrames.Add(new AFrame(posFrame));
-
-     set_animation_id does `new Animation(anim)`, which allocates a
-     List<AFrame> plus ONE AFrame PER POSFRAME. Locomotion animations have
-     dozens.
-
-     This runs per append_animation - i.e. on EVERY MOTION STATE TRANSITION
-     (MotionTable.add_motion, MotionTable.cs:365-369, which also allocates an
-     AnimData per anim). Every time a creature starts or stops walking, turns,
-     or changes stance.
-
-     The wrapper is immutable after construction: PartFrames is already shared
-     by reference (confirmed - the ctor assigns it directly, no copy), and
-     nothing mutates PosFrames.
-
-     FIX: a ConcurrentDictionary<uint, Animation> cache keyed by animID. The
-     dat layer is already cached; this wrapper simply is not.
-     [Pass 6: Animation immutability verified; see Q.C.]
-
-F.4  Two AFrames allocated per frame boundary for every animation that has no
-     position frames
-     Animation/Sequence.cs:382-383, 411-412; AnimSequenceNode.cs:60-62
+F.4  [LOW] A wasted Combine per frame boundary for every animation that
+     has no position frames
+     Animation/Sequence.cs:380, 406; AnimSequenceNode.cs:64-71
      [VERIFIED DIRECTLY]
 
      Sequence tests `currAnim.Anim.PosFrames != null` - which is ALWAYS TRUE,
-     because the Animation constructor unconditionally allocates the list
-     (F.3). get_pos_frame then hits its out-of-range path and returns
-     `new AFrame()`, and AFrame.Combine allocates a SECOND one, plus a wasted
-     quaternion multiply and vector transform.
+     because the Animation constructor unconditionally allocates the list.
+     get_pos_frame then hits its out-of-range path and returns an identity
+     AFrame, and Combine / Subtract do a quaternion multiply and a vector
+     transform that change nothing. Nothing is allocated: AFrame is a
+     struct.
 
-     At a 30fps animation rate that is roughly 60 garbage AFrames per second
-     PER ANIMATING OBJECT, achieving nothing.
-
-     FIX: test `PosFrames.Count > 0` - which advance_to_next_animation already
-     does correctly at lines 153 and 169, so the correct idiom is in the same
-     file - and return a shared static identity AFrame.
-     [Pass 6: the shared-identity fix is a hazard - skip the Combine instead; see Q.C.]
-
-F.5  Roughly 5 heap objects per active object per frame in the core update
-     chain   [VERIFIED DIRECTLY]
-
-       PhysicsObj.cs:1665  `new Position(Position.ObjCellID)` - and
-                           Position.Init() itself does `Frame = new AFrame()`,
-                           so this is TWO allocations
-       PhysicsObj.cs:1814  another new Position (same doubling)
-       PhysicsObj.cs:1865  new AFrame()
-       PhysicsObj.cs:1879  AFrame.Combine allocates its result
-       PhysicsObj.cs:3638  `new AFrame(frame)` in set_frame
-
-     The allocation at 1664 happens unconditionally once past the early-out -
-     before anything knows whether the object actually moved.
-
-     At 60Hz times hundreds of active objects, this is the dominant
-     steady-state garbage source in the server, and it lands on the landblock
-     worker threads where GC pauses translate directly into tick stalls.
-
-     FIX: reuse a per-PhysicsObj scratch Position and AFrame - they never
-     escape the call - and in set_frame copy the two fields into the existing
-     Position.Frame rather than allocating.
-
-     Compounds with the already-reported "AFrame should be a struct"
-     (perf-physics.txt P.6).
-     [Pass 6: one allocation is dead code, two escape, not dominant; see Q.C.]
+     FIX: test `PosFrames.Count > 0` - which advance_to_next_animation
+     already does at lines 153, 169, 179 and 195 - and skip the call.
+     Combine with identity is bit-identical apart from -0.0 (pass 6).
 
 
 SECTION C - REPEATED EXPENSIVE COMPUTATION
@@ -537,71 +420,66 @@ F.6  InqRunRate recomputes a full skill value up to 4x per movement update
 F.7  find_cell_list allocates a List<Sphere> and Spheres per call
      Common/ObjCell.cs:422-430, 438-443, 453 (`new List<Sphere>() { sphere }`)
      Called per moving object per frame via calc_cross_cells
-     (PhysicsObj.cs:2096, 2101), and again per transition step via
+     (PhysicsObj.cs:2102, 2107), and again per transition step via
      find_cell_list(CellArray, ref checkCell, path).
      FIX: reuse the sphere list held on SpherePath/PhysicsObj; make the
      single-sphere overload use a cached one-element array.
+     MEASURED with 500 clients (run 152, loadtest-plan.txt D.22 2h):
+     find_cell_list is 1.8% of the allocated bytes.
 
 F.8  Indoor visible-cell filtering is O(cells x visibleCells) where a
-     dictionary lookup suffices
+     key lookup suffices
      Common/ObjCell.cs:388-413
      For each cell in the array it LINEARLY SCANS
      ((EnvCell)visibleCell).VisibleCells.Values - 100+ entries in large
-     dungeons - comparing IDs. IsVisibleIndoors (EnvCell.cs:451-452) already
-     performs the equivalent test as
-     `VisibleCells.ContainsKey(cell.ID & 0xFFFF)`.
-     FIX: use the dictionary lookup.
+     dungeons - reading each cell's ID. IsVisibleIndoors (EnvCell.cs:451-452)
+     already performs the equivalent test as
+     `VisibleCells.ContainsKey(cell.ID & 0xFFFF)`, which since #4560 is a
+     vectorised scan of the map's own array of keys.
+     FIX: use the key lookup.
      RELATED BUG (already filed as bugs-physics.txt L.2):
      build_visible_cells checks ContainsKey(blockCellID) but ADDS under key
-     visibleCellID (EnvCell.cs:122-124), so the duplicate check never hits.
+     visibleCellID (EnvCell.cs:123-125), so the duplicate check never hits.
 
 F.9  GlobalToLocalVec builds and transposes a Matrix4x4 from a quaternion on
      every call
-     Animation/AFrame.cs:64-68
+     Animation/AFrame.cs:58-62
      HOT CALLERS: EnvCell.point_in_cell and find_transit_cells
-     (EnvCell.cs:324, 341, 356, 420 - per portal per sphere per step);
-     SpherePath.CacheLocalSpaceSphere (SpherePath.cs:205, per transition step);
+     (EnvCell.cs:325, 342, 356, 420 - per portal per sphere per step);
+     SpherePath.CacheLocalSpaceSphere (SpherePath.cs:288, per transition step);
      and Position.LocalToLocal - which BBox.LocalToLocal calls EIGHT TIMES PER
      BOX (Collision/BBox.cs:116-127).
      FIX: `Vector3.Transform(point, Quaternion.Conjugate(Orientation))` - no
-     matrix at all. Same pattern in get_heading (line 147) and
-     get_vector_heading (line 154), both called per frame from MoveToManager
+     matrix at all. Same pattern in get_heading (line 106) and
+     get_vector_heading (line 113), both called per frame from MoveToManager
      and StickyManager.
      [Pass 6: measured ~1 ns and not bit-identical - downgrade to LOW; see Q.C.]
 
 F.10 add_all_outside_cells is O(parts^2) with fully redundant inner work
-     Common/LandCell.cs:135-180
+     Common/LandCell.cs:137-182
      For each part it re-converts EVERY part's bounding box - `new BBox` plus 8
      LocalToGlobal calls each, i.e. 8 matrix builds (see F.9) - while min_x /
      max_x accumulate across outer iterations and are NEVER RESET, so
      iterations 2..n recompute values already folded in.
      Reached per frame for moving objects with a physics BSP
-     (calc_cross_cells -> find_bbox_cell_list, PhysicsObj.cs:2092).
+     (calc_cross_cells -> find_bbox_cell_list, PhysicsObj.cs:2098).
      FIX: hoist the bbox loop out of the outer loop.
 
 F.11 Per-cell and per-step Sphere/BBox garbage in cell traversal
-     LandCell.FindEnvCollisions - `new Sphere(path.GlobalSphere[0])` plus a
-     duplicated GetBlockOffset computation (LandCell.cs:46 vs 63)
-     EnvCell.find_transit_cells - `new Sphere` per portal per sphere
-     (EnvCell.cs:342, 357) and `new BBox` per portal per part (179, 278, 298)
+     LandCell.FindEnvCollisions - `new Sphere(path.GlobalSphere[0])`
+       (LandCell.cs:62) plus a duplicated GetBlockOffset computation (46 vs
+       63). MEASURED on master (R.4): this copy is half of the bytes an
+       update on flat ground still allocates, 69% on a slope and 81% for a
+       7-step missile. ObjectInfo.ValidateWalkable, called from this line
+       only, reads the copy's centre and radius and keeps nothing.
+     EnvCell.find_transit_cells - `new BBox` per portal per part
+       (EnvCell.cs:180, 279, 299)
      BBox.GetCorners allocates an 8-element List<Vector3> UP FRONT in
-     box_intersects_cell_bsp even when the loop exits on the first plane
-     (BSP/BSPNode.cs:120, BBox.cs:81-95 - the source comment literally says
-     "cache?")
-     FIX: stack-allocated or Span corners; scratch Sphere/BBox per SpherePath.
-
-F.12 Neighbour-cell lookups re-enter the global landblock lock 9x per sphere
-     LandCell.add_outside_cell -> LandCell.Get -> LScape.get_landcell ->
-     get_landblock -> LandblockManager.GetLandblock (the already-reported
-     global lock, perf-physics.txt P.1) for each of up to 9 neighbours, times
-     up to 10 spheres per step.
-     Same pattern in Landblock.GetCell (Common/Landblock.cs:139-148), which
-     round-trips through the global lookup even though `this` IS the landblock
-     and LandCells is right there.
-     FIX: resolve the landblock once per find_cell_list and index LandCells
-     directly. This MULTIPLIES the payoff of the known lock fix - the lock is
-     not merely contended, it is entered 9x more often than necessary.
-     [Pass 6: the real multiplier is PG.1 (one-line fix); see Q.C.]
+       box_intersects_cell_bsp even when the loop exits on the first plane
+       (BSP/BSPNode.cs:120, BBox.cs:81-95 - the source comment literally says
+       "cache?")
+     FIX: a Sphere kept on the SpherePath for LandCell's copy, as
+     walkCheckPos is; stack-allocated or Span corners; a scratch BBox.
 
 F.13 InterpolationManager: O(n^2) walk, out-of-range start, and a discarded
      result
@@ -613,12 +491,14 @@ F.13 InterpolationManager: O(n^2) walk, out-of-range start, and a discarded
      get_adjusted_max_speed (which triggers F.6's skill lookup), normalisation -
      is THROWN AWAY.
      Both a bug (already filed as bugs-physics.txt G.6) and pure waste.
-     RELATED: TargetManager.HandleTargetting allocates VoyeurTable.Values.ToList()
-     plus a new Position per voyeur (TargetManager.cs:75, 95) and uses Distance
-     (sqrt) where a squared compare works (line 86).
+     RELATED: TargetManager.HandleTargetting allocates
+     VoyeurTable.Values.ToList() plus a new Position per voyeur
+     (TargetManager.cs:75, 95) and uses Distance (sqrt) where a squared
+     compare works (line 86).
      Sequence.remove_cyclic_anims uses AnimList.Remove(node.Value) - an O(n)
      value search instead of Remove(node) (Sequence.cs:317).
-     [Pass 6: InterpolationManager is never instantiated - zero runtime cost; see Q.C.]
+     [Pass 6: InterpolationManager is never instantiated - zero runtime
+     cost; see Q.C.]
 
 
 SECTION D - LOOKS EXPENSIVE BUT IS COLD
@@ -635,26 +515,21 @@ D.3  AdjustCell.GetCell (Util/AdjustCell.cs:39-45) - a linear BSP point test
 D.4  SmartBox.cs - dead client structure.
 D.5  CellStruct / BSPCache / PolygonCache / GfxObjCache construction,
      Landblock.get_land_scenes, EnvCell.init_static_objects - landblock load
-     time. (See perf-datloader.txt P.4 for the separate finding that CellStruct
-     is cached at the wrong granularity.)
+     time.
 D.6  TexMerge / ImgTex / PalShift - client rendering, unreferenced on server.
-D.7  PartArray.UpdateParts per-part `new AFrame(curFrame.Frames[i])`
-     (PartArray.cs:605) IS a real per-part allocation, but on the server
-     set_frame gates it to HasPhysicsBSP objects (PhysicsObj.cs:3644-3648).
-     Worth fixing, but far cooler than it looks.
 
 
 SECTION E - A SEQUENCING TRAP: ONE BUG IS CURRENTLY ACTING AS AN OPTIMISATION
 ================================================================================
-[VERIFIED DIRECTLY - flagging this because fixing bugs here will make
-performance WORSE unless the two are sequenced together]
+[VERIFIED DIRECTLY - flagging this because fixing the bug will make
+performance WORSE]
 
 bugs-physics.txt G.13 reports that AFrame.Equals
-(Animation/AFrame.cs:231-234) compares `frame.Orientation.X - frame.Orientation.X`
-- self minus self - on all four terms, so orientation is never tested and
-equality degrades to origin-only.
+(Animation/AFrame.cs:146-149) compares
+`frame.Orientation.X - frame.Orientation.X` - self minus self - on all four
+terms, so orientation is never tested and equality degrades to origin-only.
 
-Now look at where that lands, at PhysicsObj.cs:1672:
+Now look at where that lands, at PhysicsObj.cs:1675:
 
     if (newPos.Frame.Equals(Position.Frame))
     {
@@ -670,15 +545,15 @@ Now look at where that lands, at PhysicsObj.cs:1672:
 Because orientation is never compared, A CREATURE THAT ONLY ROTATES TAKES THE
 CHEAP BRANCH and skips transition() entirely.
 
-CONSEQUENCE: fixing P3.13 - which is unambiguously correct to do, since pure
+CONSEQUENCE: fixing G.13 - which is unambiguously correct to do, since pure
 rotation genuinely should re-evaluate cells and collisions - will route every
-rotating creature through the full transition path, which is precisely the
-~45-object-allocation path from perf-physics.txt P.2.
+rotating creature through the full transition path. Since #4561 that path
+allocates little, so the cost is CPU: a transition for every update of a
+creature that turns in place (R.4 has the cost of one).
 
-RECOMMENDATION: land the P3.13 correctness fix TOGETHER WITH F.5 (scratch
-Position/AFrame reuse) and perf-physics.txt P.2 (removing the duplicate
-Transition.Init). Fixing the bug alone, on a busy shard, could measurably
-regress tick time and would look like the fix "caused" a performance problem.
+RECOMMENDATION: measure the G.13 fix under load before it goes in. On a busy
+shard it could raise tick time, and it would look like the fix "caused" a
+performance problem.
 
 
 SECTION F - COVERAGE HONESTY
@@ -706,35 +581,18 @@ THIN:
 
 SECTION G - SUGGESTED PRIORITY
 ================================================================================
-  1. F.1  ObjectMaint contention - but NOT by making the lock per-instance.
-          That was retracted: it would DEADLOCK (see F.1 for the verification).
-          Do the lock-free-reads variant instead, which captures most of the
-          benefit without touching the paired-write coupling.
-  2. F.12 Resolve the landblock once per find_cell_list. This multiplies the
-          payoff of the known global-lock fix (perf-physics.txt P.1) by
-          removing 9x redundant entries, so do the two together.
-  3. F.5  Scratch Position/AFrame reuse on the per-frame path - AND read
-          SECTION E first, because this needs to land with the P3.13 fix.
-  4. F.3 + F.4  The animation allocations. F.4 in particular is pure waste -
-          two AFrames per frame boundary achieving nothing - and the correct
-          idiom is already in the same file.
-  5. F.2  Materialised known-player list. Three independent audits found this;
-          fix it once in ObjectMaint and all three benefit.
-  6. F.6  Cache the run rate. Also reduces pressure on the
+  1. F.11 LandCell's Sphere copy: the largest allocation left in an update
+          (R.4), and a local change.
+  2. F.6  Cache the run rate. Also reduces pressure on the
           CreatureSkill.Current problem documented in perf-entity-shared.txt.
-  7. F.9, F.10, F.7, F.8 - the matrix-build and O(n^2) cell-traversal items.
-  8. F.11, F.13 as cleanup.
+  3. F.2  Stop making a new list for every broadcast. Two other audits
+          found the same list; fix it once in ObjectMaint.
+  4. F.10, F.7, F.8 - the O(n^2) cell-traversal items and find_cell_list's
+          lists.
+  5. F.4, F.9, F.13 and the rest of F.11 as cleanup.
 
-WHAT TWO PERFORMANCE PASSES NOW SHOW
-  Pass 1 (collision/transition core)  10 findings
-  Pass 2 (targeted at the gap)        13 findings, including a process-wide
-                                      lock that pass 1 never saw
-
-  The same pattern as the bug passes: aiming at unread territory beats
-  re-sampling covered ground. Between them the two passes have now identified
-  TWO process-wide locks (LandblockManager's and ObjectMaint's) that together
-  substantially negate the parallel landblock architecture. If only two things
-  are done from either document, make it those two.
+F.1 is not on the list: what is left of it (the paired writes) is not worth
+its risk while no lock wait shows in the profile (see F.1).
 
 
 ================================================================================
@@ -743,7 +601,7 @@ SECTION M - MEMORY LAYOUT, ALLOCATION LIFETIME AND GC BEHAVIOUR
    A third, memory-focused pass. Passes 1 and 2 catalogued WHERE allocations
    happen; this section is about WHAT SHAPE the data has, HOW LONG it lives,
    and which GC generation actually pays for it.
-   Findings are numbered M.1-M.12.
+   Findings are numbered M.0-M.12.
 ================================================================================
 ================================================================================
 
@@ -755,29 +613,24 @@ relying on exact byte counts.
 
 M.0  THE STRUCTURAL HEADLINE   [VERIFIED DIRECTLY]
 
-     There is NOT A SINGLE `struct` in the entire physics subsystem. A grep for
-     struct declarations across all 162 files returns nothing. Every core value
-     type - Sphere, CylSphere, Polygon, AFrame, Position, BBox, CollisionInfo,
-     ObjectInfo, SpherePath, Transition, CellArray, AnimData, Ray, Vertex - is
-     a `class`.
+     There is ONE `struct` in the entire physics subsystem: AFrame (#4561).
+     Every other core value type - Sphere, CylSphere, Polygon, Position,
+     BBox, CollisionInfo, ObjectInfo, SpherePath, Transition, CellArray,
+     AnimData, Ray, Vertex - is a `class`.
 
      That is not a style accident. It is the C++ port converting
-     stack-allocated value types into heap-allocated reference types WHOLESALE,
-     and it is the root cause of the heap pressure this subsystem exhibits.
+     stack-allocated value types into heap-allocated reference types
+     WHOLESALE. Master pools the transition (#4561) and reuses its spheres
+     (#4583, #4587), which took most of the per-update garbage away without
+     changing the types (R.4).
 
      MEASURED SIZES (payload / heap cost as a class):
 
          Sphere      Vector3 + float            16 B / 32 B + allocation
          CylSphere   Vector3 + 2x float         20 B / 40 B + allocation
          BBox        (see M.5)                  24 B / 40 B + allocation
-         AFrame      Vector3 + Quaternion       28 B / 48 B + allocation
          ObjectInfo  ~30 B                      ~30 B / 48 B + allocation
-         Position    uint + AFrame REFERENCE    -> 80 B ACROSS TWO OBJECTS
-
-     Position is the standout: it holds a uint and a POINTER to an AFrame, so
-     what is conceptually 32 bytes of data costs 80 bytes spread over two heap
-     objects, two allocations and two cache lines - and UpdateObjectInternal
-     allocates one per active object per frame (P.5 / F.5 above).
+         Position    uint + AFrame (28 B)       one 48 B object
 
      A CORRECTNESS DIVIDEND: bugs-physics.txt G.14 (a part's Position aliased
      rather than copied, so morphing one object deforms another) exists
@@ -793,12 +646,14 @@ M.1  Visibility lists are the only reliably PROMOTED allocation
      Common/ObjectMaint.cs:474, 509, reached from
      PhysicsObj.cs:2757/2796/2805/2812 via handle_visible_cells.
 
-     *** FREQUENCY CORRECTED - THIS FINDING WAS OVERSTATED ***   [VERIFIED DIRECTLY]
-     This was originally written as "once per player/monster per TICK" (i.e. 60Hz).
-     That is WRONG. handle_visible_cells is called only from enter_cell_server
-     (PhysicsObj.cs:2389/2394), which is reached from change_cell_server ->
-     set_current_pos (3484) and change_cell (2154). I read the call site at
-     PhysicsObj.cs:2183: it sits in the `else` branch after `leave_cell(true)`,
+     *** FREQUENCY CORRECTED - THIS FINDING WAS OVERSTATED ***
+     [VERIFIED DIRECTLY]
+     This was originally written as "once per player/monster per TICK" (i.e.
+     60Hz). That is WRONG. handle_visible_cells is called only from
+     enter_cell_server (PhysicsObj.cs:2397/2402), which is reached from
+     change_cell_server ->
+     set_current_pos (3500) and change_cell (2160). I read the call site at
+     PhysicsObj.cs:2189: it sits in the `else` branch after `leave_cell(true)`,
      so it fires on an ACTUAL CELL CHANGE, not every frame.
      ObjMaint.DestroyObjects() additionally runs per player Heartbeat (~5s,
      Player_Tick.cs:128).
@@ -826,83 +681,14 @@ M.1  Visibility lists are the only reliably PROMOTED allocation
      across the whole visibility pass - to survive a Gen0 collection under load
      and be PROMOTED TO GEN1. A Gen0 collection costs roughly the SURVIVOR
      count, not the garbage count, so promoted allocations are far more
-     expensive per byte than the transient churn in M.11.
+     expensive per byte than the transient churn in M.12.
 
      FIX: on the outdoor path, fill a list that the thread keeps in place of
      GetServerObjects' new one, as the dungeon path does.
      RISK: low. Confirm no caller retains the returned list beyond the tick.
 
-M.2  The Transition object graph: ~650 B and ~20 objects per transition
-     Transition.cs:29-32 (ctor -> Init), 604-611
-
-     MEASURED SHELL SIZES: Transition 48 B; SpherePath ~304 B (18 refs, 8
-     Vector3, 13 bool, 8 int/float); CollisionInfo ~128 B plus a
-     List<PhysicsObj> ~72 B; ObjectInfo 48 B; CellArray 48 B plus a Dictionary
-     ~200 B; plus four Position+AFrame pairs (SpherePath.cs:63-67) at 80 B
-     each.
-
-     Pooling is the remaining lever here - see M.3 for why a naive free-list
-     will not work.
-     [Pass 6: understated - ~1.75 KB fixed per transition; see PC.1 and Q.C.]
-
-M.3  Pooling Transition is viable - but NOT with a naive free-list
-     Transition.cs:237 (the CleanupTransition stub where the C++ pool lived)
-
-     Three hard requirements, found by reading the reset surface:
-
-     (a) THREAD AFFINITY. Landblock groups tick under Parallel.ForEach and
-         Transition is created inside update_object on the ticking thread. A
-         [ThreadStatic] free-list is correct and lock-free. A
-         per-landblock-group pool also works, but only if no transition ever
-         crosses groups.
-
-     (b) *** THE ESCAPE HAZARD - THIS IS THE MAIN CORRECTNESS GATE ***
-         [VERIFIED DIRECTLY] `transition()` (PhysicsObj.cs:4067) RETURNS the
-         Transition, and five callers OUTSIDE the physics subsystem hold it and
-         then read trans.SpherePath.CurPos:
-             WorldObjects/WorldObject.cs:332, 370, 392, 421
-             WorldObjects/Player_Inventory.cs:1492
-         The object therefore outlives the physics call. Returning a pooled
-         object to a caller that retains it is a use-after-free-style aliasing
-         bug - strictly worse than the allocation it saves. A pool needs an
-         explicit release point at those five call sites, or the needed data
-         copied out before returning.
-
-     (c) MANDATORY RESET STATE. Three latent problems would become active bugs
-         under pooling, and all three are worth fixing on their own merits:
-           - CollisionInfo.CollideObject and LastCollidedObject hold live
-             PhysicsObj references. Not clearing them turns the pool into a
-             LEAK that keeps despawned objects alive into Gen2.
-           - CellArray.Cells is never Clear()ed; SetStatic/SetDynamic reset
-             NumCells but not the dictionary, so pooling would desync NumCells
-             from Cells.Count. (This is the same defect as bugs-physics.txt
-             H.2 - fix that first.)
-           - SpherePath.InitSphere (SpherePath.cs:114) APPENDS to LocalSphere
-             without clearing, so a reused path grows its sphere list every
-             transition.
-
 
 --- M: STRUCT CONVERSION, WITH THE CORRECTNESS TRAPS ---
-
-M.4  AFrame + Position: the highest-leverage conversion, and NOT safe as written
-     Animation/AFrame.cs:8, Common/Position.cs:12
-
-     Making AFrame a struct and inlining it into Position would collapse
-     80 B / 2 objects into one 48 B object, and halve pointer-chasing in
-     LocalToGlobal / GlobalToLocal - which run in the innermost collision
-     loops.
-
-     *** THE TRAP ***: AFrame fields are public and MUTATED THROUGH SHARED
-     REFERENCES - SpherePath.cs:125 (`CheckPos.Frame.Origin += offset`), :140,
-     PhysicsObj.cs:3469, 3638. If AFrame becomes a struct while Position.Frame
-     is a PROPERTY, then `pos.Frame.Origin += x` silently mutates a COPY. It
-     compiles cleanly only because Position.Frame is a field (it is) - but
-     every AFrame local that is mutated must be audited for accidental copy
-     semantics.
-
-     Note ACE.Entity.Frame uses auto-properties, so it cannot be converted
-     without also changing those to fields.
-     [Pass 6: the real hazards are 7 by-value mutators, 11 compile sites; see PC.4.]
 
 M.5  Struct candidates, triaged by safety
 
@@ -913,34 +699,35 @@ M.5  Struct candidates, triaged by safety
 
      UNSAFE AS WRITTEN - requires rewriting call sites first:
          Sphere. It is mutated through SHARED LIST references:
-         SpherePath.cs:148, 170 create instances and
          CacheGlobalCurrCenter / CacheGlobalSphere write
-         `GlobalSphere[i].Center = ...` through the list. As a struct in a
+         `GlobalSphere[i].Center = ...` through the list
+         (SpherePath.cs:257-258). As a struct in a
          List<Sphere>, `list[i].Center = x` DOES NOT COMPILE, and any
          `foreach (var s in list) s.Center += o` would silently NO-OP. Convert
          only after rewriting those to indexed writeback or
-         CollectionsMarshal.AsSpan.
+         CollectionsMarshal.AsSpan. SpherePath reuses its spheres since
+         #4583, so the allocation this would save is small.
 
      MUST STAY CLASSES (too large or genuinely aliased):
          SpherePath (~304 B), Transition, CollisionInfo, Polygon, CellArray,
          PhysicsObj
 
-M.6  Matrix4x4 (64 B) built and copied in the hottest conversion routine
-     Animation/AFrame.cs:66 (GlobalToLocalVec), also :149, :156, :185
+M.6  [LOW] Matrix4x4 (64 B) built and copied in the hottest conversion
+     routine
+     Animation/AFrame.cs:60 (GlobalToLocalVec), also :108, :115, :210
 
      GlobalToLocalVec builds Matrix4x4.CreateFromQuaternion AND
      Matrix4x4.Transpose - two 64-byte stack temporaries per vector transform.
      `Vector3.Transform(v, quaternion)` skips the matrix entirely.
 
-     Lines 149/156/185 build a full matrix to read one or two elements
+     Lines 108/115/210 build a full matrix to read one or two elements
      (get_heading uses only M21/M22). Collision/BBox.cs:70 multiplies two
      matrices per ConvertToGlobal, and BBox(List<Polygon>, Matrix4x4) at :14
      passes 64 B BY VALUE - should be `in Matrix4x4`.
 
-     No heap cost, but real stack-copy and register pressure in the innermost
-     loop. (Overlaps F.9 above, which reached the same conclusion from the
-     call-frequency side.)
-     [Pass 6: measured ~1 ns and not bit-identical - downgrade to LOW; see Q.C.]
+     No heap cost. (Overlaps F.9 above, which reached the same conclusion
+     from the call-frequency side.)
+     [Pass 6: measured ~1 ns and not bit-identical - LOW; see Q.C.]
 
 M.7  stackalloc / Span - only where the size is STATICALLY BOUNDED
      SAFE:
@@ -953,8 +740,8 @@ M.7  stackalloc / Span - only where the size is STATICALLY BOUNDED
          `new List<Sphere>() { sphere }` purely to satisfy a List<Sphere>
          parameter - a one-element wrapper per call. Add a single-sphere
          overload; no stackalloc needed.
-       Common/ObjCell.cs:417-433 - numCylSphere is explicitly clamped to 10 at
-         :418, so it is bounded; but the elements are Sphere CLASS instances,
+       Common/ObjCell.cs:417-432 - numCylSphere is explicitly clamped to 10 at
+         :419, so it is bounded; but the elements are Sphere CLASS instances,
          so a span only helps after M.5.
 
      *** MUST NOT STACKALLOC ***: CellArray.Cells, CollisionInfo.CollideObject,
@@ -962,13 +749,6 @@ M.7  stackalloc / Span - only where the size is STATICALLY BOUNDED
      terrain count. stackalloc on any of these risks an UNCATCHABLE
      StackOverflowException. (Same hazard as the network-side finding in
      perf-network.txt Section 0.)
-
-M.8  SpherePath list capacity
-     SpherePath.cs:70-75 create five lists with NO capacity, even though
-     NumSphere is known to be <= 2 at :117. Each starts at 0 and reallocates
-     its array on first Add. `new List<Sphere>(2)` removes five array
-     reallocations per transition. The grow-and-reuse idiom at :148/170/186/189
-     is already allocation-conscious - this is just the missing capacity hint.
 
 M.9  LinkedList node churn on LONG-LIVED motion state
      Animation/MotionState.cs:11-18, MotionInterp.cs:24
@@ -990,10 +770,11 @@ M.10 Boxing - mostly a false alarm, with two real spots
      rewriting to `(a & b) != 0` buys nothing and risks typos.
 
      Real boxing: Common/TexMerge.cs:20 uses an enum dictionary key with no
-     custom comparer (load-time only, ignorable); and 21 `$"..."`
-     interpolations in PhysicsObj.cs plus 14 in ObjectMaint.cs - interpolation
-     boxes every value-type argument and builds the string BEFORE any log-level
-     check. Verify which are live rather than commented out.
+     custom comparer (load-time only, ignorable). The `$"..."` interpolations
+     are NOT on a hot path: the live ones in PhysicsObj.cs are in
+     ShowPendingMotions (4259-4261, no caller) and ToString (4444), and the
+     six live ones in ObjectMaint.cs (909, 914, 1080, 1089, 1117, 1123) are
+     on error branches.
 
 M.11 Large Object Heap: NO OFFENDERS FOUND
      Checked the plausible candidates. LandblockStruct holds Height/Terrain
@@ -1007,13 +788,11 @@ M.12 WHERE TO SPEND EFFORT: Gen0 churn vs promoted allocations
      This is the most useful distinction in this section.
 
      CHEAP GEN0 CHURN - only worth fixing in BULK, structurally:
-       AFrame / Position / Sphere / Plane temporaries inside a single
-       transition (Transition.cs:190, 211, 398, 618, 626, 764, 1084;
-       SpherePath.cs:259, 268, 273, 283, 297, 300, 306). These die within
+       Temporaries inside a single transition. Most went with #4561 and
+       #4583. Left: the copy of CheckPos in CheckOtherCells
+       (Transition.cs:190) and the one-sphere lists of M.7. These die within
        microseconds. A Gen0 collection costs roughly the SURVIVOR count, not
        the garbage count - so picking these off one at a time is poor value.
-       Attack them via M.4/M.5 (struct conversion) and M.3 (pooling), or leave
-       them.
 
      WORTH FIXING INDIVIDUALLY because they PROMOTE:
        M.1  visibility list copies
@@ -1021,37 +800,25 @@ M.12 WHERE TO SPEND EFFORT: Gen0 churn vs promoted allocations
        H.2  CellArray retention (bugs-physics.txt Section H) - cells are
             long-lived landblock structures, so this is a GEN2 RETENTION path,
             not garbage
-       CollisionInfo.CollideObject holding PhysicsObj references past despawn
 
 
---- M: WHAT A PROFILER MUST CONFIRM ---
+--- M: WHAT THE PROFILER SHOWED ---
 
-This section cannot rank its findings by actual bytes per second. Needed:
-  (a) dotnet-counters on gen-0/1/2-gc-count and alloc-rate under a
-      populated-landblock load, to establish whether promotion is ACTUALLY
-      occurring - the entire M.12 prioritisation depends on it;
-  (b) a dotnet-trace allocation-tick profile to confirm Position / AFrame /
-      Sphere dominate by count as predicted;
-  (c) per-tick call counts for handle_visible_cells versus transition() - both
-      are inferred to be per-tick from PhysicsEngine.cs:122, but the RATIO
-      determines whether M.1 or M.2 is the larger win;
-  (d) GCSettings.IsServerGC and whether background GC is enabled, since Gen1
-      cost differs sharply between configurations.
+This section was written without a profile. The measurements are in
+Section R.4 (bytes and time per update, by scenario), in Section S and in
+loadtest-plan.txt Section D (the whole server under load). Among the gen1
+survivors of run 152 (D.22 1f, 1g) physics has 30,373 ShadowObj (P.4) and
+ObjectMaint's snapshot arrays (2,617 PhysicsObj[] and 3,380 uint[], made
+again after each change).
+NOT MEASURED: whether M.1's lists and M.9's nodes are promoted.
 
 
 --- M: SUGGESTED ORDER ---
-  1. M.1  A kept list for the outdoor visibility path. The only confirmed
-          promotion path.
+  1. M.1  A kept list for the outdoor visibility path.
   2. M.7  stackalloc the 8-element BBox corner arrays on the BSP descent path.
-  3. M.8, M.6  List capacities and the matrix-free vector transform.
-  4. M.9  LinkedList node churn on MotionState.
-  5. M.5  Struct-convert the SAFE set only (Ray, BBox, Vertex, ObjectInfo).
-  6. M.4  AFrame/Position - the biggest win, but audit every mutation site
-          first for copy semantics.
-  7. M.3  Transition pooling LAST. It requires the H.2 CellArray fix, the
-          SpherePath.InitSphere fix, AND resolving the escape hazard at the
-          five external call sites. Attempting it before those is how you turn
-          an allocation problem into an aliasing bug.
+  3. M.9  LinkedList node churn on MotionState.
+  4. M.5  Struct-convert the SAFE set only (Ray, BBox, Vertex, ObjectInfo).
+  5. M.6  The matrix-free vector transform.
 
 --- M: COVERAGE NOTES ---
 Type declarations were read for all 162 files; BODIES were read only for
@@ -1066,7 +833,8 @@ deserve their own pass - MotionTable.WalkSpeed/RunSpeed/TurnSpeed are STATIC
 ConcurrentDictionaries that grow per weenie ID and never evict, which is
 bounded-but-permanent Gen2 retention that was not verified.
 
-*** THAT LAST CLAIM IS NOW RESOLVED - IT IS NOT A FINDING ***   [VERIFIED DIRECTLY]
+*** THAT LAST CLAIM IS NOW RESOLVED - IT IS NOT A FINDING ***
+    [VERIFIED DIRECTLY]
   MotionTable.WalkSpeed / RunSpeed / TurnSpeed are public static
   ConcurrentDictionaries allocated in the static constructor
   (Animation/MotionTable.cs:23-31) - but a search of the entire solution shows
@@ -1130,8 +898,8 @@ N.2  adjust_to_plane burns 15 identical iterations before failing
 
 N.3  Box-corner allocation happens twice per part per portal, and
      unconditionally
-     BSPNode.cs:120, Extensions/PlaneExtensions.cs:64, EnvCell.cs:179-184,
-     278-300
+     BSPNode.cs:120, Extensions/PlaneExtensions.cs:64, EnvCell.cs:180-185,
+     279-301
 
      box_intersects_cell_bsp allocates its 8-element List<Vector3> BEFORE the
      loop, so it is allocated even when every node hits the
@@ -1147,20 +915,6 @@ N.3  Box-corner allocation happens twice per part per portal, and
      GetCorner(int i) accessor; and hoist the allocation in
      box_intersects_cell_bsp to first use.
      [Pass 6: measured 39.1 ns + 224 B -> 13.5 ns, 0 B; see Q.C.]
-
-N.4  Defensive `new Sphere(...)` copies in BSPTree, one provably dead
-     BSPTree.cs:99, 116, 166, 246, 251, 331
-
-     Sphere is a class (Physics/Sphere.cs:15). check_walkable (line 99) copies
-     checkPos and passes it only to hits_walkable, which reaches
-     walkable_hits_sphere / check_small_walkable / polygon_hits_sphere_precise -
-     ALL READ-ONLY. That allocation can be deleted outright.
-
-     The copies at 116, 166, 246/251 and 331 ARE mutated
-     (adjust_sphere_to_plane writes Center), so they need a pooled or stack
-     alternative rather than deletion. Making Sphere a struct (M.5 - safe only
-     after the shared-list writes are rewritten) or pooling one per SpherePath
-     removes a per-frame allocation from every collide and step-down path.
 
 N.5  CORRECTION to an earlier assessment: the cheap-test-first claim does NOT
      hold for the box, point and cell paths
@@ -1187,8 +941,8 @@ N.5  CORRECTION to an earlier assessment: the cheap-test-first claim does NOT
 
 N.6  AddVisibleObjects scans every visible object against a usually-empty
      destruction queue
-     ObjectMaint.cs:477 -> RemoveObjectsToBeDestroyed (620-624) ->
-     RemoveObjectToBeDestroyed (595), PER OBJECT
+     ObjectMaint.cs:637 -> RemoveObjectsToBeDestroyed (780-784) ->
+     RemoveObjectToBeDestroyed (755), PER OBJECT
 
      Each per-object call takes a recursive WRITE lock and does a dictionary
      lookup. With N of roughly 100-400 visible objects that is N lock
@@ -1204,20 +958,23 @@ N.6  AddVisibleObjects scans every visible object against a usually-empty
      a locked public wrapper plus an unlocked private core, so the internal
      path acquires the lock once.
 
-N.9  Every ObjectMaint insert hashes the key twice
-     ObjectMaint.cs:199/202, 435/447, 554/557, 768/771, 977/982, 1055/1061,
-     1066/1071
+N.9  Three ObjectMaint inserts hash the key twice
+     ObjectMaint.cs:284/287 (AddKnownObject), 595/607 (AddVisibleObject),
+     714/717 (AddObjectToBeDestroyed)
 
-     All use ContainsKey followed by TryAdd or Add. The in-source comment
-     "TryAdd for existing keys still modifies collection?" is FALSE for
-     Dictionary<K,V> - TryAdd returns false and leaves the dictionary
-     untouched.
+     All use ContainsKey followed by TryAdd. The in-source comment
+     "TryAdd for existing keys still modifies collection?" (line 1135) is
+     FALSE for Dictionary<K,V> - TryAdd returns false and leaves the
+     dictionary untouched. AddKnownPlayer, AddVisibleTarget and
+     AddRetaliateTarget do one TryGetValue since #4544.
 
      FIX: `if (!dict.TryAdd(k, v)) return false;`. Halves hashing on the add
-     path, which AddVisibleObjects and AddVisibleTargets execute N times.
+     path, which AddVisibleObjects executes N times. In AddVisibleObject the
+     clamp test sits between the two calls, so it moves in front of the
+     TryAdd.
 
 N.10 DestroyObjects allocates unconditionally
-     ObjectMaint.cs:636-637
+     ObjectMaint.cs:796-797
      `Where(...).Select(...).ToList()` builds two iterators plus a List on
      EVERY call, even when nothing has expired - the common case - for every
      player per cell transition AND per 5-second heartbeat.
@@ -1225,50 +982,40 @@ N.10 DestroyObjects allocates unconditionally
      return a static empty list otherwise.
 
 N.11 AddVisibleTarget's clamp test queries the WRONG dictionary
-     ObjectMaint.cs:968
+     ObjectMaint.cs:1127
          !obj.ObjMaint.KnownObjects.ContainsKey(obj.ID)
      asks whether `obj` knows ITSELF - always true, since self is filtered out
-     of visibility sets. Compare the correct form at line 438.
+     of visibility sets. Compare the correct form at line 598.
      Consequence: a wasted lookup, AND the distance clamp fires on every call
      including already-known targets - so this is a behaviour difference, not
-     only a cost. Should almost certainly be `!KnownObjects.ContainsKey(obj.ID)`.
+     only a cost. Should almost certainly be
+     `!KnownObjects.ContainsKey(obj.ID)`.
 
 N.12 KnownObjectsContainsValue is an O(n) linear scan of a keyed dictionary
-     ObjectMaint.cs:137-148
+     ObjectMaint.cs:222-227
      Uses `KnownObjects.Values.Contains(value)`, called from
      Player.AddTrackedObject (Player_Tracking.cs:82) on every object-creation
      broadcast (WorldObject_Networking.cs:1475). The dictionary is keyed by
      obj.ID - use ContainsKey(value.ID) for O(1).
 
-N.13 RemoveKnownPlayer mutates under a READ lock
-     ObjectMaint.cs:806-814 enters the READ lock and then calls
-     KnownPlayers.Remove.
-     Currently latent: both internal callers (245, 666) already hold the static
-     write lock, so this is a benign recursive acquisition. BUT the method is
-     public, and the one external caller (DeveloperCommands.cs:2274) holds only
-     a read lock - and a concurrent Remove plus enumeration on a Dictionary can
-     corrupt buckets or spin.
-     FIX: EnterWriteLock. (Correctness, not performance - filed here because it
-     was found during this pass.)
-
 
 --- N: LOOKS EXPENSIVE BUT IS COLD ---
-BSPNode/BSPLeaf/BSPPortal Equals and GetHashCode (BSPNode.cs:327-374,
+BSPNode/BSPLeaf/BSPPortal Equals and GetHashCode (BSPNode.cs:332-379,
 BSPLeaf.cs:114-127, BSPPortal.cs:18-41) - full recursive tree walks, but used
 only for BSPCache dedupe at dat-load. The BSPNode dat constructor, PurgePortals,
 LinkPortals, Polygon.make_plane and PolygonCache.Get are load-time only.
 BSPTree.placement_insert does 20 iterations x a full tree traversal, but only
 per object INSERTION (spawn, teleport, SetPosition), not per frame.
-ObjectMaint.DestroyObject (1121-1148) is O(known x per-object removal) with
+ObjectMaint.DestroyObject (1341-1368) is O(known x per-object removal) with
 redundant RemoveObject calls for objects in multiple tables, but runs once per
 object destruction - worth watching on mass landblock unload only.
-GetKnownObjectsWhere / GetVisibleObjectsWhere / GetKnownPlayersWhere (150, 282,
-691) are DeveloperCommands only. CellStruct.get_portal (CellStruct.cs:55-63)
+GetKnownObjectsWhere / GetVisibleObjectsWhere / GetKnownPlayersWhere (235, 367,
+851) are DeveloperCommands only. CellStruct.get_portal (CellStruct.cs:54-62)
 has a null-deref/logic bug but appears unreferenced. BSPNode.TraceRay returns
 -1 and is unused.
 
 --- N: NON-PERFORMANCE NOTE FOUND EN ROUTE ---
-sphere_intersects_poly (BSPNode.cs:251/254) and
+sphere_intersects_poly (BSPNode.cs:256/259) and
 sphere_intersects_solid/_poly dereference PosNode/NegNode WITHOUT null checks
 on the non-straddling branches, while the straddling branch DOES check.
 Inconsistent, and an NRE risk if any interior node is half-populated. Belongs
@@ -1288,10 +1035,9 @@ path.
   2. N.6 + N.9  The ObjectMaint lock and hash multiplication. Both are
           mechanical, and together they remove roughly 3N lock acquisitions and
           N redundant hashes per transition.
-  4. N.3  stackalloc the box corners (bundle with M.7 - same fix, same file).
-  5. N.4  Delete the provably-dead Sphere copy; pool the rest with M.3.
-  6. N.10, N.11, N.12, N.13 as cleanup - note N.11 and N.13 are behaviour and
-          correctness issues, not just cost.
+  3. N.3  stackalloc the box corners (bundle with M.7 - same fix, same file).
+  4. N.10, N.11, N.12 as cleanup - note N.11 is a behaviour issue, not just
+          cost.
 
 
 ================================================================================
@@ -1300,7 +1046,7 @@ SECTION O - FIFTH PASS: THE COLLISION MATH CORE
    Sphere.cs, CylSphere.cs, SpherePath.cs, Transition.cs, Polygon.cs and
    Collision/ - all listed by pass 4 as NOT EXAMINED. This is the innermost
    loop of the entire server, so constant factors here multiply enormously.
-   Findings are numbered O.1-O.12.
+   Findings are numbered O.1-O.11.
 ================================================================================
 ================================================================================
 
@@ -1320,12 +1066,13 @@ HOW MUCH WORK IS A "QUIET" STEP? (structural answer from this pass)
 --- O: HIGH IMPACT ---
 
 O.1  [VERIFIED DIRECTLY] Insertion attempts are QUADRATIC in the attempt count
-     Transition.cs:789-791 and 660-675
+     Transition.cs:918-920 and 660-675
 
          // TransitionalInsert
          for (var i = 0; i < num_insertion_attempts; i++)
-             transitState = InsertIntoCell(SpherePath.CheckCell, num_insertion_attempts);
-                                                                ^^^^^^^^^^^^^^^^^^^^^^^
+             transitState = InsertIntoCell(SpherePath.CheckCell,
+                                           num_insertion_attempts);
+                                           ^^^^^^^^^^^^^^^^^^^^^^
          // InsertIntoCell
          for (var i = 0; i < num_insertion_attempts; i++)
              transitionState = cell.FindCollisions(this);
@@ -1334,7 +1081,7 @@ O.1  [VERIFIED DIRECTLY] Insertion attempts are QUADRATIC in the attempt count
      which loops n times itself. I read both loops and confirmed the nesting.
 
      So TransitionalInsert(3) is up to 3x3 = 9 full FindCollisions passes, and
-     StepDown's TransitionalInsert(5) (line 726) is up to 5x5 = 25 - each pass
+     StepDown's TransitionalInsert(5) (line 857) is up to 5x5 = 25 - each pass
      walking every overlapping cell's BSP tree.
 
      InsertIntoCell returns early on OK/Collided and only re-loops on
@@ -1401,19 +1148,18 @@ O.3  polygon_hits_sphere_precise restarts the entire vertex loop
      FIX: single pass with a `result` flag - exactly what polygon_hits_sphere
      already does.
 
-O.4  CacheLocalSpaceSphere allocates a Position and does five
-     quaternion-to-matrix transposes per cell, per attempt
-     SpherePath.cs:181-207, called from EnvCell.cs:94 and CylSphere.cs:348
-     Per call: `new Position(pos)` (line 204, plus a nested new AFrame),
-     2 x NumSphere LocalToLocal calls (199, 202) each doing LocalToGlobal +
-     GetBlockOffset + GlobalToLocal (a matrix transpose), plus GlobalToLocalVec
-     at 205 (another transpose).
+O.4  CacheLocalSpaceSphere does five quaternion-to-matrix transposes per
+     cell, per attempt
+     SpherePath.cs:264-290, called from EnvCell.cs:95, PhysicsPart.cs:56 and
+     Transition.cs:306
+     Per call: 2 x NumSphere LocalToLocal calls (282, 285) each doing
+     LocalToGlobal + GetBlockOffset + GlobalToLocal (a matrix transpose),
+     plus GlobalToLocalVec at 288 (another transpose). Nothing is allocated
+     since #4572.
      The `pos` argument is the CELL's static position - the result only changes
      when CheckPos/CurPos change, i.e. NEVER within an insertion-attempt retry.
-     FIX: reuse a preallocated LocalSpacePos (copy fields, do not allocate),
-     cache the transposed matrix per cell, and skip the call entirely when
-     (pos, CheckPos, CurPos) are unchanged since the last attempt.
-     [Pass 6: LocalSpacePos reuse verified safe; see PG.2.]
+     FIX: cache the transposed matrix per cell, and skip the call entirely
+     when (pos, CheckPos, CurPos) are unchanged since the last attempt.
 
 O.5  CheckOtherCells rebuilds the entire cell list on every attempt
      Transition.cs:154-159
@@ -1426,15 +1172,15 @@ O.5  CheckOtherCells rebuilds the entire cell list on every attempt
      THE OBSERVATION STANDS. THE ORIGINAL FIX DID NOT.
 
      RETRACTED FIX: "honour CellArrayValid - it is already invalidated by
-     AddOffsetToCheckPos (SpherePath.cs:124) - and skip the rebuild."
+     AddOffsetToCheckPos (SpherePath.cs:207) - and skip the rebuild."
 
      WHY IT IS WRONG   [VERIFIED DIRECTLY]
      CellArrayValid is WRITE-ONLY DEAD STATE. A search of the whole Physics
-     tree finds eleven occurrences and NOT ONE READ:
+     tree finds twelve occurrences and NOT ONE READ:
          SpherePath.cs:55         declaration
-         SpherePath.cs:124,261,275    = false
+         SpherePath.cs:207,348,365    = false
          Transition.cs:91,154,199,315,331,524  = true
-         Transition.cs:718            = false
+         Transition.cs:809,849        = false
      There is no `if (CellArrayValid)` anywhere. Nothing has ever consumed it.
 
      So the flag's set/clear discipline has NEVER BEEN EXERCISED, and there is
@@ -1453,7 +1199,8 @@ O.5  CheckOtherCells rebuilds the entire cell list on every attempt
      REVISED FIX: do not trust the flag. Either
        (a) derive the skip condition directly - cache the (CheckPos, CurCell)
            pair the list was built from and rebuild only when it changes; or
-       (b) audit all eleven write sites first, prove the discipline is complete,
+       (b) audit all eleven write sites first, prove the discipline is
+           complete,
            and only then start reading the flag - at which point also delete it
            if the audit shows it is unsalvageable.
      Option (a) is preferable: it does not depend on untested invariant
@@ -1474,13 +1221,6 @@ O.6  Missing early-out sends non-colliding objects through the full sqrt solve
 
 --- O: MEDIUM IMPACT ---
 
-O.7  new CylSphere allocated per cylsphere, per object, per cell, per attempt
-     CylSphere.cs:349
-     IntersectsSphere(Position, scale, transition) heap-allocates a scaled copy
-     purely to hold three floats and a transformed LowPoint.
-     FIX: mirror Sphere.IntersectsSphere's static overload - pass
-     (lowPoint, height, radius) by value.
-
 O.8  Eager sqrt and duplicated Dot2D
      CylSphere.cs:106-109, 138, 185
      `diff = Math.Sqrt(diffSq)` is computed at 109 BEFORE any branch, but the
@@ -1498,36 +1238,28 @@ O.9  Normals normalised twice, and stored un-normalised
      CylSphere.CollideWithPoint (92-96) have ALREADY normalised - so this is a
      second Length() plus divide per collision resolution, and a latent bug
      where an unnormalised caller silently stores garbage.
-     SetSlidingNormal (line 58, called every step from ValidateTransition:1025)
+     SetSlidingNormal (line 58, called every step from ValidateTransition:1156)
      is worse: it stores the Z-flattened vector but smallness-tests the
      UN-flattened one.
      This is the performance face of bugs-physics.txt M.1 - fix once.
 
 O.10 Redundant block offsets and a duplicated disp
-     Sphere.cs:266, 296-300, 627; CylSphere.cs:236, 350, 399
+     Sphere.cs:266, 296-300, 627; CylSphere.cs:236, 354, 412
      LocalToGlobal(position, ...) computes
      GetBlockOffset(CheckPos.ObjCellID, position.ObjCellID) per part-sphere,
      although it is identical for every sphere of the object and every attempt
      within a step. And `disp_ = GlobalSphere[1].Center - center` is computed at
      Sphere.cs:299 and AGAIN at 627 inside StepSphereDown (same for CylSphere
-     236 vs 399), while the StepDown branch (317-323) never uses the first one.
+     236 vs 412), while the StepDown branch (317-323) never uses the first one.
      FIX: hoist the offset to object level; pass disp_ into the step routines.
 
-O.11 SetCurrentCheckPos does the copy-and-recache twice
-     Transition.cs:1084-1091
-     `new Position(CheckPos)` then SetCheckPos(CurPos, ...) allocates a SECOND
-     Position and calls CacheGlobalSphere(null), recomputing NumSphere
+O.11 [LOW] SetCurrentCheckPos recaches what it just copied
+     Transition.cs:1213-1223
+     It copies CheckPos into CurPos, then SetCheckPos(CurPos, ...) copies it
+     back and calls CacheGlobalSphere(null), recomputing NumSphere
      LocalToGlobal transforms plus GlobalLowPoint. At that point CheckPos and
      CurPos are equal by construction, so the recache is provably a no-op.
-     Runs once per step on the normal path.
-
-O.12 Per-polygon-hit allocations in the walkable path
-     SpherePath.cs:213, 297-300
-     SetWalkable (called from BSPTree.cs:181 and :353, i.e. per walkable polygon
-     hit) allocates `new Sphere` plus `new Position`; CheckWalkables (line 213)
-     allocates another `new Sphere` on every call, and is called from
-     Transition.CheckWalkable per insertion attempt.
-     FIX: preallocated scratch objects on SpherePath.
+     Runs once per step on the normal path. Nothing is allocated since #4561.
 
 
 --- O: LOOKS EXPENSIVE BUT IS COLD ---
@@ -1536,9 +1268,9 @@ Sphere.Attack (Sphere.cs:66-135) - two mutually inverse LocalToLocal calls (68,
 recover a value derivable from the first. MELEE-SWING frequency, not per-frame.
 (Lines 123-129 are unreachable - line 107 already returned on attack_ht < 0.
 That is bugs-physics.txt L.4.)
-Transition.FindPlacementPos (336-424) - new AFrame per ring plus
-set_heading/get_vector_heading trig and a SetCheckPos (new Position) per
-candidate direction, hundreds of candidates. PLACEMENT/TELEPORT/SPAWN ONLY.
+Transition.FindPlacementPos (336-424) - set_heading/get_vector_heading trig
+and a SetCheckPos per candidate direction, hundreds of candidates.
+PLACEMENT/TELEPORT/SPAWN ONLY.
 Polygon.make_plane, Equals, GetHashCode - load-time or diagnostic only.
 Sphere.SphereIntersectsRay - ray picking, not the transition loop.
 BSPTree.adjust_to_plane's bisection - only reached under PerfectClip
@@ -1561,14 +1293,14 @@ are STRUCTURAL UPPER BOUNDS, not measurements.
   1. O.1  Break the quadratic insertion nesting - and take bugs-physics.txt H.1
           at the same time, since H.1 inflates the retry rate that feeds it.
           Highest structural multiplier found in the subsystem.
-  2. O.2  Precompute the per-vertex edge geometry. Largest raw-FLOP win, and
-          entirely mechanical - the data is immutable after make_plane().
-  3. O.5  Honour CellArrayValid instead of rebuilding the cell list per attempt.
-  4. O.4  Cache/reuse the local-space sphere transform per cell.
+  2. O.2  Precompute the per-vertex edge geometry, after PG.6 (see Q.C).
+  3. O.5  Skip the cell-list rebuild when (CheckPos, CurCell) are unchanged.
+          Do not read CellArrayValid.
+  4. O.4  Skip the local-space sphere transform when its inputs are unchanged.
   5. O.3  Single-pass polygon_hits_sphere_precise.
   6. O.6  Covered by the H.1 fix - verify the sqrt path is no longer entered.
-  7. O.9  Fold into the M.1 correctness fix.
-  8. O.7, O.8, O.10, O.11, O.12 as cleanup.
+  7. O.9  Fold into the bugs-physics.txt M.1 correctness fix.
+  8. O.8, O.10, O.11 as cleanup.
 
 ================================================================================
 ================================================================================
@@ -1608,12 +1340,12 @@ state M.10 / D.7 ("HasFlag is intrinsified") holds.
 --- Q.0 WHO DRIVES THE TICK (verified call chains; replaces the header's model)
 
   - The world loop runs WorldManager.UpdateGameWorld at most 60 times a second
-    (RateLimiter(60, 1 s), WorldManager.cs:314, 404). The chain is
+    (RateLimiter(60, 1 s), WorldManager.cs:326, 414). The chain is
     LandblockManager.Tick -> TickPhysics -> Parallel.ForEach(landblockGroups)
     -> Landblock.TickPhysics (Entity/Landblock.cs:398) -> virtual
     wo.UpdateObjectPhysics() for each world object.
   - PhysicsObj.update_object returns early when deltaTime < TickRate (1/30)
-    (PhysicsObj.cs:4149, 4172). No object runs UpdateObjectInternal more than
+    (PhysicsObj.cs:4160, 4183). No object runs UpdateObjectInternal more than
     about 30 times a second.
   - Non-creatures (WorldObject_Tick.cs:230):
       - Missiles run every tick, so up to 30 Hz, with one transition per
@@ -1638,242 +1370,40 @@ state M.10 / D.7 ("HasFlag is intrinsified") holds.
       - FastTick players use update_object_server_new: N sub-step
         UpdateObjectInternal calls, plus one transition to RequestPos.
   - PhysicsEngine.UseTime (PhysicsEngine.cs:108-131) has ZERO server callers.
-    It is the client's loop, so M's "(c) inferred per-tick from
-    PhysicsEngine.cs:122" rests on a path the server never runs.
+    It is the client's loop.
   - Rough budget: transitions/s = 10 x awake monsters + (client message rate)
     x moving players + 30 x missiles in flight + PK extras.
 
 
 --- Q.1 PER-FRAME UPDATE AND COLLISION DRIVER ---------------------------------
 
-PC.1 [HIGH] The fixed per-transition setup is ~1.75 KB / ~30 objects; a safe
-     pool cuts it by 68%
-     Transition.cs:29-32 (ctor), 604-611 (Init), 657 (InitSphere wrapper);
-     SpherePath.cs:61-80, 83-98, 112-123; PhysicsObj.cs:4075 (transition),
-     2595 (get_object_info)
-
-     Measured, real code:
-         new Transition()                                       1,176 B (21 objects)
-         + InitSphere(2) + InitPath                             1,496 B total
-         + get_object_info (P.5's throwaway ObjectInfo)            48 B
-         + first SetCheckPos (Position + 2 Spheres + list array)  200 B
-         = about 1,744 B fixed per transition, before any collision work.
-     Added per step on a clean move:
-         SetCurrentCheckPos                                       160 B
-         CellArray ElementAt boxing (PC.8)                         40 B per cell per loop
-         LandCell `new Sphere` (F.11)                              32 B per pass
-     After the transition:
-         set_frame                                                 48 B
-         report_collision_end (PC.7)                               32 B
-         ShadowObj (P.4)                                           32 B per cell
-     COMPOSED estimate (not run end to end): about 2.3-2.9 KB per moving-object
-     update. At an assumed 22.5k updates/s (2,000 chasing monsters plus 500
-     moving players at 5 messages/s) that is roughly 55 MB/s of gen0.
-
-     FIX: pool Transitions, with a verified Reset.
-       - The prototype Reset explicitly resets all 75 fields of Transition,
-         ObjectInfo, CollisionInfo, CellArray and SpherePath.
-           - It clears CellArray.Cells, LocalSphere and CollideObject, which
-             start empty today only because the objects are new (ties in with
-             bugs-physics H.2 and M.3(c)).
-           - It sets PlacementAllowsSliding = true.
-           - It allocates fresh CurPos / CheckPos / BackupCheckPos, because of
-             the PC.2 alias.
-           - It nulls BeginPos, EndPos and CollideObject, so a pooled instance
-             does not keep PhysicsObjs alive.
-         A reflection diff of a dirtied-then-reset instance against
-         `new Transition()` (depth 3, collections compared by count) shows 39
-         differences before Reset and 0 after.
-       - Pooled reset + InitSphere(2) + InitPath: 480 B / 63 ns, against
-         1,496 B / 129 ns fresh.
-       - Use a [ThreadStatic] Stack<Transition>, not a single instance. Nested
-         transition() calls on one thread are possible:
-         SetPositionInternal -> handle_all_collisions ->
-         report_object_collision -> WorldObject.OnCollideObject runs arbitrary
-         game code.
-       - Release only at the internal owner scopes, in a finally:
-         UpdateObjectInternal, UpdateObjectInternalServer,
-         update_object_server_new, and the SetPositionInternal(SetPosition)
-         paths.
-       - The 7 external callers keep their instance and never return it, so it
-         is ordinary garbage. They are WorldObject.cs:332, 370, 392, 421;
-         Player_Inventory.cs:1492; AdminCommands.cs:2850;
-         DeveloperContentCommands.cs:2910.
-     SAFETY: verified that every caller of transition() stores the result only
-     in a local. NOT verified: that no OnCollideObject handler stashes the
-     Transition or its CollisionInfo list (none found by grep; not every
-     handler audited), and the real rate of nested transitions.
-     Confidence: bytes and Reset completeness VERIFIED; server-wide rate
-     PLAUSIBLE. This supersedes the sizing in M.2 and implements M.3.
-     [Pass 7: real per-update figures are in R.4; the composed total is right
-     only per transition - see R.C.]
-
-PC.2 [MEDIUM-HIGH] P.3's fix ("copy into the existing CheckPos") is unsafe as
-     written; an alias-guarded version is safe
-     SpherePath.cs:257-277 (SetCheckPos / RestoreCheckPos / SaveCheckPos all
-     `new Position`); Transition.cs:1084 (SetCurrentCheckPos), 209 and 716
-     (BackupCheckPos); SpherePath.cs:204 (CacheLocalSpaceSphere's LocalSpacePos)
-
-     THE ALIAS: Transition.cs:941 (ValidatePlacement) and 964
-     (ValidatePlacementTransition) do `SpherePath.CurPos = SpherePath.CheckPos;`.
-     From then on CurPos and CheckPos are the same object. Today the alias is
-     broken by the next `CheckPos = new Position(...)`.
-     With a naive in-place copy the alias would persist. In FindPlacementPos
-     (Transition.cs:400-405), SetCheckPos(CurPos) would become a self-copy and
-     AddOffsetToCheckPos would move CurPos too, so each ring candidate would
-     start from the previous candidate's offset. That changes the placement
-     search on every spawn and teleport.
-     The alias already has one live in-place effect today: StepDown
-     (Transition.cs:719 `CheckPos.Frame.Origin.Z -= ...`) moves CurPos during
-     the placement step-down.
-     Measured:
-         SetCheckPos          80 B / 15 ns  ->  0 B / 9 ns (guarded in-place copy)
-         Save + Restore       160 B
-         SetCurrentCheckPos   160 B
-         CacheLocalSpaceSphere 80 B
-     A clean step makes about 3-6 of these calls (more on StepDown and
-     EdgeSlide), so roughly 0.3-0.8 KB per transition.
-     FIX: copy in place unless
-     `ReferenceEquals(CheckPos, CurPos) || ReferenceEquals(CheckPos, position)`;
-     in that case allocate as today. This keeps the current semantics exactly.
-     Apply the same guard to SetCurrentCheckPos. BackupCheckPos and
-     LocalSpacePos are only ever assigned from `new`, so they can always be
-     copied in place.
-     SAFETY: verified alias sites with a Roslyn semantic scan of all of
-     ACE.Server (no other assignment aliases CheckPos); verified that the
-     post-transition readers (PhysicsObj.SetPositionInternal:1177, the
-     WorldObject line-of-sight callers, DeveloperContentCommands:2921) only
-     read CurPos after the transition. Confidence: VERIFIED.
-     [Pass 7: confirmed end to end, including the alias hazard; saves 240-1,200 B
-     per transition - see R.4, R.C.]
-
-PC.3 [MEDIUM] Per-frame scaffold: 176-224 B per update removable with no public
-     API change (corrects F.5)
-     PhysicsObj.cs:1665 `var newPos = new Position(...)` (80 B), 1865
-     `new AFrame()` offsetFrame (48 B), 1879 AFrame.Combine result (48 B),
-     3646 set_frame `Position.Frame = new AFrame(frame)` (48 B), 3477
-     set_current_pos (48 B per client position update)
-
-     Measured: UpdateObjectInternal on a bare object 224 B per call,
-     UpdatePositionInternal 96 B, set_frame 48 B, UpdatePhysicsInternal 48 B.
-     FIX (Stage 0):
-       - Make set_initial_frame (3751) and add_obj_to_cell (1951) copy their
-         argument. Both are cold load-time paths. The semantic scan shows they
-         and the Position(uint, AFrame) constructor are the only places that
-         store an AFrame as a live Position.Frame. A concrete live alias today
-         is EnvCell.cs:391 add_obj_to_cell(this, StaticObjectFrames[i]).
-       - Then set_frame and set_current_pos copy Origin / Orientation in place.
-         get_frame(), the only accessor returning the live frame, has no
-         callers.
-       - UpdatePositionInternal: use a per-object scratch offset frame and
-         Combine in place into newFrame. offsetFrame only goes to
-         PartArray.Update(ref), which may replace it, and to
-         PositionManager.AdjustOffset, which mutates it in place; it does not
-         escape.
-       - A per-object scratch newPos needs a copy at 1710, and EndPos must be
-         cleared if Transitions are pooled (see Q.C on F.5).
-     SAFETY: mods could still hold a PhysicsObj.Position.Frame reference
-     (unverifiable). The difference is only visible to code that keeps an old
-     Frame reference and expects it never to change.
-     Confidence: VERIFIED (scan plus measurement).
-
-PC.4 [HIGH value, HIGH public-API cost] AFrame -> struct: the exact blast
-     radius, measured by compiling, and an A/B of the real code
-     Animation/AFrame.cs:8
-
-     AFrame is used on 111 lines across 25 files, all in ACE.Server; it does
-     NOT appear in ACE.Entity or any test project.
-     EXPERIMENT: a copy of the source with AFrame as a struct and every
-     mutating method turned into a `ref this` extension, so that mutation
-     through a property, indexer or call result becomes a compile error.
-     Result: 11 compile errors.
-       - 8 x `frame != null` in Sequence.cs (139, 151, 167, 177, 193, 380, 409,
-         424): null used as "no frame".
-       - 2 x `AFrame x = null`: PhysicsObj.cs:2034, ParticleEmitter.cs:220.
-       - 1 missing using (WorldObject_Magic.cs:1808), not a real hazard.
-       - Zero rvalue-mutation sites.
-     SILENT-SEMANTICS SITES (they compile but change meaning), found by the
-     semantic scan; M.4 did not list them. Seven methods mutate a by-value
-     AFrame parameter and their callers rely on it, so each needs `ref`:
-       - Sequence.apply_physics (Sequence.cs:221; 8 callers)
-       - StickyManager.adjust_offset (:91)
-       - ConstraintManager.adjust_offset (:62)
-       - PositionManager.AdjustOffset (:20; caller PhysicsObj.cs:1877)
-       - InterpolationManager.adjust_offset (:199). Dead code, but adding `ref`
-         would activate bugs-physics G.6(a) `frame = offset` if it is ever
-         revived.
-       - ChessMatch.CalculateWeeniePosition (ChessMatch.cs:559; 3 callers)
-       - PhysicsObj.set_frame (3644), which mutates the caller's frame when
-         invalid; dropping that side effect is benign.
-     Remaining alias reads: InterpolationManager.cs:240 (Position.Subtract
-     returns the live frame; dead) and ParticleEmitter.cs:227-232 (read-only).
-     Stored aliases: see PC.3. ShadowPart is dead (PartCell.AddPart returns
-     immediately).
-     With the 11 fixes and 7 `ref` changes the copy builds with 0 errors; the
-     patch is docs/benchmarks/physics-core/aframe-struct/aframe-struct.patch
-     (applies cleanly to Claude1 @ 867315772).
-     A/B, the same harness compiled against the class build and the struct
-     build:
-         new Position()                            80 -> 48 B (2 objects -> 1)
-         Transition ctor + InitSphere + InitPath   1,496 -> 1,336 B
-         SetCheckPos                                80 -> 48 B
-         Save + Restore                            160 -> 96 B
-         SetCurrentCheckPos                        160 -> 96 B
-         CacheLocalSpaceSphere                      80 -> 48 B
-         UpdateObjectInternal                      224 -> 48 B
-         set_frame                                  48 -> 0 B
-         UpdatePositionInternal                     96 -> 0 B
-     The struct also removes the F.3 / F.4 AFrame churn on the animation path
-     and the per-part `new AFrame` at PartArray.cs:605.
-     IMPLEMENTATION NOTES:
-       - Mark the non-mutating members `readonly` (LocalToGlobal,
-         GlobalToLocal*, get_heading, IsValid, Equals). Otherwise `in AFrame`
-         parameters, readonly fields and foreach variables get defensive
-         copies.
-       - Pass `in AFrame` to Combine and similar methods.
-       - Keeping the `ref this` extension mutators permanently is a
-         compile-time guard against future silent-copy bugs. Calling a
-         mutating member on a readonly field, `in` parameter, property or
-         foreach variable is otherwise a SILENT no-op on a copy; the live
-         Landblock.adjust_scene_obj_height bug (bugs-physics.txt) is exactly
-         this shape.
-       - Do NOT use `record struct`. Its generated ==/Equals is exact
-         component equality, while AFrame.Equals is epsilon-based (and has the
-         G.13 bug), so == and Equals would disagree. It adds nothing on the hot
-         path. `record class` is strictly worse: it still allocates, every
-         `with` allocates, and it adds EqualityContract and a virtual Equals.
-     COMPATIBILITY: class -> struct is binary-breaking for Harmony mods and for
-     projects that reuse ACE.Server/Physics (about 30 public signatures, null
-     semantics, reference sharing), and silently semantic-changing for
-     anything recompiled against it. Do PC.1-PC.3 first (no public change,
-     most of the bytes), then this as a versioned API change.
-     Confidence: VERIFIED (compiled and measured).
-
 PC.5 [design] Position -> struct: do NOT. The blockers, counted
-     From the semantic scan:
+     From the semantic scan of 2026-11-25:
        - 11 null-semantic sites. BeginPos == null means placement
-         (Transition.cs:99, SpherePath.cs:91, ObjectInfo.cs:109/114). Also
+         (Transition.cs:99, ObjectInfo.cs:109/114). Also
          TargetPosition == null (TargetManager.cs:62), Position.cs:42,
-         PhysicsObj.cs:1744 x2, TargetManager.cs:84, SpellProjectileInfo.cs:31,
+         PhysicsObj.cs:1749 x2, TargetManager.cs:84, SpellProjectileInfo.cs:31,
          Creature_Death.cs:624.
        - About 25 reference-alias sites, several of them deliberate live views:
            - TargetManager.cs:164 `info.TargetPosition = PhysicsObj.Position`,
              which StickyManager.cs:62 keeps as the TARGET's live position
              (fallback at :97)
-           - PartArray.cs:600 `Parts[0].Pos = Owner.Position`
+           - PartArray.cs:605 `Parts[0].Pos = Owner.Position`
            - Landblock.cs:448-449 (a building and its part share one Position)
-           - Transition.cs:941/964 (PC.2)
-           - PhysicsObj.cs:2436, 4282, 4379
-           - SpherePath.cs:87/89
+           - Transition.cs:1072/1095 (`CurPos = CheckPos` in the placement
+             checks)
+           - PhysicsObj.cs:2444, 4293, 4392
+           - SpherePath.cs:109/111
        - 2 methods mutate a caller's Position through a by-value parameter.
        - 121 places pass a Position field by reference into callees.
-     Once AFrame is a struct, Position is one 48 B object, and the PC.2 / PC.3
-     reuse removes it from the hot paths anyway. The rest does not justify the
-     coupling risk. Confidence: VERIFIED (scan).
+     AFrame is a struct since #4561, so Position is one 48 B object, and the
+     hot paths copy into the ones they keep. The rest does not justify the
+     coupling risk. Confidence: VERIFIED (scan; the counts were not made
+     again).
 
 PC.6 [LOW] CollisionRecord allocated per collided object per transition
-     PhysicsObj.cs:4070 `CollisionTable[obj.ID] = new CollisionRecord(...)` (32 B);
-     readers only read its two fields (3295-3303).
+     PhysicsObj.cs:4078 `CollisionTable[obj.ID] = new CollisionRecord(...)`
+     (32 B); readers only read its two fields (3303-3311).
      FIX: update the existing record in place when TryGetValue finds one (no
      API change). Alternatively, make it
      `readonly record struct CollisionRecord(double TouchedTime, bool Ethereal)`
@@ -1882,29 +1412,10 @@ PC.6 [LOW] CollisionRecord allocated per collided object per transition
      changes a public type. Confidence: allocation VERIFIED; the rate depends
      on contact frequency.
 
-PC.7 [LOW-MEDIUM, trivial] report_collision_end allocates a List on every
-     successful move
-     PhysicsObj.cs:3293 `var ends = new List<uint>();`, unconditional. Reached
-     from handle_all_collisions (2675), which SetPositionInternal(Transition)
-     calls on every successful move. Measured 32 B and 3.5-13 ns per call on an
-     empty table. FIX: `if (CollisionTable.Count == 0) return;` and allocate
-     the list lazily (0 B). Purely local. Confidence: VERIFIED.
-
-PC.8 [LOW-MEDIUM] Cells.Values.ElementAt(i) also boxes an enumerator per call
-     Transition.cs:163 (CheckOtherCells), ObjCell.cs:357 (find_cell_list),
-     PhysicsObj.cs ~2490
-     Dictionary.ValueCollection is not an IList, so every ElementAt boxes the
-     enumerator (40 B), on top of the O(n^2) walk already recorded.
-     Measured: 4 cells 160 B / 34 ns against 0 B / 3.9 ns for foreach; 9 cells
-     360 B / 98 ns against 0 B / 7 ns.
-     The bugs-physics Section H rewrite must keep the "append during iteration"
-     semantics (bug D.1): iterate a snapshot index over a List<ObjCell>, not
-     foreach over the Dictionary. Confidence: VERIFIED.
-
 PC.9 [LOW-MEDIUM] PK status is re-read from the locked Biota store in the
      object-collision loop
-     PhysicsObj.FindObjCollisions:405-407; ObjectInfo.Init:47-52;
-     Player_Tick.cs:312
+     PhysicsObj.FindObjCollisions:405-407; ObjectInfo.Init:53-59;
+     Player_Tick.cs:311
        - For player-vs-player pairs, FindObjCollisions calls
          WeenieObj.IsImpenetrable(), and possibly IsPK() and IsPKLite(). Each
          is a WeakReference dereference plus WorldObject.PlayerKillerStatus ->
@@ -1914,7 +1425,7 @@ PC.9 [LOW-MEDIUM] PK status is re-read from the locked Biota store in the
          pass. Non-player pairs short-circuit before it.
        - ObjectInfo.Init reads the same property up to 3 times per player
          transition.
-       - Player_Tick.cs:312 `FastTick && ...` reads it once per player per
+       - Player_Tick.cs:311 `FastTick && ...` reads it once per player per
          world tick, even when the player is idle.
      Measured: 15.4 ns per uncontended locked read, against 1.4 ns for a
      cached field.
@@ -1932,7 +1443,7 @@ PC.9 [LOW-MEDIUM] PK status is re-read from the locked Biota store in the
 
 PC.10 [LOW] Debug logging on failed-transition paths boxes its arguments when
      Debug is off
-     PhysicsObj.cs:1703 (player branch of UpdateObjectInternal) and 1793
+     PhysicsObj.cs:1708 (player branch of UpdateObjectInternal) and 1792
      (UpdateObjectInternalServer, once per failed client position update, e.g.
      walking into a wall). The arguments include `Name`, which costs 2
      WeakReference dereferences plus a locked string property read.
@@ -1940,43 +1451,33 @@ PC.10 [LOW] Debug logging on failed-transition paths boxes its arguments when
      28 ns; guarded with IsEnabled 0 B / 2 ns, not counting `Name`.
      FIX: [LoggerMessage] source-generated methods (they check IsEnabled before
      boxing), or an explicit `if (log.IsEnabled(LogLevel.Debug))`.
-     The 21 + 14 interpolations M.10 listed are now Console.WriteLine calls on
-     error paths or commented out; only PhysicsObj.ToString remains, and it is
-     lazy. Confidence: cost VERIFIED; rate depends on the failure rate.
+     Confidence: cost VERIFIED; rate depends on the failure rate.
 
-PC.11 [LOW] GRotate evaluates CreateFromYawPitchRoll even when Omega is zero
-     PhysicsObj.cs:1860; AFrame.cs:107-111. Runs once per UpdatePhysicsInternal
-     (every object update), and via Rotate on the animation physics path.
-     FIX: `if (rotation != Vector3.Zero) Orientation *= ...; Orientation = Normalize(Orientation);`
-     16.2 -> 9.0 ns, bit-identical over 100k random unnormalised quaternions
-     (multiplying by the exact identity is exact). Confidence: VERIFIED.
-
-PC.12 [MEDIUM memory] Every PhysicsObj eagerly allocates 1.65 KB, including
-     scenery and static dat objects
+PC.12 [LOW-MEDIUM memory] Every PhysicsObj eagerly makes collections that
+     scenery and static dat objects never use
      PhysicsObj constructor (PhysicsObj.cs:122-157)
-     Measured: new PhysicsObj() is 1,648 B before any PartArray. ObjectMaint is
-     552 B of it (6 empty Dictionaries, ObjectMaint.cs:46-80) and ChildList
-     184 B (4 Lists). Scenery and static objects (Landblock.cs:266, 500;
-     EnvCell.cs:390) never use ObjectMaint, CollisionTable or Children, but
-     they are long-lived, so all of it sits in gen2.
-     FIX: create ObjectMaint's private dictionaries lazily. They are private
-     auto-properties, so this is a one-file change. Reads that find null
-     return 0 / empty without allocating. The only lazy-init race is
-     reader-vs-reader under the static read lock creating an empty dictionary,
-     which is benign; writes hold the write lock. Saves about 480 B per
-     never-tracked object.
-     Not verified: object counts per landblock. At about 200 dat objects x
-     1,000 loaded landblocks it would be about 100 MB of gen2.
-     Confidence: VERIFIED per object; aggregate PLAUSIBLE.
+     Measured before #4576: new PhysicsObj() was 1,648 B before any PartArray,
+     552 B of it ObjectMaint's six empty Dictionaries. Those are made on
+     first use since #4576. Left in the constructor: ChildList (184 B, 4
+     Lists), Hooks, AnimHooks, ShadowObjects, CollisionTable and CellArray.
+     Scenery and static objects (Landblock.cs:267, 493; EnvCell.cs:389) do
+     not use Children or CollisionTable, but they are long-lived, so all of
+     it sits in gen2.
+     FIX: make them on first use, as ObjectMaint's are.
+     NOT MEASURED AGAIN: the size of a new PhysicsObj on master, and which
+     of the other collections a static object uses.
+     Not verified: object counts per landblock.
+     Confidence: PLAUSIBLE.
 
 PC.13 [LOW] IsDirectVisible builds and destroys a full dat-backed PhysicsObj per
      check, and takes the global ObjectMaint write lock
-     WorldObject.cs:310 makeObject(0x02000124) -> DestroyObject (PhysicsObj.cs:190)
+     WorldObject.cs:310 makeObject(0x02000124) -> DestroyObject
+     (PhysicsObj.cs:190)
      Teardown does leave_cell (a write lock on the caster's cell, plus an
      unconditional NumObjects-- even though the sight object was never added,
-     ObjCell.cs:254-258), then ObjMaint.DestroyObject (ObjectMaint.cs:1171).
-     That is the STATIC write lock from F.1, which stalls every visibility
-     reader on the server. Caller: Monster_Combat.cs:180, once per
+     ObjCell.cs:254-258), then ObjMaint.DestroyObject (ObjectMaint.cs:1341).
+     That is the STATIC write lock from F.1, which stalls every reader that
+     takes the lock. Caller: Monster_Combat.cs:180, once per
      caster-monster projectile decision.
      FIX: one cached sight object per thread, or skip ObjMaint.DestroyObject /
      RemoveServerObject for objects that were never registered.
@@ -1984,10 +1485,17 @@ PC.13 [LOW] IsDirectVisible builds and destroys a full dat-backed PhysicsObj per
      See also the line-of-sight note filed in bugs-physics.txt.
 
 PC.14 [LOW] Small confirmations
-     - set_heading's trailing `var newHeading = get_heading();` (AFrame.cs:187)
-       is dead: ~15 ns per call. Drop it with any edit.
+     - set_heading's trailing `var newHeading = self.get_heading();`
+       (AFrame.cs:214) is dead: ~15 ns per call. Drop it with any edit.
      - MovementParameters is 72 B (confirms P.9). get_object_info is 48 B per
        transition (confirms P.5).
+     - AFrame has no `readonly` members, and nothing passes it as `in` or
+       keeps it in a readonly field today. Mark the non-mutating members
+       (LocalToGlobal, GlobalToLocal*, get_heading, IsValid, Equals) readonly
+       before either appears; otherwise each call makes a defensive copy.
+     - Do NOT make AFrame a `record struct`. Its generated ==/Equals is exact
+       component equality, while AFrame.Equals is epsilon-based (and has the
+       G.13 bug), so == and Equals would disagree.
 
 
 --- Q.2 GEOMETRY, CELLS, BSP AND ANIMATION -------------------------------------
@@ -1997,92 +1505,20 @@ polygons, 12 physics polygons; "medium room" = 60 vertices, 60 render
 polygons, 30 physics polygons. Real dat distributions were not available, so
 every per-cell figure scales with them.
 
-PG.1 [HIGH] find_cell_list repeats add_all_outside_cells once for every land
-     cell already in the array, so get_landcell - and the P.1 global lock behind
-     it - is hit 1.7-4.6x more than needed (corrects F.12)
-     Common/LandCell.cs:82-118 (sphere overload); LandCell.cs:277-281;
-     ObjCell.cs:355-361
-
-     The sphere overload of add_all_outside_cells starts with
-     `if (cellArray.AddedOutside) return;` but never SETS AddedOutside. The
-     parts overload (LandCell.cs:120-125) does. LandCell.find_transit_cells
-     calls it again, and ObjCell.cs:355-361 runs that per cell in the array. So
-     each LandCell already in the array re-runs the full outside-cell
-     computation (AdjustToOutside, gid_to_lcoord, add_outside_cell ->
-     LandCell.Get -> LScape.get_landcell -> LandblockManager.GetLandblock, the
-     P.1 lock) for every sphere. add_cell de-duplicates, so the repeats add
-     nothing.
-     Frequency: every find_cell_list - Transition.BuildCellArray (Transition.cs:94),
-     every CheckOtherCells (Transition.cs:159, once per insertion attempt), the
-     end of each transition (:528), and PhysicsObj.calc_cross_cells (:2101)
-     for each moving object.
-     Measured on the real find_cell_list (2-sphere player; client-mode lookup,
-     so no lock taken - production also pays the P.1 lock on every call):
-                                  get_landcell calls    time per call
-         1 cell                     5 -> 3              248 -> 122 ns (2.0x)
-         near a cell edge          13 -> 5              443 -> 184 ns (2.4x)
-         near a cell corner        41 -> 9             1137 -> 336 ns (3.4x)
-         near a landblock corner   41 -> 9             1182 -> 375 ns (3.2x)
-         5 calls, one transition, 1 cell    25 -> 15
-         5 calls, one transition, 4 cells  205 -> 45
-     The resulting cell set and currCell were identical in every case.
-     FIX: set `cellArray.AddedOutside = true;` right after the early-return
-     check in the sphere overload, mirroring the parts overload. One line.
-     SAFETY:
-       - The function reads only (position, spheres) and writes only through
-         the de-duplicating add_cell.
-       - Every caller within one find_cell_list session passes the same
-         position and spheres (ObjCell.cs:351, LandCell.cs:279, EnvCell.cs:370).
-       - Sessions reset the flag (ObjCell.cs:339, PhysicsObj.cs:2491,
-         CellArray.SetStatic / SetDynamic).
-       - Sphere and parts sessions never mix.
-     Not verified: parity with the retail client, and mods calling
-     add_all_outside_cells directly. Confidence: VERIFIED (real code, identical
-     results). Do it together with P.1.
-     [Pass 7: counts confirmed; timings inflated by the attached prefix, and the
-     "5 calls per transition" frequency is wrong - see R.3, R.C.]
-
-PG.2 [HIGH in crowds, MEDIUM otherwise] CylSphere.IntersectsSphere builds the
-     full local-space cache for every cylsphere object it tests, but only one
-     branch reads one field of it
-     CylSphere.cs:344-352 (`path.CacheLocalSpaceSphere(pos, 1.0f); var global_cylsphere = new CylSphere(...)`);
-     the only consumer is CylSphere.cs:443 in StepSphereUp
-     (`path.LocalSpacePos.LocalToGlobalVec(collisionNormal)`)
-
-     SpherePath.CacheLocalSpaceSphere (SpherePath.cs:181-207) does 4
-     LocalToLocal, 1 GlobalToLocalVec and `new Position(pos)`. It runs before
-     any distance test, for every cylsphere object in every overlapping cell:
-     ObjCell.FindObjCollisions (ObjCell.cs:167) -> PhysicsObj.FindObjCollisions
-     (PhysicsObj.cs:434-437). That is per neighbour x per cell x per insertion
-     attempt (O.1 nesting) x per step, so linear in occupants in a crowded cell.
-     Measured: real CacheLocalSpaceSphere 39.6 ns + 80 B per call; copying pos
-     into a reused Position 0.86 ns, 0 B (46x). O.7's `new CylSphere` adds 40 B.
-     FIX: replace the call with a copy of pos into a preallocated
-     path.LocalSpacePos (ObjCellID + Frame).
-     SAFETY: every reader of LocalSpacePos / LocalSpaceSphere /
-     LocalSpaceCurrCenter / LocalSpaceZ / LocalSpaceLowPoint was grepped.
-     BSPTree.cs (24 reads) and Common/GfxObj.cs:77 read only after a fresh cache
-     (EnvCell.cs:94, PhysicsPart.cs:56); Transition.cs:306-307 re-caches
-     first; LocalSpaceLowPoint is never read; CylSphere.cs:443 is the only
-     reader of the cylsphere's own cache. Nothing keeps a reference to
-     LocalSpacePos (SetWalkable copies it, SpherePath.cs:300).
-     Not verified: mods reading SpherePath.LocalSpace* after a cylsphere test.
-     Confidence: VERIFIED. This also makes O.4's "reuse a preallocated
-     LocalSpacePos" step verified-safe.
-     [Pass 7: end to end, x0.61 time and -36% bytes in a crowd of 20 - see R.4.]
-
 PG.3 [MEDIUM] PhysicsPart.FindObjCollisions builds the local-space cache before
      the cheap bounding-sphere reject
-     PhysicsPart.cs:52-60 (CacheLocalSpaceSphere, then GfxObj.FindObjCollisions);
-     the reject is Common/GfxObj.cs:73-89
+     PhysicsPart.cs:52-60 (CacheLocalSpaceSphere, then
+     GfxObj.FindObjCollisions); the reject is Common/GfxObj.cs:73-89
 
-     The full 40 ns + 80 B cache runs for every part of every BSP object
+     The full cache (40 ns when measured; the 80 B it allocated went with
+     #4572) runs for every part of every BSP object
      (static scenery, fences, building part 0 via
      BuildingObj.find_building_collisions) in each overlapping cell, on each
      attempt, even when the part is far away.
-     Measured: the same test in global space (one quaternion transform of the
-     part's sphere centre against GlobalSphere[0..1]) costs 5.6 ns against
-     39.6 ns (7.1x) and allocates nothing. 0 false rejects in 1024 random
+     Measured before #4572, not again since: the same test in global space
+     (one quaternion transform of the part's sphere centre against
+     GlobalSphere[0..1]) costs 5.6 ns against 39.6 ns (7.1x) and allocates
+     nothing. 0 false rejects in 1024 random
      placements against the exact local-space test.
      EXACTNESS: rigid transforms preserve distance, so the local test
      |PS.c - L/s|^2 - (PS.r + L.r/s)^2 < EPS is equivalent to
@@ -2090,27 +1526,26 @@ PG.3 [MEDIUM] PhysicsPart.FindObjCollisions builds the local-space cache before
      rounding margin, and skip only when it fails for all spheres.
      FIX: in PhysicsPart.FindObjCollisions, return OK when the global test
      rejects; otherwise run the existing code unchanged. Scale must use
-     GfxObjScale.Z exactly as CacheLocalSpaceSphere does. An object-level
-     reject in PhysicsObj.FindObjCollisions would cover PG.2 and PG.3 both.
+     GfxObjScale.Z exactly as CacheLocalSpaceSphere does.
      Confidence: VERIFIED (measured, maths checked).
 
-PG.4 [HIGH memory / GC mark] The server builds and keeps geometry it never
-     reads: 68-74% of each EnvCell's physics geometry, plus a full drawing BSP
-     per cached GfxObj
-     Common/CellStruct.cs:25-47 (Polygons, PhysicsPolygons, CellBSP,
+PG.4 [MEDIUM memory / GC mark] The server builds and keeps geometry it never
+     reads: 68-74% of each cell structure's physics geometry, plus a full
+     drawing BSP per cached GfxObj
+     Common/CellStruct.cs:26-47 (Polygons, PhysicsPolygons, CellBSP,
      DrawingBSP, PhysicsBSP); Common/GfxObj.cs:67-68 (DrawingBSP)
 
      Verified readers (solution-wide grep):
        - CellStruct.DrawingBSP: none.
        - CellStruct.PhysicsPolygons: none.
        - CellStruct.Polygons: only `Polygons[portal.PolygonId]`
-         (EnvCell.cs:251, 317), i.e. portal polygons.
-       - GfxObj.DrawingBSP: only for DrawingSphere (Setup.cs:122,
-         EnvCell.cs:162/258).
+         (EnvCell.cs:252, 318), i.e. portal polygons.
+       - GfxObj.DrawingBSP: only for DrawingSphere (Setup.cs:128,
+         EnvCell.cs:163/259).
        - GfxObj already gates Polygons / PhysicsPolygons behind
          `!PhysicsEngine.Instance.Server`.
      Measured, real CellStruct constructor on synthetic geometry, retained
-     bytes per EnvCell:
+     bytes per cell structure:
                                           small corridor   medium room
          total CellStruct                     32,031         103,750
          DrawingBSP (dead)                     9,157          40,951
@@ -2135,19 +1570,19 @@ PG.4 [HIGH memory / GC mark] The server builds and keeps geometry it never
      breaks any mod or other project reading them with Server = true;
      client-emulation projects (Server = false) are unaffected. Load-time
      behaviour is otherwise unchanged.
-     ORDER: do this AFTER perf-datloader.txt P.4 (CellStruct sharing). The
-     dungeon load builds about 140 copies of each cell structure (S.7), so
-     sharing removes about 99% of this geometry, and the diet then only
-     shrinks the shared copies.
+     SCALE: since #4560 one CellStruct is built for each (environment, cell
+     structure) pair and shared by every EnvCell that uses it, so this is
+     paid once per distinct structure, not once per cell. The dungeon load
+     had 958 distinct ones for 134,117 cells (loadtest-plan.txt D.11).
      Confidence: VERIFIED (grep, and measured on synthetic geometry; real-dat
      ratios not measured).
 
 PG.5 [MEDIUM memory] Polygon and Vertex instances are duplicated within one
      structure
-     BSP/BSPNode.cs:60-62 (a new Polygon per leaf reference); CellStruct.cs:29/37;
-     Polygon.cs:61 (VertexCache.Get(SWVertex) allocates a new Vertex per
-     polygon corner). PolygonCache, VertexCache and BSPCache are all
-     `Enabled = false`.
+     BSP/BSPNode.cs:60-62 (a new Polygon per leaf reference);
+     CellStruct.cs:29/37; Polygon.cs:61 (VertexCache.Get(SWVertex) allocates
+     a new Vertex per polygon corner). PolygonCache, VertexCache and BSPCache
+     are all `Enabled = false`.
 
      A physics polygon appearing in k leaves becomes k Polygon objects, plus
      another in PhysicsPolygons. Adjacent polygons do not share Vertex objects
@@ -2170,10 +1605,10 @@ PG.6 [MEDIUM] Polygon layout: List<Vertex> of class Vertex costs 3 dependent
 
      Measured with the algorithm verbatim, only the data access changed (0
      result or contact-point mismatches over 4,096 queries):
-                                       hot (cached)    cold (262k polys)   per 4-vertex poly
-         current List<Vertex>          5.33 ns         15.6 ns             358 B
-         Vector3[] inline              4.27 ns (1.25x) 10.2 ns (1.53x)     103 B
-         + O.2 edges, single pass      3.73 ns (1.43x)  9.15 ns (1.70x)    231 B
+                                   hot (cached)    cold (262k polys)  per quad
+         current List<Vertex>      5.33 ns         15.6 ns            358 B
+         Vector3[] inline          4.27 ns (1.25x) 10.2 ns (1.53x)    103 B
+         + O.2 edges, single pass  3.73 ns (1.43x)  9.15 ns (1.70x)   231 B
      FIX: give Polygon an internal Vector3[] of vertex origins, filled in
      make_plane(), and use it in the loops.
      COMPATIBILITY: Polygon.Vertices is a public List<Vertex>. Removing it or
@@ -2189,9 +1624,11 @@ PG.7 [LOW-MEDIUM] LandblockStruct.Init() builds 64 LandCells and a
      The LandblockStruct(CellLandblock) constructor calls Init(), then
      Generate(). Generate -> InitPVArrays always replaces LandCells
      (SideCellCount starts at 0, so cellRegen is always true).
-     Measured, real constructor with a synthetic 9x9 CellLandblock: 113,216 B
-     allocated and 73,248 B retained; 40,080 B of the allocation (35%, about 700
-     objects including 64 ReaderWriterLockSlim) is the discarded Init set.
+     Measured on master with R.4's harness: 109,544 B allocated and 71,456 B
+     retained per physics Landblock, in 16.0 us. 38,088 B of the allocation
+     (35%; about 700 objects when they were counted in November, 64
+     ReaderWriterLockSlim among them) is the discarded Init set. With the
+     fix: 71,456 B and 10.4 us, and the same update hashes.
      FIX: skip building LandCells in Init when called from the CellLandblock
      constructor, e.g. a private Init(bool buildCells). LandCells is always
      reassigned before any read (verified); the default constructor path is
@@ -2202,19 +1639,20 @@ PG.9 BBox.LocalToGlobal / LocalToLocal: a correctness bug, filed in
      (compose the rotation once, min/max over all 8 corners) measured 39.4 ns
      and 0 B against 67.5 ns and 40 B today (1.71x).
 
-PG.10 [LOW-MEDIUM] Redundant work per portal in EnvCell transit, and building
-     portals re-resolving their cells through the global lock
-     - EnvCell.cs:324 and 356 compute `Pos.Frame.GlobalToLocal(sphere.Center)`
+PG.10 [LOW] Redundant work per portal in EnvCell transit, and building
+     portals re-resolving their cells
+     - EnvCell.cs:325 and 356 compute `Pos.Frame.GlobalToLocal(sphere.Center)`
        inside the portal loop; the value is the same for every portal, so
        (P-1) x S transforms are wasted per cell per find_cell_list.
      - BuildingObj.find_building_transit_cells -> BldPortal.GetOtherCell ->
-       LScape.get_landcell (the P.1 lock), per portal per find_cell_list, for
-       every town land cell with a building. Cache the EnvCell lazily on
+       LScape.get_landcell (BldPortal.cs:31), per portal per find_cell_list,
+       for every town land cell with a building. The lookup takes no lock
+       since #4575. Cache the EnvCell lazily on
        BldPortal: it lives in the same physics Landblock as the building, and
        LandCells entries are never removed (only TryAdd). Cache only non-null
        results.
      Confidence: VERIFIED by reading; cost not measured (a few ~3 ns transforms
-     plus lock entries).
+     plus the lookups).
 
 PG.11 [LOW] Lists never used, kept on every cell
      ObjCell.VoyeurTable is never added to; it is only iterated, and readers
@@ -2225,26 +1663,6 @@ PG.11 [LOW] Lists never used, kept on every cell
      checks). ShadowPartList is a public property (a mod-compatibility
      concern). Confidence: VERIFIED.
 
-PG.12 [design] AFrame -> struct: the geometry side. PC.4 carries the compiled
-     experiment and the full site list; this adds:
-       - Position should stay a class with an inline AFrame field: 48 B in 1
-         object instead of 80 B in 2 (measured).
-       - Stored references that silently become copies, each to be checked
-         for consumers that expect later updates: PhysicsObj.add_obj_to_cell
-         and set_initial_frame (PC.3), ShadowPart, ChildList.AddChild,
-         ParticleEmitter, Particle, and Position.Subtract returning its own
-         Frame by reference.
-       - The 11 mutating instance methods (Combine(a, b, scale),
-         InterpolateOrigin / InterpolateRotation, GRotate, Rotate x2, Subtract,
-         set_heading, set_position, set_rotate, set_vector_heading) become
-         SILENT no-ops when called on a readonly field, `in` parameter,
-         property or foreach variable. Grep found no list-indexer mutation
-         sites today.
-       - Stage 0, no type change, first: allocation-free Combine-into
-         overloads, LocalSpacePos reuse (PG.2), the F.4 skip-combine, and a
-         PartArray.UpdateParts Combine overload taking the dat Frame directly.
-     Confidence: VERIFIED counts.
-
 
 --- Q.C CORRECTIONS TO EARLIER SECTIONS ----------------------------------------
 
@@ -2254,30 +1672,6 @@ kept, so the reasoning is not re-derived.
 Header CALL-FREQUENCY MODEL ("per active object per frame, 30-60 Hz"): WRONG.
      No object updates more than ~30 Hz, creatures run at 5 Hz with 2 sub-steps,
      and normal players are driven by client messages. See Q.0.
-
-M "what a profiler must confirm (c)": PhysicsEngine.cs:122 is the client loop
-     and has no server callers (Q.0).
-
-M.2  UNDERSTATED. new Transition() alone is 1,176 B; the fixed per-transition
-     setup is about 1.75 KB (PC.1).
-
-P.3  UNSAFE AS WRITTEN because of the CurPos = CheckPos alias; use the guarded
-     version in PC.2.
-
-F.5  - One of its five allocations (PhysicsObj.cs:1814) is in
-       UpdateAnimationInternal, whose only caller, update_animation(), has no
-       callers.
-     - "They never escape the call" is false: newPos.Frame escapes through
-       set_initial_frame(newPos.Frame) on the failed-transition branch (1710,
-       stored as the live Position.Frame at 3751), and newPos is stored as
-       SpherePath.EndPos (SpherePath.cs:89).
-     - It is not "the dominant steady-state garbage source": 224 B against
-       ~1.75 KB of transition setup (PC.1, PC.3).
-
-P.6 / M.4  AFrame is not used in ACE.Entity. M.4's example mutation sites are
-     field receivers, which stay correct with a struct inside a class. The real
-     silent hazards are the 7 by-value-parameter mutators, and the compile
-     breakage is only 11 sites (PC.4).
 
 F.13, and F.6's InterpolationManager caller: ZERO runtime cost.
      InterpolationManager is never instantiated: PositionQueue is never
@@ -2306,32 +1700,12 @@ O.2  OVERSTATED as the "largest raw-FLOP win". On top of the flattened layout
      (`return !anyNeg` after one inner-loop pass): 0 mismatches including
      contact points.
 
-O.4  Its "reuse a preallocated LocalSpacePos" step is now VERIFIED safe (PG.2).
-
-F.12 The dominant multiplier is NOT "9 neighbours x spheres". It is PG.1:
-     add_all_outside_cells re-runs for every land cell in the array. Measured
-     5 / 13 / 41 get_landcell calls per find_cell_list, falling to 3 / 5 / 9.
-
 N.3 / M.7 (box corners): now measured. The real intersect_box costs 39.1 ns +
      224 B; an inline-corner version costs 13.5 ns and 0 B (2.9x, 0 result
      mismatches).
 
-F.3  Immutability of the Animation wrapper VERIFIED: every get_pos_frame result
-     is only the read-side argument of Combine / Subtract, and PosFrames /
-     PartFrames have no other readers. A cache must handle DBObj.GetAnimation
-     returning null (today `new Animation(null)` throws NullReferenceException).
-
-F.4  VERIFIED, but its suggested fix ("return a shared static identity AFrame")
-     is a hazard: AFrame is a mutable public class, so any caller mutating the
-     result would corrupt every user. Skip the Combine when
-     PosFrames.Count == 0 instead; Combine with identity is bit-identical apart
-     from -0.0.
-
-D.7  CONFIRMED: animate_static_object, the only ungated UpdatePartsInternal
-     caller, is dead (PhysicsEngine.cs:127 is commented out).
-
-cpu-gc-plan.txt items 12 and 26, perf-datloader.txt P.4 (geometry
-     immutability): the in-tree audit they asked for is DONE.
+Geometry immutability, which the CellStruct sharing of #4560 rests on:
+     audited in-tree.
      - No writes to Polygon fields, Vertex.Origin or BSPNode fields after
        construction. The only writes are terrain construction in
        LandblockStruct, and AdjustPlanes is unreachable on the server.
@@ -2339,8 +1713,7 @@ cpu-gc-plan.txt items 12 and 26, perf-datloader.txt P.4 (geometry
        LinkPortals) have no callers.
      - Sphere objects in GfxObj, BSP and Setup are never written.
      Sharing CellStruct is safe in-tree. Not verified: mods, which can reach
-     these public fields. Use GetOrAdd for construction (duplicate builds are
-     benign).
+     these public fields.
 
 
 --- Q.D LOOKS EXPENSIVE BUT IS COLD, OR NOT WORTH IT (measured where stated) ---
@@ -2366,15 +1739,15 @@ cpu-gc-plan.txt items 12 and 26, perf-datloader.txt P.4 (geometry
     children): 1.36x hot but 0.87-0.91x cold over two runs, because freshly
     built trees are already allocation-order contiguous. Not worth the risk.
   - LandCells ConcurrentDictionary -> ObjCell[64]: 1.20 vs 0.39 ns per lookup,
-    negligible next to the P.1 lock.
+    negligible.
   - Matrix -> quaternion in GlobalToLocal / LocalToLocal / get_heading: 1-8 ns,
     and not bit-identical (Q.C).
   - Hand-written Vector128 SIMD for the polygon edge loops: not prototyped.
     Polygons have 3-4 vertices with branchy early exits, and Vector3 is already
     SIMD.
-  - FrozenDictionary / FrozenSet: EnvCell.VisibleCells is a small public
-    Dictionary with ns lookups; Sequence.PlayerIdleAnims' is_idle_anim has no
-    callers.
+  - FrozenDictionary / FrozenSet: EnvCell.VisibleCells is a VisibleCellMap
+    since #4560 (a scan of a small array); Sequence.PlayerIdleAnims'
+    is_idle_anim has no callers.
   - Racy Requests++ / Hits++ static counters in GfxObjCache.Get: per part
     creation, not per frame.
   - Particles/: ParticleManager is never instantiated on the server.
@@ -2387,7 +1760,7 @@ cpu-gc-plan.txt items 12 and 26, perf-datloader.txt P.4 (geometry
       - `readonly record struct` gives value equality and ToString, not speed.
         It fits only tiny immutable data with no custom equality, such as
         CollisionRecord (PC.6).
-      - Do not use it for AFrame (epsilon Equals; see PC.4).
+      - Do not use it for AFrame (epsilon Equals; see PC.14).
       - For new immutable data, use `readonly struct` with `in` / `ref readonly`
         parameters.
 
@@ -2395,41 +1768,21 @@ cpu-gc-plan.txt items 12 and 26, perf-datloader.txt P.4 (geometry
 --- Q.E SUGGESTED PRIORITY FOR SECTION Q ---------------------------------------
 
 By expected impact per unit of risk:
-  1. PG.1  Set AddedOutside in the sphere overload. One line; identical results
-           verified; 40-78% fewer get_landcell / P.1 lock entries per
-           find_cell_list. Do it with P.1.
-  2. PC.7 + PC.8 + PC.11  Lazy `ends` list, foreach/snapshot iteration instead
-           of ElementAt (fold into the Section H CellArray rewrite), and the
-           zero-Omega GRotate skip. Trivial and local.
-  3. PG.2  CylSphere copies pos into LocalSpacePos instead of building the full
-           cache. A few lines; every reader verified.
-  4. PC.3 Stage 0  In-place set_frame / set_current_pos, scratch offset frame,
-           copies at the two cold store sites. 176-224 B per update; internal
-           only.
-  5. PC.2  Alias-guarded in-place SetCheckPos / Save / Restore /
-           SetCurrentCheckPos. 0.3-0.8 KB per transition with semantics kept
-           exactly.
-  6. PG.7  Stop building the throwaway LandCells. 40 KB / ~700 objects per
-           landblock load.
-  7. PG.4  Server geometry diet (DrawingBSP, PhysicsPolygons, non-portal
+  1. PG.7  Stop building the throwaway LandCells. 38 KB and 5.6 us per
+           physics Landblock built (R.4).
+  2. PG.4  Server geometry diet (DrawingBSP, PhysicsPolygons, non-portal
            Polygons, the GfxObj drawing tree). The risk is public fields
            becoming null on the server; gate on PhysicsEngine.Instance.Server.
-  8. PC.1  Transition pool with the verified Reset. ~1 KB per transition;
-           medium risk because it is about lifetime.
-  9. PG.3  Global-space reject in PhysicsPart before the cache. 7x on rejected
-           parts, exactness proven; mind the scale handling.
- 10. PC.12, PC.9, PG.6, PG.5, PC.10, PG.10, PG.11.
- 11. PC.4  AFrame -> struct as its own versioned API change, after 1-10, using
-           the patch and site list.
+  3. PG.3  Global-space reject in PhysicsPart before the cache. 7x on rejected
+           parts when measured, exactness proven; mind the scale handling.
+  4. PC.12, PC.9, PG.6, PG.5, PC.10, PG.10, PG.11, PC.6, PC.13, PC.14.
 
 NOT VERIFIED anywhere in Section Q:
-  - End-to-end transition allocation (no dats); totals are composed.
   - Real dat polygon, node and part counts; every per-cell figure scales with
     them.
-  - Live-server counts: loaded landblocks, EnvCells, GfxObjCache.Count, client
-    position-message rates, scenery objects per landblock.
-  - Whether any OnCollideObject handler retains a Transition.
-  - Parity with the retail client for PG.1 and PG.9.
+  - Live-server counts: GfxObjCache.Count, client position-message rates,
+    scenery objects per landblock.
+  - Parity with the retail client for PG.9.
   - Mods and other projects consuming the public fields and types named above.
 
 ================================================================================
@@ -2439,28 +1792,19 @@ SECTION R - SEVENTH PASS: REVIEW OF SECTION Q, WITH NEW MEASUREMENTS
 ================================================================================
 ================================================================================
 
-A second, independent pass over Section Q, against Claude1 @ 0dfa403e0. It did
-five things:
+A second, independent pass over Section Q (2026-11-25). It measured the
+per-object loop in Landblock.TickPhysics, which no earlier pass had (R.1),
+and it ran REAL physics updates end to end on synthetic terrain, which
+Section Q could not do (R.4; run again on master on 2026-12-12).
 
-  1. Checked every file:line reference in Section Q mechanically (191
-     references). Two were wrong and are corrected in place (R.C).
-  2. Re-read the highest-risk claims against the source: the Q.0 frequency
-     model, PC.1, PC.2, PC.7, PC.12, PG.1, PG.2, PG.4, PG.7 and the bugs
-     filed in bugs-physics.txt Section Q. All are accurately described.
-  3. Re-ran Section Q's cell-list benchmark; it reproduces.
-  4. Measured two things on the real code that no earlier pass measured: the
-     per-object loop in Landblock.TickPhysics (R.1) and the global landblock
-     lock under threads (R.2).
-  5. Ran REAL physics updates end to end on synthetic terrain, which Section Q
-     could not do, and compared them with its composed estimates (R.4).
+A second review of this section is in R.V.
 
-A second review of this section, with its key measurements re-run, is in R.V.
-
-Timings were taken on a shared 4-vCPU VM; use them as ratios within one run.
-Allocation figures are exact. Linux only.
+Timings were taken on a VM that other work shares; use them as ratios within
+one run. Allocation figures are exact. Linux only.
 
 Benchmark code: docs/benchmarks/physics-tickloop (R.1),
-docs/benchmarks/landblock-lock (R.2) and docs/benchmarks/physics-e2e (R.4).
+docs/benchmarks/landblock-lock (the lock figures quoted in F.1) and
+docs/benchmarks/physics-e2e (R.4).
 
 
 R.1  [HIGH at scale] The per-object loop in Landblock.TickPhysics is NOT cold
@@ -2476,7 +1820,8 @@ R.1  [HIGH at scale] The per-object loop in Landblock.TickPhysics is NOT cold
      a virtual call that almost always returns at once. Section Q.D listed this
      as not worth attention ("one virtual call and a flag test per object per
      tick"). The method carries the maintainer's own note from 2019:
-         // TODO: Almost all of the CPU time is spent between this note and the first Try block.
+         // TODO: Almost all of the CPU time is spent between this note
+         // and the first Try block.
      WHAT ONE OBJECT COSTS: the virtual call, then reads of wo.PhysicsObj and
      its TransientState; for a creature also LastPhysicsUpdate (the 5 Hz
      throttle); for other objects State, IsAnimating and InitialUpdates. These
@@ -2487,29 +1832,33 @@ R.1  [HIGH at scale] The per-object loop in Landblock.TickPhysics is NOT cold
      Landblock.worldObjects is), with 2-6 KB of other live data per object so
      they are spread over the heap as real objects are. Server GC, best of 5.
      Nanoseconds per object per tick:
-         objects    inactive item   active idle item   throttled creature   mixed
-           1,000         2.8              5.0                 4.9             5.0
-          20,000         7.8             10.3                 8.8             9.1
-         100,000        13.7             25.7                24.8            25.1
-         300,000        32.2             53.0                44.2            43.0
+        objects    inactive item   active idle item   throttled creature   mixed
+          1,000         2.8              5.0                 4.9             5.0
+         20,000         7.8             10.3                 8.8             9.1
+        100,000        13.7             25.7                24.8            25.1
+        300,000        32.2             53.0                44.2            43.0
      At 60 Hz, the mixed case is 11 ms of CPU per second at 20,000 objects,
      151 ms at 100,000 and 775 ms at 300,000.
      The cost is cache misses, not instructions: the per-object figure rises
      tenfold as the set outgrows the cache. Between real ticks the server
      touches a lot of other memory, so at small counts the real cost is
      probably nearer the cold figures than the 3-5 ns measured here.
-     NOT VERIFIED: how many world objects a production server holds; that
-     number decides whether this is a few percent of a core or most of one.
-     The work is spread across landblock-group threads, so it shows up as CPU
-     more than as tick time.
+     MEASURED IN THE SERVER (run 152, master with 500 clients;
+     loadtest-plan.txt D.22 4b): the loop walks 69,716 objects 60 times a
+     second, 30,996 of them corpses. 11.3% of the samples in managed code
+     have this loop as their leaf, and 10.2% are in the updates it reaches.
+     The physics tick takes 2.41 ms of wall time for 1.85 ms of thread time,
+     on 4 world threads.
+     NOT MEASURED: how many of the objects walked get past the early-outs,
+     and how many world objects a production server holds.
 
      FIX: E.1's physics-active list - iterate only objects that can need an
      update. The coupling surface is small, and was checked:
        - PhysicsObj.IsAnimating is set TRUE at exactly one site
          (Animation/MotionInterp.cs:391) and false at four
-         (MotionInterp.cs:172, 231; Player.cs:919, 944).
+         (MotionInterp.cs:172, 231; Player.cs:928, 953).
        - InitialUpdates is only incremented inside UpdateObjectInternal
-         (PhysicsObj.cs:1674, 1723).
+         (PhysicsObj.cs:1677, 1728).
        - Missiles are activated at Creature_Missile.cs:388 and
          SpellProjectile.cs:892.
        - Players always need the call (RequestedLocation, Player_Tick.cs:294).
@@ -2527,108 +1876,28 @@ R.1  [HIGH at scale] The per-object loop in Landblock.TickPhysics is NOT cold
      [Second review: the wake-up list above is incomplete, and the leave rule
      needs to be state-based. See R.V.]
 
-R.2  [HIGH] P.1 measured: the global landblock lock scales NEGATIVELY - and
-     P.1's fix as written is unsafe
-     Managers/LandblockManager.cs:478-537, via Common/LScape.cs:53-63
+R.3  [LOW] add_outside_cell fetches the cell before it checks the array
+     Common/LandCell.cs:208-222
+         var landCell = Get(cellID);
+         if (landCell != null)
+             cellArray.add_cell(cellID, landCell);   // ContainsKey is in here
+     Check `cellArray.Cells.ContainsKey(cellID)` first and skip the lookup.
+     A two-sphere object in the interior of a cell does three lookups per
+     transition (GetVisible, then one per sphere for the same cell; counted
+     on master, R.4); with this it does two. It is equivalent: add_cell
+     discards the duplicate anyway, and a key that is present was fetched
+     earlier. The lookup takes no lock since #4575, so the gain is a few
+     nanoseconds a call. Not measured.
 
-     Measured on the real LandblockManager.GetLandblock(id, false, false) with
-     the landblock already loaded, which is the call behind every physics
-     LScape.get_landcell:
-                                            1 thread      2 threads     4 threads
-         real GetLandblock, total calls/s    67.5 M        41.2 M        28.2 M
-           wall time per call per thread     15 ns         49 ns         142 ns
-           CPU per call                      15 ns         48 ns         134 ns
-         same lookup under EnterReadLock     76.4 M        73.5 M        67.4 M
-         lock-free Volatile.Read            1,531 M       3,049 M       5,871 M
-     Adding threads REDUCES total throughput: four threads together complete
-     42% of what one thread does alone, and burn 9x the CPU per call. A plain
-     read lock does not scale either (13 -> 59 ns per call), which is the cost
-     shape of the static ObjectMaint lock (F.1). A lock-free read costs 0.7 ns
-     at every thread count.
-     These are bounds: threads here call back to back. In the server the calls
-     come in bursts - 5 to 41 per find_cell_list (PG.1), several
-     find_cell_lists per transition - so two threads running transitions at
-     the same time collide constantly; a thread running alone pays 15 ns.
-     Multi-threaded physics ticking is ON in the shipped config
-     (Config.js.example, MultiThreadedLandblockGroupPhysicsTicking), and
-     monster transitions run inside the multi-threaded landblock tick too.
-
-     P.1'S FIX AS WRITTEN IS UNSAFE. P.1 says "read landblocks[x,y] (volatile)
-     first and return immediately when non-null". But the load path publishes
-     the landblock BEFORE it is initialised:
-
-         landblock = landblocks[x, y] = new Landblock(landblockId);   // under the write lock
-         ...
-         landblock.Init();     // PhysicsLandblock.PostInit(): land cells, buildings, static objects
-
-     Today no other thread can observe that window, because the upgradeable
-     lock is held through Init() and every other caller blocks on it. With a
-     lock-free read of landblocks[x,y], a second thread could run collision
-     against a landblock whose buildings and static objects are not there yet
-     (Physics/Common/Landblock.cs:69-75), or enumerate a list that PostInit is
-     still filling.
-     It is reachable: two landblock groups separated by exactly one unloaded
-     landblock can both have an object near its edge, and both then ask for it.
-     SAFE VERSION:
-       - Add a second array, readyLandblocks[255, 255].
-       - Publish to it (Volatile.Write) at the end of the load path, after
-         Init() has returned, still inside the lock.
-       - Clear it next to `landblocks[...] = null` in UnloadLandblocks
-         (LandblockManager.cs:707), under the write lock.
-       - Fast path at the top of GetLandblock:
-             if (!loadAdjacents && !permaload)
-             {
-                 var ready = Volatile.Read(ref readyLandblocks[x, y]);
-                 if (ready != null) return ready;
-             }
-     The loading thread's own re-entrant lookups during Init() miss the fast
-     path and take the recursive lock exactly as today. The unload race is
-     unchanged: a caller can already hold a landblock that is then unloaded.
-     SIDE BENEFIT: a landblock load holds the WRITE lock through the Landblock
-     constructor (dat reads and building the physics landblock) and the
-     upgradeable lock through Init(). Today that stalls every other thread's
-     lookups of landblocks that are already loaded; with the fast path it does
-     not.
-     HOW TO VALIDATE ON A LIVE SERVER: the server already computes a physics
-     tick efficiency figure (LandblockManager.cs:336-342,
-     TickPhysicsEfficiencyTracker). Compare it before and after.
-     Confidence: measurement VERIFIED; hazard VERIFIED by reading; the safe
-     version is PLAUSIBLE (not prototyped in the server).
-     [Second review: GetLandblock is in effect a global mutex, and three
-     read-lock methods can already see a landblock mid-Init. See R.V.]
-
-R.3  PG.1: confirmed, with one extension and one caveat
-     - The one-line fix was re-read and re-run: the sphere overload of
-       add_all_outside_cells never sets AddedOutside, and the call counts
-       (5 -> 3, 13 -> 5, 41 -> 9 per find_cell_list) reproduce.
-     - CAVEAT: Section Q's timing ratios (2.0-3.4x) were taken with Harmony
-       prefixes attached to get_landcell, which makes every avoided call look
-       more expensive than it is. The call counts are exact; see R.4 for
-       timings without patches attached.
-     - EXTENSION: add_outside_cell (Common/LandCell.cs:208-220) fetches the
-       cell - the global-lock lookup - BEFORE add_cell checks whether it is
-       already in the array:
-           var landCell = Get(cellID);
-           if (landCell != null)
-               cellArray.add_cell(cellID, landCell);     // ContainsKey happens in here
-       Check `cellArray.Cells.ContainsKey(cellID)` first and skip the lookup.
-       After PG.1 a two-sphere object in the interior of a cell still does
-       three lookups (GetVisible, then one per sphere for the same cell); with
-       this it does two. It is equivalent: add_cell discards the duplicate
-       anyway, and a key that is present was fetched earlier. Not measured.
-
-R.4  Real physics updates, end to end (the first measurement of a whole
-     transition)
-     Section Q could not run a transition, so its per-update totals were
-     composed from pieces. This harness runs the real
-     PhysicsObj.update_object() with PhysicsEngine.Instance.Server = true:
+R.4  Real physics updates, end to end, on master
+     This harness runs the real PhysicsObj.update_object() with
+     PhysicsEngine.Instance.Server = true:
        - terrain from the real CellLandblock parser and physics Landblock
          constructor (flat, a 9.5 degree slope, rolling hills);
-       - the real LandblockManager.GetLandblock lookup, lock included;
+       - the real LandblockManager.GetLandblock lookup;
        - objects from the real SetupModel parser, placed with the calls
          WorldObject.AddPhysicsObj uses;
-       - no Harmony attached during any timing or allocation run. Fixes are
-         emulated as SOURCE edits and rebuilt, built from the current tree.
+       - no Harmony attached during any timing or allocation run.
      Object A is creature-like: 2 spheres, 1 cylsphere, 17 parts, moving at
      4 m/s, ticked every 0.2 s as a monster is (so one update_object is 2
      UpdateObjectInternal calls and 2 transitions). Object B is a missile.
@@ -2637,103 +1906,102 @@ R.4  Real physics updates, end to end (the first measurement of a whole
      GC, and none of the WorldObject-side work (sync, broadcast, relocation).
      Object dimensions are assumptions.
 
+     Measured on master fc77a7caf, 2026-12-12 (results/measure-master.txt,
+     count-master.txt and ab-master.txt in the harness's folder).
+
      PER update_object, object A:
-         flat ground, one cell                 4,880 B    1.31 us
-         along a cell edge (2 cells)           5,104 B    1.91 us
-         update that changes cell              5,592 B    2.01 us
-         near a corner (4 cells)               5,756 B    3.4 us
-         9.5 degree slope                      5,552 B    2.27 us
-         rolling hills, average                5,614 B    2.50 us
-         standing still, active                  448 B    146 ns
+         flat ground, one cell                   128 B    0.77 us
+         along a cell edge (2 cells)             240 B    1.03 us
+         update that changes cell                808 B    1.21 us
+         near a corner (4 cells)                 272 B    1.45 us
+         9.5 degree slope                        368 B    1.42 us
+         rolling hills, average                  398 B    1.54 us
+         standing still, active                    0 B     46 ns
          standing still, inactive                  0 B      9 ns
-     So one transition on flat ground is 2,440 B in about 51 objects, and
-     about 0.66 us. A landblock change costs the same as a cell change here.
+     So one transition on flat ground is 64 B in 2 objects, and about
+     0.38 us. A landblock change costs about the same as a cell change.
+     Byte counts move by 48 B per update between runs of one scenario: the
+     JIT keeps get_object_info's ObjectInfo (P.5) on the stack in some runs
+     and not in others.
 
      CROWDS: N cylsphere objects standing in the walker's cell, per update:
           N     passing, no contact      sliding along them
-          0      4,880 B / 1.37 us              -
-          5      6,560 B / 2.03 us        7,034 B / 2.43 us
-         20     10,160 B / 3.63 us       11,882 B / 4.53 us
-         50     17,360 B / 6.87 us       22,202 B / 9.0 us
-     That is +120 B and about +55 ns per neighbour per transition. Sphere-only
-     neighbours add time but no allocation.
+          0        176 B / 0.78 us              -
+          5        128 B / 0.92 us          304 B / 1.20 us
+         20        176 B / 1.48 us          353 B / 1.92 us
+         50        176 B / 2.55 us          304 B / 3.42 us
+     A neighbour adds no allocation and about 18 ns per transition; sphere-only
+     neighbours cost the same. Sliding adds about 180 B per update whatever
+     the size of the crowd.
 
      MISSILES, per update (one transition, up to 30 Hz):
-         radius 0.1, 20 m/s (7 steps)          4,000 B    1.70 us
-         radius 0.3, 20 m/s (3 steps)          2,900 B    1.01 us
-         radius 0.3,  8 m/s (1 step)           2,372 B    0.63 us
+         radius 0.1, 20 m/s (7 steps)            324 B    1.22 us
+         radius 0.3, 20 m/s (3 steps)            196 B    0.67 us
+         radius 0.3,  8 m/s (1 step)             136 B    0.39 us
 
      OTHER MEASURED EFFECTS:
-       - A cell change with other server objects nearby adds 8 B and ~4.8 ns
-         per object (GetServerObjects(true)).
-       - After walking through 256 cells an update takes 1.61 us instead of
-         1.31: ShadowObjects is never pruned (bugs-physics.txt H.2, now
-         measured).
+       - A cell change with other server objects nearby adds 8 B and about
+         8 ns per object (GetServerObjects(true), M.1).
+       - After walking through 256 cells an update takes 1.02 us instead of
+         0.77: ShadowObjects is never pruned (bugs-physics.txt H.2).
+       - A MoveToPosition in progress adds about 240 B per update (P.9).
+       - A cyclic animation adds no allocation and about 60 ns.
        - Placing a creature into a dense crowd (1,500 creatures in 60 x 60 m)
-         costs 72.5 KB and 56 us per enter_world (the FindPlacementPos ring
+         costs 7.8 KB and 18 us per enter_world (the FindPlacementPos ring
          search).
 
-     ALLOCATION BY TYPE, flat ground (sampled): AFrame 23.7%, SpherePath 12.2%,
-     Position 11.9%, Sphere 10.0%, Sphere[] 7.1%, List<Sphere> 6.5%,
-     CollisionInfo 5.2%, dictionary entries 3.9%, Dictionary<uint, ObjCell>
-     3.4%, boxed dictionary enumerator 3.3%.
-     In a crowd of 20: AFrame 29.9%, Position 18.7%, CylSphere 15.9%.
+     WHAT IS STILL ALLOCATED, by type (sampled), bytes per update_object:
+         flat ground      Sphere 64, ShadowObj 64
+         slope            Sphere 255, ShadowObj 66, ObjectInfo 47
+         missile, 7 steps Sphere 223, ShadowObj 35
+         sliding, 20      ObjectInfo 96, Sphere 94, ShadowObj 64, List<uint>
+                          and its array 77, ObjCollisionProfile 43,
+                          CollisionRecord 27
+         move-to          MovementParameters 146, Position 97, ShadowObj 69,
+                          Sphere 59
+     The Sphere is LandCell.FindEnvCollisions' copy (F.11), one for each call.
+     ShadowObj is P.4, ObjectInfo P.5, MovementParameters and Position P.9,
+     CollisionRecord PC.6. In the updates that change cell the rest is the
+     visibility pass's lists and LINQ (M.1).
 
      CALL COUNTS per transition:
                                         flat, 1 cell   edge, 2 cells   slope
          find_cell_list                      1               1            3
-         LScape.get_landcell                 5              13           15
+         LScape.get_landcell                 3               5            9
+         LandCell.FindEnvCollisions          1               2            4
          SetCheckPos                         2               2            2
          SetCurrentCheckPos                  1               1            1
-     At a corner get_landcell runs 41 times per find_cell_list.
-     CacheLocalSpaceSphere and CylSphere.IntersectsSphere run once per
-     cylsphere neighbour per transition (0 with none, 20 with 20).
      Transition.BuildCellArray and PhysicsObj.calc_cross_cells were never
-     called in any scenario.
+     called in any scenario: calc_cross_cells runs after a move only for an
+     object with a physics BSP (PhysicsObj.cs:1261-1264).
      COUNTING TRAP: a Harmony prefix is silently bypassed wherever the JIT
      inlined the target (SetCheckPos showed 2 instead of 4). Count under
      DOTNET_JitNoInline=1.
 
-     THE PROPOSED FIXES, end to end. Each is a small source diff in
-     docs/benchmarks/physics-e2e/variants/<name>/source.diff, and each applies
-     to the current tree with `git apply`. Change per update_object:
-         PG.1                    flat 0 B, x0.92; edge x0.77; slope x0.85
-         PC.7                    -64 B
-         PC.8 (boxing only)      flat -160 B; slope -480 B; missile -588 B
-         PC.11                   flat x0.96; standing still 142 -> 70 ns
-         PG.2                    no change alone; crowd of 20:
-                                 10,160 -> 6,480 B, x0.61
-         PC.3 stage 0            -448 B; standing still 448 -> 0 B
-         PC.2 (guarded)          flat -480 B; slope -640 B; missile -1,200 B
-         Q.E items 1-5 together  flat 4,880 -> 3,728 B, x0.77; edge x0.67;
-                                 crowd of 20 x0.50; crowd of 50 x0.44;
-                                 standing still x0.32
-         PC.1 pool               -2,464 B (-1,232 per transition), x0.86
-         everything              flat 4,880 -> 1,264 B, x0.63;
-                                 crowd of 20 2,864 B, x0.45;
-                                 missile 772 B, x0.73
-         PG.7                    113,440 -> 73,480 B and 17.5 -> 10.8 us per
-                                 physics Landblock built
-     With PG.1, get_landcell calls per update fall 10 -> 6 (one cell),
-     26 -> 10 (edge), 82 -> 18 (corner crossing) and 30 -> 18 (slope).
-     The PC.1 row used one reused instance per thread, not the proposed stack
-     with release scopes.
+     ONE FIX MEASURED HERE IS OPEN: PG.7. variants/pg7/source.diff applies to
+     master. A physics Landblock takes 109,544 B (71,456 B retained) and
+     16.0 us to build; with the fix 71,456 B and 10.4 us. The hashes of the
+     updates are unchanged.
 
-     IDENTICAL RESULTS, every variant against the unmodified build:
-       - the hash of the first 20,000 updates matches in all 8 scenarios;
+     A REGRESSION CHECK FOR PHYSICS CHANGES. Master against the code before
+     #4560 (7aab12bbd):
+       - the hash of the first 20,000 updates matches in every scenario
+         (eight scenarios against the older code built and run in the same
+         session, the others against results/measure-base.txt of November);
        - a random walk over hills among 1,499 obstacles, 2 seeds x 200,000
-         updates, compared per update on cell, position, orientation, state
-         and shadow-cell set: 0 mismatches;
-       - 1,000,000 updates (35,607 cell changes, 3,804 landblock changes,
-         about 50,000 updates in contact) for PG.1, PG.2, items 1-5, the pool
-         and everything together: 0 mismatches;
-       - placing 1,500 creatures into a crowd: identical.
-     NEGATIVE CONTROL: the unguarded in-place SetCheckPos (P.3 as first
-     written) gives 161,621 mismatches in 200,000 updates and a different
-     placement result. That confirms PC.2's alias warning, and shows these
-     checks can fail.
-     Confidence: VERIFIED, within the limits above. The flat-ground, crowd and
-     fix figures were re-run independently with the same results.
+         updates, compared per update on cell, position, orientation and
+         state: 0 mismatches (same session);
+       - placing 1,500 creatures into a crowd: identical (same session).
+     The older code takes 4,880 B and 1.31 us on flat ground, 10,160 B and
+     3.50 us in a crowd of 20, and 4,000 B and 1.72 us for the 7-step
+     missile.
+     NEGATIVE CONTROL (November, on the older code): variants/pc2naive, an
+     in-place SetCheckPos without the alias guard, gives 161,621 mismatches
+     in 200,000 updates and a different placement result. So these checks
+     can fail.
+     Confidence: VERIFIED, within the limits above. One run of each scenario
+     on a VM that other work shares; the eight scenarios that were run twice
+     differ by under 5% in time.
 
 
 --- R.C CORRECTIONS TO SECTION Q -----------------------------------------------
@@ -2750,53 +2018,21 @@ WHICH BINARY WAS MEASURED. Section Q (and perf-network.txt Section G) say they
 Q.D  TICK LOOP: retracted in place; see R.1.
 
 Q.D  FindPlacementPos "cold": it is per spawn and teleport, but one placement
-     into a dense crowd costs 72.5 KB and 56 us (R.4). PG.2 cuts it to 31 KB.
+     into a dense crowd costs 7.8 KB and 18 us on master (R.4).
 
-PC.1 "about 2.3-2.9 KB per moving-object update" is right only per TRANSITION
-     in the simplest case (2,440 B). A monster tick is two transitions:
-     4,880 B. The composed model also left out, per transition unless stated:
-       - crowding: +120 B per cylsphere neighbour (50 neighbours: 8.7-11 KB);
-       - a cell change: +712 B, plus 8 B per server object nearby;
-       - a slope: +336 B;
-       - each extra step: +272 B;
-       - animation: about +300 B per sub-step;
-       - MoveToManager: +152 B per sub-step.
-     The pool saves 1,232 B per transition, not "~1 KB".
-
-PG.1 TIMINGS were inflated by the counting prefix attached during timing. In the
-     same lookup mode, without patches: 1.39x / 1.82x / 2.58x / 2.32x, not
-     2.0x / 2.4x / 3.4x / 3.2x. With the production lookup (uncontended lock
-     included, ~10-11 ns per get_landcell): 1.42x / 1.99x / 3.06x / 2.85x.
-     End to end PG.1 is worth 8% on flat ground and 23% along a cell edge,
-     before counting lock contention (R.2). The call counts were right.
-
-PG.1 FREQUENCY. "5 calls, one transition" is wrong. find_cell_list runs once
-     per STEP: once per transition on flat ground, three times on a slope.
-     Transition.BuildCellArray and PhysicsObj.calc_cross_cells are not on the
-     per-move path for non-BSP objects.
-
-PC.2 saves 240 B per transition on flat ground, 320 B on a slope and 1,200 B
-     for a 7-step missile - not "0.3-0.8 KB".
-
-PC.8 holds end to end (40 B per cell per loop), although a pristine
-     find_cell_list micro-benchmark on .NET 10 does not box at all.
-
-PC.11 saves 25-35 ns per UpdateObjectInternal end to end, more than its
-     micro-benchmark showed, and halves an idle active creature's update.
+F.7 / F.10 FREQUENCY. find_cell_list runs once per STEP: once per transition
+     on flat ground, three times on a slope. Transition.BuildCellArray and
+     PhysicsObj.calc_cross_cells are not on the per-move path for an object
+     without a physics BSP (R.4).
 
 Q.0  MISSILES. One transition per update is right, but a small fast missile
-     runs 3-7 STEPS inside it: 1.0-1.7 us and 2.9-4.0 KB per update, more than
-     a creature's whole 0.2 s tick.
+     runs 3-7 STEPS inside it: 0.7-1.2 us per update on master, about a
+     creature's whole 0.2 s tick.
      CADENCE confirmed: 2 UpdateObjectInternal calls per 0.2 s creature tick.
      One quirk: TickRate is a float compared with a double, so at exactly
      1/60 s spacing an object updates every THIRD tick (20 per second); with
      the main loop's ~1 ms jitter it is every second tick (~30 per second).
      Making that exact would raise update rates, so leave it alone.
-
-PG.2, PG.3 CITATIONS. PhysicsPart.cs:193-201 and GfxObj.cs:651-668 did not
-     exist (the files are 163 and 113 lines). Corrected in place to
-     PhysicsPart.cs:52-60 and Common/GfxObj.cs:73-89. The other 189 references
-     in Section Q resolve to the code they describe.
 
 PG.9 and bugs-physics.txt Q.1 / Q.2 MAY BE RETAIL BEHAVIOUR. BBox.LocalToGlobal
      and adjust_scene_obj_height look like direct ports. The client computes
@@ -2811,44 +2047,23 @@ SEVERITY LABELS in Section Q rest on assumed object and update counts. R.4
 
 --- R.V SECOND REVIEW OF SECTION R (2026-11-25) --------------------------------
 
-An independent check of Section R: the key benchmarks re-run on the current
-build (Source/ACE.Server/bin/Release/net10.0), the R.4 variants rebuilt from a
-fresh copy of Source/, and the claims re-read against the code.
+An independent check of Section R: the key benchmarks re-run, and the claims
+re-read against the code.
 
 REPRODUCED
   - R.1, mixed case: 4.4 / 8.4 / 22.6 / 43.6 ns per object at 1k / 20k / 100k
     / 300k objects (R.1: 5.0 / 9.1 / 25.1 / 43.0).
-  - R.2, real GetLandblock: 67.3 / 46.1 / 21.7 M calls/s at 1 / 2 / 4 threads
-    (R.2: 67.5 / 41.2 / 28.2). Read lock and lock-free rows also match.
-  - R.4, base against items1to5, scenario a: 4,880 -> 3,728 B and 1.36 ->
-    1.04 us per update_object. Random walk, seed 1, 200,000 updates: 0
-    mismatches. The pc2naive negative control gives 161,621 mismatches, the
-    same count as R.4. The regenerated source.diff files match the committed
-    ones apart from timestamps.
   - Confirmed by reading:
-      - R.2's publication hazard: landblocks[x,y] is written before PostInit
-        builds land cells, buildings and static objects.
-      - R.2's fast path is equivalent for a loaded landblock: with
-        !loadAdjacents and !permaload, today's code does nothing after the
-        array read.
-      - The R.3 extension: add_cell drops duplicates, and a key that is
-        present means its landblock is loaded, so the skipped Get has no side
-        effect.
+      - R.3: add_cell drops duplicates, and a key that is present means its
+        landblock is loaded, so the skipped Get has no side effect.
       - The TickRate quirk: 1.0f / 30 rounds to slightly more than 2/60.
-  - The items1to5 diff was read for aliasing outside the harness's coverage:
-      - TargetManager.cs:164 shares the Position object, not its Frame.
-      - SetWalkable copies LocalSpacePos (SpherePath.cs:300).
-      - BackupCheckPos is never aliased.
-      - The CurPos = CheckPos aliases (Transition.cs:941, 964) are the ones
-        PC.2's guards handle.
-    No hazard found.
 
 CORRECTIONS
 R.1  THE WAKE-UP LIST IS INCOMPLETE. UpdateObjectPhysics
      (WorldObject_Tick.cs:237-288) also gets past its early-outs in ways R.1
      does not list:
        - is_active(). TransientStateFlags.Active is set in eight places in
-         PhysicsObj.cs (867, 882, 2447, 2581, 3119, 3215, 3459, 3994). An
+         PhysicsObj.cs (867, 882, 2455, 2589, 3127, 3223, 3467, 4002). An
          object that animates while inactive returns false and, under R.1's
          leave rule, drops out of the set. Nothing brings it back when it is
          activated.
@@ -2865,49 +2080,25 @@ R.1  THE WAKE-UP LIST IS INCOMPLETE. UpdateObjectPhysics
          not dying, InitialUpdates > 1), not on "returned false".
      The cost figures are unaffected.
 
-R.2  WHY IT SCALES NEGATIVELY. EnterUpgradeableReadLock admits one thread at a
-     time, so GetLandblock is in effect a global mutex across all physics
-     threads, not a shared read. That is why total throughput falls as
-     threads are added.
-     PRECISION: "today no other thread can observe that window" is true for
-     GetLandblock callers, which include all of physics. But IsLoaded,
-     GetLoadedLandblocks and DoEnvironChange (LandblockManager.cs:462, 543,
-     817) take the plain read lock, which coexists with the upgradeable
-     holder, so they can already see a landblock mid-Init. R.2's conclusion
-     is unchanged.
+FOUND WHILE THE LANDBLOCK LOCK WAS MEASURED (not a performance finding):
+     IsLoaded, GetLoadedLandblocks and DoEnvironChange
+     (LandblockManager.cs:473, 569, 849) take the plain read lock, which
+     coexists with the upgradeable lock a load holds, so they can see a
+     landblock that is still in Init.
 
 
 --- R.E PRIORITY, REVISED ------------------------------------------------------
 
-  1. R.2 + PG.1 (+ the R.3 extension). The safe lock-free fast path and the
-     AddedOutside flag. The lock is the only item here whose cost GROWS with
-     thread count, and PG.1 removes 40-78% of the calls that take it.
-     On the whole server (dungeon load, 8 world threads, 45 min windows,
-     two passes in reverse order): PG.1 + R.2 used 3.4% and 2.8% fewer
-     cores than base, Monster_Tick 5.9% and 3.9% less. PG.1 alone was
-     -0.6%, so the gain is R.2's. Surface runs vary too much to show it.
-     On top of all of S.6's fixes (q5pa) it still takes 3.2% of the cores
-     (2.8% and 3.6% in the two halves; loadtest-plan.txt C.7).
-  2. Q.E items 1-5 as one change: PG.1, PC.7 + PC.8 + PC.11, PG.2, PC.3 stage 0,
-     PC.2. The diffs exist, and they are verified identical over 1,000,000
-     updates: 24% fewer bytes and x0.77 time on open ground, x0.44-x0.50 in
-     crowds, and an idle active creature's update drops to 0 B. On the whole
-     server: 5.1% fewer cores and 31% less allocation (S.6).
-  3. R.1. First count objects on a live server; if the count is in the
-     hundreds of thousands, the active list is worth more than everything in
-     item 2. Its wake-up list needs R.V's additions first.
-  4. PC.1. The pool: a further -2,464 B per update and x0.82 on top of item 2
-     (x0.86 on its own).
-  5. PC.4, AFrame as a struct. Small in the R.4 harness, but on the whole
-     server it took a further 2.3% of the cores and 27% of the allocation
-     off item 4 (S.6).
-  6. PG.7 (40 KB and 6.7 us off every physics Landblock built), then PG.4,
+  1. R.1. First count in the server how many of the objects walked get past
+     the early-outs (run 152 walked 69,716 a tick). The active list needs
+     R.V's wake-up additions.
+  2. PG.7 (38 KB and 5.6 us off every physics Landblock built), then PG.4,
      PC.12, PG.3 and the rest of Q.E in its order.
+  3. R.3 as cleanup.
 
 NOT VERIFIED in Section R: world-object counts and update mixes on a live
-server; contention under the server's real call pattern (R.2 gives bounds);
-indoor cells, buildings and BSP collision (not in the end-to-end harness);
-player paths; Windows; retail-client parity for PG.9.
+server; indoor cells, buildings and BSP collision (not in the end-to-end
+harness); player paths; Windows; retail-client parity for PG.9.
 
 ================================================================================
 ================================================================================
@@ -2917,8 +2108,11 @@ SECTION S - EIGHTH PASS: THE WHOLE SERVER UNDER LOAD (2026-11-26/27)
 
 Sections Q and R measured pieces of physics, and single objects. This pass ran
 the whole server with the load-test command and measured it with GC, threads,
-generators and AI all running: where the time and memory go, and what the
-proposed fixes are worth end to end.
+generators and AI all running: where the time and memory go.
+The build labels below are listed under BUILDS in loadtest-plan.txt. The
+fixes of pg1, pg1r2, q5, q5p, q5pa and q5pacs are in master, and what each
+was worth under load is in that file's Sections C and D. The colour-phase
+builds of S.1 are not in master.
 
 SETUP
   Linux VM, 8 vCPU, 16 GB RAM, .NET 10.0.15. Release builds of branch LoadTest
@@ -2948,7 +2142,7 @@ SETUP
 S.1  [HIGH at scale] On a populated surface the landblock groups merge, and
      the "multi-threaded" tick runs on about one thread
      Entity/LandblockGroup.cs:37-39, 271-290;
-     Managers/LandblockManager.cs:196-250
+     Managers/LandblockManager.cs:205-262
 
      Landblocks within LandblockGroupMinSpacing (4; 3 when dormant) of any
      landblock in a group join that group, and groups that a new landblock
@@ -3153,12 +2347,14 @@ S.4  [HIGH] Each young collection pauses the world for ~25 ms, longer than
      CONSEQUENCES:
        - Cutting allocation volume cuts the NUMBER of pauses, not their
          length. Under DATAS it makes each one LONGER, because DATAS then
-         runs fewer GC heaps (S.6).
+         runs fewer GC heaps: when the physics fixes took 63% off the
+         allocation, the heaps went from 8 to 6, the collections fell by
+         52%, and the mean gen0 pause rose from 22.6 to 33.1 ms
+         (loadtest-plan.txt D.10).
        - The pause length and the gen2 churn come from objects that live a few
-         seconds in a field of a long-lived object. Value types held by
-         world and physics objects (Position, AFrame: PC.4, M.4) and
-         per-object collections that are replaced instead of reused are the
-         candidates.
+         seconds in a field of a long-lived object. Objects that world and
+         physics objects hold for a while, and per-object collections that
+         are replaced instead of reused, are the candidates.
      WHEN FREE MEMORY IS LOW THE GC COLLECTS UP TO THREE TIMES AS OFTEN.
      Bytes allocated per collection, in 3 min steps over each 45 min window:
          dungeons, every build          about 530 MB throughout
@@ -3221,9 +2417,11 @@ S.4  [HIGH] Each young collection pauses the world for ~25 ms, longer than
      its 1.6 cores. World threads are 69.6%, the World Manager thread 19.6%.
      Not counted there: allocation helpers and write barriers on the world
      threads themselves (libcoreclr is 18.3% of samples, unsymbolised).
-     NOT YET MEASURED: which types make up the ~10 MB/s promoted into gen2
-     and later freed. The heap dumps (S.7) show what stays live, not what
-     passes through.
+     MEASURED SINCE (run 152, master with 500 clients): which types survive
+     into gen1, and who holds them, in loadtest-plan.txt D.22 1.
+     NOT YET MEASURED: which types make up what is promoted into gen2 and
+     later freed. The heap dumps show what stays live, not what passes
+     through.
 
 S.5  [LOW, calibration] "[PERFORMANCE][PHYSICS] ... took N ms to process
      UpdateObjectPhysics()" lines under load are GC pauses, not slow physics
@@ -3237,199 +2435,6 @@ S.5  [LOW, calibration] "[PERFORMANCE][PHYSICS] ... took N ms to process
      Sacrificial Edge (953 lines) and spell projectiles (Flame Bolt 168,
      Lightning Bolt 101, ...).
      Exclude GC pauses before using these lines to find slow objects.
-
-
-S.6  [HIGH] The physics fixes on the whole server: 10% fewer cores and 63%
-     less allocation
-     Builds, each verified identical to base on single objects in R.4:
-       q5    Q.E items 1-5 (PG.1, PC.7, PC.8, PC.11, PG.2, PC.3 stage 0,
-             guarded PC.2), plus the F.11 transit-cell sphere fix
-       q5p   q5 + PC.1, a per-thread Transition pool
-       q5pa  q5p + PC.4, AFrame as a struct
-     Dungeon load, 30 min windows, in ABBA order (base, q5, q5p, q5pa, q5pa,
-     q5p, q5, base) from 07:42 to 13:58 on 2026-11-27, so drift over the day
-     cancels. Each figure is the mean of the two runs of that build.
-                             base     q5       q5p      q5pa
-         process cores       1.618    1.536    1.485    1.451
-                                      -5.1%    -8.2%    -10.4%
-         world update        6.14     5.91     5.81     5.70  ms
-         Monster_Tick, sum   15.28    14.37    13.98    13.78 ms per tick
-         allocation          450      309      228      166   MB/s
-                                      -31%     -49%     -63%
-         collections         1,517    1,046    784      725   per 30 min
-         GC heaps (DATAS)    8        7-8      7-8      6
-         pause per GC        25.4     27.9     32.3     37.1  ms
-         total pause         38.5     29.2     25.3     26.9  s per 30 min
-         into gen2           10.1     9.3      7.4      6.3   MB/s
-         worst 5 s of pause  182      164      160      138   ms
-     Both halves of the ABBA agree: cores -5.2 / -5.0% (q5), -7.8 / -8.7%
-     (q5p), -9.8 / -10.9% (q5pa). Each step beats the ~1% noise in both
-     halves: PC.1 takes -2.8 / -3.8% off q5, and PC.4 takes -2.2 / -2.5% off
-     q5p. No build logged an error or warning type that base did not.
-
-     PC.4 IS WORTH MORE THAN R.4 SHOWED. In the single-object harness the
-     AFrame struct took only 200-300 B per update off q5p. On the whole server
-     it took 62 MB/s off q5p (27% of its allocation) and 2.3% of the cores.
-     The harness does not run animation (Sequence, PartArray) or the
-     WorldObject side, which also create AFrames. R.E's order is revised
-     below.
-
-     DATAS SPENDS PART OF THE GAIN ON FEWER GC HEAPS. Each heap gets a gen0
-     budget of about 70 MB (533 MB per collection on base's 8 heaps, 411 MB
-     on q5pa's 6), and DATAS runs fewer heaps when collections cost less.
-     That has three effects:
-       - collections fall less than allocation (-52% against -63%), because
-         the total budget shrinks with the heap count;
-       - each pause gets longer, because the same work is split over fewer
-         GC threads. Card marking costs 66-76 heap-ms per gen0 collection in
-         every build: 8.3 ms on each of 8 heaps, 12.4 ms on each of 6. The
-         mean gen0 pause rises from 22.6 to 33.1 ms, and gen1 from 33.3 to
-         51.1 ms (59 ms at most, three and a half ticks);
-       - total pause stops falling after q5p.
-     Fewer heaps also means fewer GC threads busy during each collection,
-     which is part of the CPU saving.
-     What goes into gen2 still falls by a third. That intake becomes gen2's
-     free space and, on the surface, the blocking compactions (S.2, S.3).
-     A floor on the heap count is a GC setting. It belongs to the GC-setting
-     phase, after the code-level memory work.
-
-     WHAT BASE ALLOCATES. 30 s allocation samples after the window (the
-     runtime's sampled allocation events, attributed by type and by ACE frame
-     on the stack), base build:
-                                                 dungeons       surface
-         estimated allocation                    470 MB/s       184 MB/s
-         under PhysicsObj.update_object          82%            55%
-         AFrame / Sphere / Position              28 / 17 / 12%  24 / 5 / 9%
-         boxed ObjCell enumerator (CheckOtherCells)  6%         5%
-         creature spawns (Generator_Generate)    1.5%           8.1%
-         landblock loads (Landblock.Init)        ~0             2.5%
-         enchantment heartbeat                   0.4%           3.9%
-     So on the surface the physics fixes reach about half of what is
-     allocated, against four fifths on the dungeon load. The enchantment
-     heartbeat is perf-worldobjects.txt O.6.
-
-     LIMITS: one load (dungeons, no players). Heap counts, the card-marking
-     split and gen2 intake come from the 1 min trace after each window, not
-     the whole window. The per-tick timers include any GC pause that lands
-     inside them, so part of the world update and Monster_Tick drop is the
-     smaller total pause. q5pa against base on the surface is queued
-     (loadtest-plan.txt C.6).
-
-
-S.7  [HIGH memory] Nearly half the live heap on the dungeon load is copies
-     of the same cell geometry
-     Base build, dungeon load, one 60 min diagnostic run (loadtest-plan.txt
-     C.2): a forced compacting full GC at 15, 20, 30, 40, 50 and 60 min, heap
-     dumps right after the ones at 20 and 60 min, and one pass over the first
-     dump that records which type references which.
-     LIVE HEAP after each forced GC: 5.75, 5.78, 5.86, 5.94, 5.93, 5.93 GB.
-     It is flat from 40 min on, and the only steady growth is the GUID queue
-     below. Between the forced GCs, background GCs leave 2.7-3.2 GB of free
-     space, so the heap reads 8.6-9.1 GB.
-     (The dumps hold 6.32-6.48 GB because they include objects allocated in
-     the seconds between the GC and the dump. Counts of the long-lived types
-     below are exact.)
-
-     WHAT HOLDS IT, first dump (MB):
-         EnvCell geometry, one CellStruct copy per EnvCell        ~2,700
-           Vertex 1,044, Polygon 494, Vertex[] 319, List<Vertex> 180,
-           BSPNode 250, BSPLeaf 112, polygon dictionaries 154,
-           List<Polygon> and Polygon[] 132, BSP node spheres 96
-         EnvCell.VisibleCells dictionaries                          391
-           (plus their bucket arrays)
-         EnchantmentManagerWithCaching and its 12 dictionaries      181
-         ObjectMaint's 5 dictionaries per PhysicsObj                100
-         GUID recycle queue (first dump / second dump)          57 / 154
-         spellbooks (Dictionary<int, float>)                         87
-     The rest is per-object state: property dictionaries of each Biota and
-     Weenie, physics parts and their poses (PC.4 makes the AFrames structs),
-     and the dat file index.
-
-     THE GEOMETRY. Each physics EnvCell builds its own CellStruct from the dat
-     environment (EnvCell.cs:72), and PolygonCache, VertexCache and BSPCache
-     are all disabled (perf-datloader.txt P.4, PG.4, PG.5). The dump measures
-     the result:
-         physics CellStructs   134,117   from   958 dat CellStructs
-                                                 (332 Environments)
-         physics Polygons    5,618,716   from   173,333 dat Polygons
-         Vertex objects     21,757,377   from   122,109 dat vertices
-     That is about 140 copies of each cell structure. A cache keyed by
-     (EnvironmentID, CellStructureID), as P.4 proposes, removes about 99% of
-     it: roughly 2.7 GB, close to half the live heap. It also leaves the GC
-     about 40 million fewer objects to mark on every full collection.
-     Sharing is safe in-tree: nothing writes to these objects after
-     construction (Q.C, PG.5). The only assignments to EnvCell.CellStructure
-     are EnvCell.cs:72 and the empty one in EnvCell.Init (:231).
-     ORDER: with 140 copies per structure, P.4 comes before PG.4. PG.4's
-     diet then only shrinks the 958 shared copies, a few MB.
-     Built as variant q5pacs (q5pa plus the cache: a ConcurrentDictionary in
-     a new Physics/Entity/CellStructCache.cs, following GfxObjCache, and a
-     one-line change at EnvCell.cs:72).
-     MEASURED, dungeon load (loadtest-plan.txt C.7, runs 23-30, two runs of
-     each build in ABCDDCBA order): what survives each background gen2
-     falls from 5.68-5.82 GB on q5pa to 2.97-3.10 GB on q5pacs, 2.7 GB.
-     Peak RSS falls from 10.4 to 6.5 GB, memory load from 78% to 53%. It
-     uses 4.2% fewer cores (4.5% and 3.9% in the two halves), with
-     WorldObject physics 12% faster; allocation and the collection count
-     do not change. On the surface the saving does not show next to the
-     run-to-run spread in loaded landblocks (C.6).
-
-     NEW, VisibleCells. Each EnvCell keeps a Dictionary<uint, EnvCell> of the
-     cells it can see (EnvCell.cs:115-126): 10.3 million entries in 133,099
-     dictionaries, about 77 per cell, 380 MB of entry arrays plus buckets.
-     The keys are the low 16 bits of cell IDs in the same landblock, and
-     EnvCell already holds the same IDs in VisibleCellIDs (:29, :60).
-     FIX: two arrays in the dat's order, an EnvCell[] and a uint[] of keys,
-     with lookups (GetVisible, IsVisibleIndoors) by a vectorised
-     Array.IndexOf. That is about 1 KB for 77 cells instead of about 3.4 KB,
-     ~0.3 GB on this load. Add and Remove are only reached from code that is
-     commented out (Landblock.cs:430, 566). The readers that iterate .Values
-     are EnvCell.cs:201, 409, ObjectMaint.cs:373, BuildingObj.cs:96 and
-     ObjCell.cs:400, and dat order is the order a Dictionary filled from that
-     list gives today.
-     Also, the duplicate guard at EnvCell.cs:122 tests the full cell ID
-     against keys that are only its low 16 bits, so it never fires. A
-     repeated ID in a dat list would throw at the Add on :124.
-
-     NEW, GUID recycle queue. Managers/GuidManager.cs:127-129, 208, 296.
-     Every destroyed dynamic object enqueues a Tuple<DateTime, uint> (a 32 B
-     object plus an 8 B slot) that waits recycleTime, 6 hours, before reuse.
-     The load destroys about 1,050 objects a second (corpses, projectiles,
-     loot), so the queue grew from 1.24 to 3.77 million entries between the
-     dumps. At 6 hours it would hold about 23 million entries: 0.9 GB of
-     tuples plus a 268 MB array, all of it in gen2. The comment at :118
-     estimates 10 million GUIDs a day on a 500-player shard: about 2.5 million
-     entries, 100 MB, at 6 hours.
-     FIX: a struct entry. Queue<(DateTime, uint)> keeps the code as it is at
-     16 B per entry, with no object per entry and nothing in the array for
-     the GC to trace; (uint guid, uint enqueuedSeconds) would be 8 B. The
-     order and timing stay the same.
-
-     NEW, eager caches per WorldObject. Every WorldObject creates an
-     EnchantmentManagerWithCaching (WorldObject.cs:252), and each creates 12
-     cache dictionaries up front (EnchantmentManagerWithCaching.cs:206-555).
-     The dump has 161,238 of them, mostly on items, corpses and projectiles
-     that never carry an enchantment: 1.77 million dictionaries (142 MB), of
-     which about 150,000 hold an entry. ObjectMaint likewise creates 5
-     dictionaries per PhysicsObj (ObjectMaint.cs:46-80).
-     FIX: create each dictionary on first write. Readers treat null as empty.
-     About 130 MB on this load.
-     VisibleCellMap, the value-tuple queue and the lazy caches are built
-     together as variant q5pacsm2, on top of q5pacs. VisibleCellMap matched
-     Dictionary<uint, EnvCell> in 2,000 random trials.
-     MEASURED, dungeon load (loadtest-plan.txt C.7, runs 25 and 28):
-     2.48-2.57 GB survive each background gen2, 0.5 GB less than q5pacs,
-     and it uses 2.6% fewer cores (2.3% and 2.9% in the two halves). Peak
-     RSS falls from 6.54 to 4.99 GB, and stays flat after 30 min where
-     q5pacs and q5pa keep climbing. Together with the geometry cache, the
-     live heap falls from 5.7 to 2.5 GB, peak RSS from 10.4 to 5.0 GB, and
-     the cores by 6.7%.
-
-     LIMITS: one load, no players (P.14's character biotas and spellbooks are
-     not in it). The surface load was not dumped. It holds fewer EnvCells per
-     landblock but far more landblocks. The surface A/B of q5pacs could not
-     show the saving next to the run-to-run spread in loaded landblocks
-     (loadtest-plan.txt C.6).
 
 
 ================================================================================
