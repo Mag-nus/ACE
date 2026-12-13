@@ -1,0 +1,12 @@
+diff --git a/Source/ACE.Server/Physics/PhysicsObj.cs b/Source/ACE.Server/Physics/PhysicsObj.cs
+index c1c5e69f3..e8678f455 100644
+--- a/Source/ACE.Server/Physics/PhysicsObj.cs
++++ b/Source/ACE.Server/Physics/PhysicsObj.cs
+@@ -3253,6 +3253,7 @@ public void remove_shadows_from_cells()
+                     PartArray.RemoveParts(cell);
+             }
+             NumShadowObjects = 0;   // should be ShadowObjects.Count
++            ShadowObjects.Clear();
+             var i = 0;
+             while (true)
+             {

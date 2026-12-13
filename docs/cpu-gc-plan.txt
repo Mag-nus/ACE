@@ -191,9 +191,14 @@ Measure before and after - several are large enough to regress if done wrong.
     the paired writes out of the lock.
         -> perf-physics.txt F.1 (the retraction and what is left)
 
-21. CellArray rewrite (bugs-physics.txt H.2 / Section H).
-    Simultaneously a correctness bug and an uptime-proportional performance
-    problem. Full replacement class is written up.
+21. Clear the shadow dictionary (bugs-physics.txt H.2), then the CellArray
+    class (Section H).
+    H.2 is one line. An object's ShadowObjects keeps a stale entry for
+    every cell it has been in and walks them all on every update. Measured
+    2026-12-12: 0.23 us an update at 256 entries, gone with the Clear, with
+    an identical 200,000-update walk. The CellArray list-plus-set class
+    removes the O(n^2) index walk; its real resets change which cells an
+    object registers in and are not verified.
 
 22. Skip shadow teardown/rebuild when the cell set is unchanged.
     BUILT AND LOAD-TESTED TWICE: 1.6-1.7% less allocation, no gain in tick

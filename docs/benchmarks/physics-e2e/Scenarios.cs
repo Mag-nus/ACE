@@ -208,7 +208,7 @@ public static class Scenarios
                         World.SetTime(World.Time + 0.2);
                         s.Obj.update_object();
                     }
-                s.Note = $"ShadowObjects.Count={s.Obj.ShadowObjects.Count}";
+                s.Note = $"ShadowObjects.Count={s.Obj.ShadowObjects.Count}, the object's own CellArray.Cells.Count={s.Obj.CellArray.Cells.Count}";
                 return s;
             }
             case "a-fast":

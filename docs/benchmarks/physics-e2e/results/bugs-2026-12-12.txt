@@ -1,0 +1,68 @@
+bugs-physics.txt, pass of 2026-12-12. ACE.Server: master fc77a7caf, Release build.
+[master] = that build. [clear] = the same source with one line added in PhysicsObj.remove_shadows_from_cells
+(variants/h2clear/source.diff): ShadowObjects.Clear().
+
+== checks [master]   (M.1, G.2, G.9, G.13)
+G.9  AFrame.set_vector_heading (real method) against the client's formula; forward = the frame's +Y axis
+     heading (yaw deg, pitch deg)   server: angle forward-to-heading, forward.Z    client formula: angle, forward.Z
+     (    0,     0)                        0.00 deg     0.000                          0.00 deg     0.000   (heading.Z 0.000)
+     (    0,    30)                       30.00 deg     0.000                          0.00 deg     0.500   (heading.Z 0.500)
+     (   90,    30)                       60.00 deg    -0.500                          0.00 deg     0.500   (heading.Z 0.500)
+     (   45,   -20)                       34.04 deg     0.242                          0.00 deg    -0.342   (heading.Z -0.342)
+     (  200,    60)                       43.34 deg     0.296                          0.00 deg     0.866   (heading.Z 0.866)
+     (  310,   -45)                       14.40 deg    -0.542                          0.00 deg    -0.707   (heading.Z -0.707)
+     proposed fix CreateFromAxisAngle(UnitZ, zRot) * CreateFromAxisAngle(UnitX, xRot) against the client's formula:
+     100,000 random headings: worst difference from the client's quaternion or from the heading 2.04E-005
+     heading (0, 0.0001, 1.0000001): orientation {X:0 Y:0.7071068 Z:-0 W:0.7071068}
+     Math.Asin(1.0000001f) = NaN; after NormalizeCheckSmall the Z of (0,0,1.0000001) is 1
+M.1  CollisionInfo.SetSlidingNormal / SetCollisionNormal (real methods)
+     SetSlidingNormal((0.1, 0, 0.995)): stored <0.1, 0, 0>, length 0.1000
+     SetCollisionNormal((0, 3, 4)): stored <0, 3, 4>, length 5.0000
+G.2  Trajectory.solve_ballistic_arc, stationary target straight above the shooter (real method)
+     returns 1; s0 = <NaN, NaN, NaN>; t0 = 0
+G.13 AFrame.Equals (real method)
+     same origin, orientation turned by 1.5 rad: Equals = True
+
+== los [master]   (Q.3)
+placed watcher True, target True (10 m apart, same landblock)
+nothing between them:                         IsDirectVisible = True
+sphere obstacle half way, physics ID 0:       IsDirectVisible = True   (obstacle ID 0, shadows in 1 cell(s), spheres 2)
+obstacle removed:                             IsDirectVisible = True
+same obstacle, physics ID 0x70000001:         IsDirectVisible = False   (obstacle ID 70000001, shadows in 1 cell(s))
+
+== measure a, a-roamed   (H.2; one process per scenario)
+a              a  creature, flat, inside one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [master] per update_object (dt 0.2000 s):     128.0 B (reps 128.0..128.0; first rep 128.0)   time best      743 ns  median      748 ns   n=156000x9   hash20k=8B00AC7656D1EF77
+a-roamed       a  creature, flat, one cell, after touring 256 cells  (ShadowObjects.Count=256, the object's own CellArray.Cells.Count=0)  [ShadowObjects dictionary entries: 256, live: 1]
+   [master] per update_object (dt 0.2000 s):     176.0 B (reps 176.0..176.0; first rep 176.0)   time best     1008 ns  median     1016 ns   n=118000x9   hash20k=64806AE3BF920B27
+a              a  creature, flat, inside one cell  [ShadowObjects dictionary entries: 1, live: 1]
+   [clear] per update_object (dt 0.2000 s):     176.0 B (reps 176.0..176.0; first rep 176.0)   time best      778 ns  median      785 ns   n=154000x9   hash20k=8B00AC7656D1EF77
+a-roamed       a  creature, flat, one cell, after touring 256 cells  (ShadowObjects.Count=1, the object's own CellArray.Cells.Count=0)  [ShadowObjects dictionary entries: 1, live: 1]
+   [clear] per update_object (dt 0.2000 s):     176.0 B (reps 176.0..176.0; first rep 176.0)   time best      763 ns  median      773 ns   n=158000x9   hash20k=64806AE3BF920B27
+
+== walk --n=200000 --seed=1   (H.2: [master] dumps, [clear] compares)
+walk seed=1 n=200000 [master] obstacles=1499: hash=155634CD2600A219  final cell=44240005 origin=<9.060577, 105.109215, 32.477966>
+   distinct cells 385, cell changes 7017, landblock changes 836, updates with a live collision record 10135, with Sliding set 2016, not moving although driven 88; 5.66 us/update (untimed mode, incl. bookkeeping)
+walk seed=1 n=200000 [clear] obstacles=1499: hash=155634CD2600A219  final cell=44240005 origin=<9.060577, 105.109215, 32.477966>
+   distinct cells 385, cell changes 7017, landblock changes 836, updates with a live collision record 10135, with Sliding set 2016, not moving although driven 88; 5.18 us/update (untimed mode, incl. bookkeeping)
+   compared with the dump of master (200000 updates): position/cell/orientation/state mismatches 0 (first at -1); updates with identical position but a different shadow-cell set 0
+
+== measure a, a-roamed, three more rounds, the builds alternating   (H.2)
+a         [master]  176.0 B   time best  775 ns  median  780 ns
+a-roamed  [master]  176.0 B   time best 1036 ns  median 1045 ns
+a         [clear]   128.0 B   time best  771 ns  median  779 ns
+a-roamed  [clear]   128.0 B   time best  768 ns  median  774 ns
+a         [master]  128.0 B   time best  783 ns  median  790 ns
+a-roamed  [master]  176.0 B   time best 1027 ns  median 1042 ns
+a         [clear]   128.0 B   time best  841 ns  median  850 ns
+a-roamed  [clear]   176.0 B   time best  809 ns  median  814 ns
+a         [master]  176.0 B   time best  811 ns  median  816 ns
+a-roamed  [master]  176.0 B   time best 1015 ns  median 1023 ns
+a         [clear]   176.0 B   time best  765 ns  median  773 ns
+a-roamed  [clear]   176.0 B   time best  805 ns  median  814 ns
+An earlier round the same evening: a [master] 736-769 ns, a-roamed [master] 997-1044 ns, a [clear] 758 ns, a-roamed [clear] 824 ns.
+The allocation figure (128 B or 176 B) changes from one process to the next on both builds; within a process all 9 repetitions agree.
+
+== ACE.Server.Tests on the same two sources (dotnet build --no-incremental, then dotnet test --no-build)
+[master]  Failed: 2, Passed: 59, Total: 61   (DatabaseManager_Initialize, WorldManager_Initialize: no database)
+[clear]   Failed: 2, Passed: 59, Total: 61   (the same two)

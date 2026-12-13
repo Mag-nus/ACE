@@ -56,15 +56,21 @@ CALL-FREQUENCY MODEL
   that path is multiplied enormously.
   [Measured: these rates are wrong - see Q.0 for the verified call chains.]
 
-ALSO FILED AS CORRECTNESS DEFECTS (full fix in bugs-physics.txt Section H)
-  CellArray.Cells is never cleared -> unbounded growth, so per-crossing cost
-  rises monotonically with server uptime.
+ALSO FILED AS CORRECTNESS DEFECTS (bugs-physics.txt H.2 and Section H)
+  ShadowObjects is never pruned: an object keeps one stale entry for every
+  cell it has been in, and walks them all on every update. Measured
+  2026-12-12: 256 stale entries cost 0.23 us an update, and a one-line
+  Clear removes it with an identical 200,000-update walk.
+  CellArray.Cells is cleared only when a pooled transition is reset. The
+  transition's array is bounded by one transition. An object's own array
+  grows only for an object with a physics BSP; a walking creature's stays
+  empty (measured).
   CellArray.GetCellAt(i) inside loops walks the dictionary from its start
-  for every index -> O(n^2) at PhysicsObj.cs:2506, ObjCell.cs:357,
-  Transition.cs:163.
-  Both are simultaneously correctness bugs AND performance problems. Fix them
-  once, from bugs-physics.txt Section H, which carries the full replacement
-  class and call-site list.
+  for every index -> O(n^2) in one list's cells at PhysicsObj.cs:2506,
+  ObjCell.cs:357, Transition.cs:163.
+  [Until 2026-12-12 this block said that CellArray.Cells grows without
+  bound and that per-crossing cost rises with uptime. The growth that was
+  measured is the shadow dictionary's.]
 ================================================================================
 
 
@@ -222,8 +228,9 @@ D.7  Enum.HasFlag is used pervasively; the JIT has intrinsified it since
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. Fix the CellArray bug (bugs-physics.txt H.2 and Section H). It removes
-     the uptime-proportional degradation.
+  1. Clear ShadowObjects in remove_shadows_from_cells (bugs-physics.txt
+     H.2). One line; 0.23 us less per update for a creature that has been
+     through 256 cells, and more with every further cell.
   2. P.5, P.9 - the per-frame ObjectInfo, Position and MovementParameters
      allocations.
   3. P.7  Lighter locking in FindObjCollisions.
@@ -529,7 +536,7 @@ bugs-physics.txt G.13 reports that AFrame.Equals
 `frame.Orientation.X - frame.Orientation.X` - self minus self - on all four
 terms, so orientation is never tested and equality degrades to origin-only.
 
-Now look at where that lands, at PhysicsObj.cs:1675:
+Now look at where that lands, at PhysicsObj.cs:1673:
 
     if (newPos.Frame.Equals(Position.Frame))
     {
@@ -545,15 +552,20 @@ Now look at where that lands, at PhysicsObj.cs:1675:
 Because orientation is never compared, A CREATURE THAT ONLY ROTATES TAKES THE
 CHEAP BRANCH and skips transition() entirely.
 
-CONSEQUENCE: fixing G.13 - which is unambiguously correct to do, since pure
-rotation genuinely should re-evaluate cells and collisions - will route every
-rotating creature through the full transition path. Since #4561 that path
-allocates little, so the cost is CPU: a transition for every update of a
-creature that turns in place (R.4 has the cost of one).
+THE CLIENT DOES THE SAME HERE (checked 2026-12-12 against the decompiled
+client, CPhysicsObj.c:7200): its UpdateObjectInternal compares only the
+origins, and with the origin unchanged it runs no transition. So the cheap
+branch for a creature that only turns is the client's behaviour, not an
+accident to undo. Until then this section said that a pure rotation
+"genuinely should re-evaluate cells and collisions".
 
-RECOMMENDATION: measure the G.13 fix under load before it goes in. On a busy
-shard it could raise tick time, and it would look like the fix "caused" a
-performance problem.
+CONSEQUENCE: fixing AFrame.Equals alone would route every rotating creature
+through the full transition path, which the client does not do. Since #4561
+that path allocates little, so the cost is CPU: a transition for every
+update of a creature that turns in place (R.4 has the cost of one).
+
+RECOMMENDATION: if Equals is fixed, change this caller to an origin
+comparison in the same change (bugs-physics.txt G.13).
 
 
 SECTION F - COVERAGE HONESTY
@@ -797,9 +809,11 @@ M.12 WHERE TO SPEND EFFORT: Gen0 churn vs promoted allocations
      WORTH FIXING INDIVIDUALLY because they PROMOTE:
        M.1  visibility list copies
        M.9  LinkedList nodes on long-lived MotionState
-       H.2  CellArray retention (bugs-physics.txt Section H) - cells are
-            long-lived landblock structures, so this is a GEN2 RETENTION path,
-            not garbage
+       H.2  ShadowObjects retention (bugs-physics.txt H.2) - one stale
+            ShadowObj and dictionary entry for every cell an object has
+            been in, for the object's life. A stale entry holds no cell
+            (its Cell is null), so this is the object's own gen2 growth,
+            not retained landblocks. Not sized.
 
 
 --- M: WHAT THE PROFILER SHOWED ---
@@ -1482,7 +1496,8 @@ PC.13 [LOW] IsDirectVisible builds and destroys a full dat-backed PhysicsObj per
      FIX: one cached sight object per thread, or skip ObjMaint.DestroyObject /
      RemoveServerObject for objects that were never registered.
      Confidence: VERIFIED by reading; frequency LOW.
-     See also the line-of-sight note filed in bugs-physics.txt.
+     See also bugs-physics.txt Q.3: the check sees through every object
+     with physics ID 0 (confirmed by a run, 2026-12-12).
 
 PC.14 [LOW] Small confirmations
      - set_heading's trailing `var newHeading = self.get_heading();`
@@ -1943,7 +1958,8 @@ R.4  Real physics updates, end to end, on master
        - A cell change with other server objects nearby adds 8 B and about
          8 ns per object (GetServerObjects(true), M.1).
        - After walking through 256 cells an update takes 1.02 us instead of
-         0.77: ShadowObjects is never pruned (bugs-physics.txt H.2).
+         0.77: ShadowObjects is never pruned (bugs-physics.txt H.2). With
+         the one-line Clear it takes 0.76-0.82 (2026-12-12).
        - A MoveToPosition in progress adds about 240 B per update (P.9).
        - A cyclic animation adds no allocation and about 60 ns.
        - Placing a creature into a dense crowd (1,500 creatures in 60 x 60 m)
@@ -2034,11 +2050,13 @@ Q.0  MISSILES. One transition per update is right, but a small fast missile
      the main loop's ~1 ms jitter it is every second tick (~30 per second).
      Making that exact would raise update rates, so leave it alone.
 
-PG.9 and bugs-physics.txt Q.1 / Q.2 MAY BE RETAIL BEHAVIOUR. BBox.LocalToGlobal
-     and adjust_scene_obj_height look like direct ports. The client computes
-     cell membership for the same objects, so changing only the server can
-     create a disagreement where today both sides agree. Check against the
-     client before changing either. (Noted in bugs-physics.txt.)
+PG.9 and bugs-physics.txt Q.1 / Q.2 ARE NOT RETAIL BEHAVIOUR. Checked against
+     the decompiled client on 2026-12-12. Its BBox::LocalToGlobal seeds both
+     corners from the transformed min corner and widens with the other 7,
+     and its adjust_scene_obj_height writes the height: both ports slipped.
+     Fixing Q.1 gives the server the client's boxes. Q.2 is never reached
+     on the server. (Until then this note said both "may be retail
+     behaviour".)
 
 SEVERITY LABELS in Section Q rest on assumed object and update counts. R.4
      gives measured per-update costs to multiply by real counts from a live

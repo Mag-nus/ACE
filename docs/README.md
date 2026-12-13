@@ -33,7 +33,10 @@ deferred to another document.
 
 Physics received more passes than any other subsystem — three bug passes and three
 performance passes — all consolidated into its two files. In `bugs-physics.txt`,
-pass 3's findings are Section G and the full CellArray fix is Section H. In
+pass 3's findings are Section G, and Section H is H.2 in full (the shadow dictionary
+and the cell arrays). A fourth pass (2026-12-12) checked every finding there against
+master and against the decompiled client: seven were the client's own behaviour and
+moved to its Section D, and H.2 turned out to be a different defect. In
 `perf-physics.txt`, pass 2 (the coverage gap) is Section F and pass 3 (memory
 layout and GC behaviour) is Section M.
 
@@ -172,7 +175,7 @@ and reuses its spheres, so an update on flat ground allocates 128 B (R.4). Secti
 is the practical part: it
 separates cheap Gen0 churn, which should be attacked structurally rather than one
 allocation at a time, from the genuinely *promoted* allocations (M.1 visibility
-lists, M.9 `LinkedList` nodes, H.2 `CellArray` retention) that are worth fixing
+lists, M.9 `LinkedList` nodes, H.2 `ShadowObjects` retention) that are worth fixing
 individually. Note that `Position`'s reference semantics also *caused* a real bug —
 `bugs-physics.txt` G.14 — so a struct conversion would eliminate that class of
 defect, not just its symptom.
@@ -252,14 +255,15 @@ ordering.
 
 ### Tier 1 — Retention. Fix first, because it is not garbage at all.
 
-- **`bugs-physics.txt` H.2** — `CellArray.Cells` and `ShadowObjects` are never
-  cleared. These are not allocations that die; they are collections that grow
-  monotonically for the lifetime of every physics object. Cells are long-lived
-  landblock structures, so this is **Gen2 retention that never stops**. It also makes
-  the *work* grow — the `ElementAt` loops are O(n²) over an unboundedly growing n,
-  which is why the server degrades with **uptime** rather than with load. A leak
-  beats any amount of Gen0 churn, because it raises the cost of every subsequent
-  collection permanently. Full replacement class is in that section.
+- **`bugs-physics.txt` H.2** — `ShadowObjects` is never pruned. Every physics object
+  keeps one stale entry for each cell it has ever been in, and walks them all on every
+  update. Measured on master (2026-12-12): 256 stale entries cost 0.23 µs per update,
+  and a one-line `Clear()` removes that with an identical 200,000-update walk. A stale
+  entry holds no cell, so this is the object's own growth, not retained landblocks.
+  This entry used to say that `CellArray.Cells` grows without bound and that its
+  `ElementAt` loops are why the server degrades with uptime. The measurement does not
+  support that: a walking creature's own cell array stays empty, and the transition's
+  is cleared at every reset since #4561.
 - **`perf-network.txt` P.8** — `cachedPackets` retains every sent packet for 120
   seconds: roughly 1 MB per session, so ~200 MB at 200 players, all promoted to Gen2 —
   when the NAK window (`MaxNumNakSeqIds`) is only 115 packets. Cap by count, not just
@@ -328,7 +332,9 @@ configurations. What survives a collection with 500 clients was measured since:
 **Confidence varies, and is stated per finding.** Every report opens with a
 verification block. Findings marked **VERIFIED DIRECTLY** were read line by line
 and confirmed; two physics trajectory findings were **VERIFIED EMPIRICALLY** by
-running a 200,000-shot harness. Everything else came from a subagent audit with a
+running a 200,000-shot harness, and `bugs-physics.txt` and `bugs-network.txt` say for
+each finding whether it was run, compared with the client or only read (pass of
+2026-12-12). Everything else came from a subagent audit with a
 traced, concrete failure scenario but no independent re-verification — spot-check
 before writing a fix.
 
@@ -525,16 +531,18 @@ and an adjacent branch doesn't, it's a copy-paste slip, not intent — confirmed
 repeatedly across `bugs-command.txt` and `bugs-managers.txt`.
 
 **Fixes that resolve a bug and a performance problem together.** The physics
-`CellArray` rewrite, DatLoader's `streamMutex` and block walk, and
+shadow-dictionary `Clear()` (H.2), DatLoader's `streamMutex` and block walk, and
 `UnpackableExtensions`. Sequence
 these together rather than fixing each twice.
 
-**One bug is currently acting as an optimization.** `bugs-physics.txt` G.13 —
-`AFrame.Equals` compares a value against itself, so pure rotation reads as
-"unchanged" and skips `transition()` entirely. Fixing it is correct, but it will
-route every rotating creature through the full collision path and *increase*
-per-frame cost. Measure it under load before it lands, or it will look like the fix
-caused a regression. Full note in `perf-physics.txt`, pass 2, Section E.
+**One bug that looked like an accidental optimization is the client's behaviour.**
+`bugs-physics.txt` G.13 — `AFrame.Equals` compares a value against itself, so pure
+rotation reads as "unchanged" and skips `transition()` entirely. The client's own
+update compares only the origins at that point, so it skips the transition for a pure
+rotation too (checked 2026-12-12). Fixing `Equals` alone would route every turning
+creature through the full collision path, which the client does not do: change the
+caller to an origin comparison in the same change. Full note in `perf-physics.txt`,
+pass 2, Section E.
 
 **Work proportional to content rather than activity.** The landblock tick, broadcast
 recipient lists, and physics cell tracking all scale with total objects rather than
@@ -553,9 +561,11 @@ lists in `Landblock` — and the same principle applies elsewhere.
    on master 2026-12-09.
 3. Spot-verify any finding before acting on it.
 4. Profile against `ServerPerformanceMonitor` before acting on any perf report.
-5. Consider a fourth physics pass. Both remaining gaps are named in
+5. Consider another physics pass. Both remaining gaps are named in
    `bugs-physics.txt` Section F: `Common/` (7,677 lines, untouched by pass 3) then
-   `MotionTable.cs` against the original client's `CMotionTable` semantics.
+   `MotionTable.cs` against the original client's `CMotionTable` semantics. Compare
+   each candidate with the decompiled client before filing it: seven findings of the
+   first three passes were the client's own code.
 6. Extend the `ACE.Adapter` round-trip tests to a real content corpus, the JSON
    layer for the GDLE pairs and the one-way converters
    (`roundtrip-adapter-tests.txt` section 6).

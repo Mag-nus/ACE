@@ -1,15 +1,19 @@
 ================================================================================
 ACE.Server/Network - BUG REPORT
 ================================================================================
-Scope   : Source/ACE.Server/Network  (426 files, ~18,650 lines)
+Scope   : Source/ACE.Server/Network  (426 files, 19,020 lines)
           UDP transport, reliability layer, Handlers/, GameMessages/,
           GameAction/, GameEvent/, Structure/, Sequence/, Motion/
 Date    : 2026-07-25
 Companion document: perf-network.txt
 
-VERIFICATION
-  TRACED BUT NOT RE-VERIFIED : all findings below. Spot-check before fixing.
-  (The findings in the "previously reported" list WERE read directly.)
+VERIFICATION (pass of 2026-12-12, master fc77a7caf; line numbers are master's)
+  Every finding's code was read again on master.
+  RUN : N.14 (a rig that calls the real ProcessPacket, on master).
+        F.2 was observed on the real NetworkSession on 2026-11-25;
+        perf-network.txt H.3 has master's figures.
+  BY READING : everything else. Spot-check before fixing.
+  RETRACTED this pass : N.10, now I.10 in Section D.
 
 SECTION 0 - FINDINGS FROM THE INITIAL SWEEP (folded in; all VERIFIED DIRECTLY)
 ================================================================================
@@ -18,13 +22,13 @@ N.0c [MEDIUM] TailSize miscalculated for exact multiples of 448 bytes
      MessageFragment.cs:38
 
          public int TailSize => PacketFragmentHeader.HeaderSize
-                              + (DataLength % PacketFragment.MaxFragmentDataSize);
+                  + (DataLength % PacketFragment.MaxFragmentDataSize);
 
      When a multi-fragment message's DataLength is an exact multiple of
      MaxFragmentDataSize (448), the modulo is 0, so this reports 16 bytes
      instead of the true 464 (16-byte header plus a full 448-byte chunk).
 
-     NetworkSession.SendBundle (NetworkSession.cs:903) uses TailSize to decide
+     NetworkSession.SendBundle (NetworkSession.cs:1004) uses TailSize to decide
      whether the tail fragment fits in the packet's remaining space. With this
      bug it always believes there is room, so it packs a full 464-byte fragment
      into a packet budgeted for 16 bytes, silently exceeding
@@ -36,7 +40,7 @@ N.0c [MEDIUM] TailSize miscalculated for exact multiples of 448 bytes
 
      FIX: when the remainder is 0 and DataLength > 0, the tail is a full
      448-byte chunk, so TailSize is 464. Upstream PR #4506 (open as of
-     2026-11-27) contains this exact change, with a test at 448 and 896 bytes.
+     2026-12-12) contains this exact change, with a test at 448 and 896 bytes.
 
 N.0d [MEDIUM, SECURITY] Anti-speedhack check is fully bypassable by the client
      NetworkSession.cs:717-722
@@ -54,7 +58,7 @@ N.0d [MEDIUM, SECURITY] Anti-speedhack check is fully bypassable by the client
      always send. A modified client reporting clientTime = 0 on every echo
      causes the server to re-arm its baseline every time instead of ever
      measuring drift, permanently bypassing the speedhack-disconnect logic at
-     lines 729-760.
+     lines 729-755.
 
 N.0f [WITHDRAWN] A suspected handshake-window race was later RESOLVED
      The initial sweep flagged the reorder-check-then-mutate sequence in
@@ -89,12 +93,14 @@ N.14 Out-of-order packets are held without a cap between retransmit requests
 
      FAILURE: after one retransmit request, every packet with a far
      sequence that arrives within the next second is kept, with its
-     fragments' data. MEASURED 2026-12-09 on master 067a85e10 with a rig
+     fragments' data. MEASURED 2026-12-12 on master fc77a7caf with a rig
      that calls NetworkSession.ProcessPacket (/home/user/ace-fragcap/rig,
-     mode "packets"): 100,000 such packets were all kept, 150 MB. The
-     rig's packets carry a plain checksum, which ProcessPacket accepts
-     for anything but a retransmit request. #4590, merged since, does not
-     change this path (by reading; the rig was not run again).
+     mode "packets"): 100,000 such packets were all kept, 83.6 MB, and
+     the session was not ended. (150 MB on 067a85e10 on 2026-12-09,
+     before #4591.) The rig's packets carry a plain checksum, which
+     ProcessPacket accepts for anything but a retransmit request. A held
+     packet owns a copy of its data (ClientPacketFragment.Unpack), so
+     the memory is the packets' own.
      The session ends only if the packet that triggers the next request is
      out of range itself. The client receives each request, so it can
      know when the next one is due.
@@ -103,7 +109,7 @@ N.14 Out-of-order packets are held without a cap between retransmit requests
      server accepts.
 
      The cap on held fragments (MaxHeldFragments = 16,384,
-     NetworkSession.cs:53, :645-659) does not cover these packets: it
+     NetworkSession.cs:53, :643-659) does not cover these packets: it
      counts a fragment when ProcessFragment holds it, and a held packet's
      fragments have not been through ProcessFragment.
 
@@ -128,7 +134,8 @@ N.4  Unvalidated character slot index; the null check is dead code
      ArgumentOutOfRangeException. It is swallowed by InboundMessageManager, so
      the client receives no CharacterError and hangs on the delete dialog.
 
-     FIX: `if (characterSlot >= session.Characters.Count) { SendCharacterError(Delete); return; }`
+     FIX: `if (characterSlot >= session.Characters.Count)
+           { SendCharacterError(Delete); return; }`
 
 N.5  SessionState is validated at enqueue time but not at execution time
      Managers/InboundMessageManager.cs:95
@@ -185,8 +192,10 @@ N.8  Contract tracker dereferences a null contract
 
      FAILURE: a character row in CharacterPropertiesContractRegistry with a
      stale contract id - after a DAT downgrade, or an admin insert - throws NRE
-     while building the contract tracker ON LOGIN, and again at serialisation
-     time in Write. The character cannot log in.
+     while building the contract tracker ON LOGIN (Player_Networking.cs:230
+     -> ContractManager.cs:27-34 -> ContractTracker.cs:71, :100), and again
+     at serialisation time in Write. What the login does after the throw
+     was not traced; pass 1 said the character cannot log in.
 
      FIX: `if (Contract == null) return;` in Init, and skip such trackers when
      writing.
@@ -203,21 +212,6 @@ N.9  Self-echo emitted once per squelching member
      is an information disclosure as well as a display bug.
 
      FIX: move the self-echo EnqueueSend outside the loop.
-
-N.10 += on a dictionary indexer guarded by the wrong condition
-     Structure/AppraiseInfo.cs:127, 129
-
-     `PropertiesFloat[PropertyFloat.WeaponMagicDefense] += 1;` is guarded only
-     by the WorldObject property (wo.WeaponMagicDefense.HasValue), not by
-     dictionary membership. Line 133 correctly uses plain assignment, and lines
-     408/420 correctly guard with ContainsKey - so the correct pattern is
-     in-file.
-
-     FAILURE: any object whose WeaponMagicDefense is set but which is filtered
-     out of AssessmentProperties.PropertiesDouble throws KeyNotFoundException,
-     losing the whole appraisal.
-
-     FIX: wrap with `if (PropertiesFloat.ContainsKey(...))`.
 
 N.11 Loop bound uses inequality against a signed client-supplied value
      Structure/CMostlyConsecutiveIntSet.cs:35-49
@@ -277,6 +271,9 @@ I.3  MessageBuffer.AddFragment locks while TryGetMessage does not - but
      ConnectionListener keeps a single outstanding BeginReceiveFrom on one
      shared buffer, so fragment processing is serial per session. No race.
      (This resolves the open question raised in Section 0 (N.0f).)
+     Checked again 2026-12-12: ConnectionListener.cs:79 and :152-155 start
+     the next receive only after the packet is processed, and the second
+     listener takes ConnectResponse packets only (NetworkManager.cs:51-91).
 I.4  SequenceManager.GetSequence key packing `(type << 16) | property` - all
      property enums used are well under 0xFFFF; SetSequence is consistent with
      GetSequence(type, 0).
@@ -295,6 +292,19 @@ I.8  AppraiseInfo.Write field order differs from IdentifyResponseFlags bit
      matches the retail client's documented read order.
 I.9  AcknowledgeSequence trusts a client-supplied ack to purge cachedPackets,
      but a client can only harm its own retransmit cache.
+I.10 (was N.10, retracted 2026-12-12) AppraiseInfo.cs:126-129 does
+     `PropertiesFloat[PropertyFloat.WeaponMagicDefense] += 1;` (and the same
+     for WeaponMissileDefense) guarded by wo.WeaponMagicDefense.HasValue and
+     not by ContainsKey. Pass 1 said a value that is set but filtered out of
+     AssessmentProperties.PropertiesDouble would throw KeyNotFoundException.
+     It cannot be filtered out: both properties carry [AssessmentProperty]
+     (ACE.Entity/Enum/Properties/PropertyFloat.cs:177-180), PropertiesFloat
+     is built from the same biota and ephemeral stores that the property
+     getter reads (AppraiseInfo.cs:355; WorldObject_Properties.cs:57-63,
+     600-630), and nothing removes a key before line 126 (the Clear calls
+     are at 171 and 194, the one Remove at 440). So the key is there
+     whenever HasValue is true. It breaks only if someone takes the
+     attribute off one of the two properties.
 
 
 SECTION E - SUGGESTED PRIORITY
@@ -307,7 +317,7 @@ SECTION E - SUGGESTED PRIORITY
   3. N.5  Re-validate SessionState at execution time - the delete-during-
           enter-world window marks the sender's own character for
           deletion.
-  4. N.4, N.6, N.7, N.10 - the appraisal/character-handler null and bounds
+  4. N.4, N.6, N.7 - the appraisal/character-handler null and bounds
           cluster. All are "one bad object silently kills a client-visible
           response".
   5. N.11, N.9, N.12, N.13 as follow-up.
@@ -325,10 +335,10 @@ SECTION F - FOUND WHILE MEASURING (perf-network.txt Section G, 2026-11-25)
 
 F.1  NetworkSession.Update can run on two threads for one session
      [VERIFIED by reading]
-     NetworkSession.cs:246 says "Sending is single threaded", but:
+     NetworkSession.cs:286 says "Sending is single threaded", but:
          AuthenticationHandler.cs:41 (account name over 50 characters)
          -> NetworkManager.SendLoginRequestReject
-         -> session.Network.Update()             (NetworkManager.cs:195)
+         -> session.Network.Update()             (NetworkManager.cs:198)
      runs on the RECEIVE thread for a session that is already in sessionMap,
      so it can race the world tick's Update for the same session. The window
      is small (a session being rejected at login), but it breaks the stated
@@ -339,7 +349,7 @@ F.1  NetworkSession.Update can run on two threads for one session
 
 F.2  Only one group's bundle is sent per ~6 ms window per session, lowest
      group first   [OBSERVED on the real NetworkSession, 2026-11-25]
-     NetworkSession.cs:223/234/251
+     NetworkSession.cs:263/274/291
      nextSend is per session, but the loop runs over 12 groups. After the
      lowest-index group with data sends, nextSend moves 5 ms ahead, and every
      later group waits for another window.
@@ -350,9 +360,10 @@ F.2  Only one group's bundle is sent per ~6 ms window per session, lowest
          message type uses group 0, so they always go as their own datagram
          and take a whole window ahead of all game data.
        - STARVATION: with one UI message enqueued every 1 ms, a Smartbox
-         message waited 305 ms. Real UI traffic is burstier, so expect movement
-         updates to be delayed one or two windows behind UI traffic, not
-         starved.
+         message waited 305 ms (on master, four runs: 46, 305, 310 and
+         208 ms; perf-network.txt H.3). Real UI traffic is burstier, so
+         expect movement updates to be delayed one or two windows behind
+         UI traffic, not starved.
      perf-network.txt NT.1 deliberately keeps this behaviour; H.3 there lists
      the options. Changing it is a separate decision, and client acceptance of
      the alternatives is not verified.
@@ -381,10 +392,12 @@ F.5  GetServerVersion runs a database query on the world thread for any
      Network/Handlers/GetServerVersionHandler.cs:10-21;
      ServerBuildInfo_Static.cs:17; ACE.Database/WorldDatabase.cs:578-585
 
-         [GameMessage(GameMessageOpcode.GetServerVersion, SessionState.WorldConnected)]
+         [GameMessage(GameMessageOpcode.GetServerVersion,
+                      SessionState.WorldConnected)]
          ...
          var msg = ServerBuildInfo.GetVersionInfo();
-             var databaseVersion = DatabaseManager.World.GetVersion();   // new WorldDbContext + query
+             // a new WorldDbContext and a query:
+             var databaseVersion = DatabaseManager.World.GetVersion();
 
      The handler's own comment says the retail client only forwards @version
      for admin accounts, but the server does not check. Every such message
@@ -397,7 +410,8 @@ F.5  GetServerVersion runs a database query on the world thread for any
 
 F.6  A Console.WriteLine per BookPageData request   [VERIFIED by reading]
      Network/GameAction/Actions/GameActionBookPageData.cs:13
-         Console.WriteLine($"0xAE - BookPageData({bookGuid:X8}, {pageNum}) - unused?");
+         Console.WriteLine(
+             $"0xAE - BookPageData({bookGuid:X8}, {pageNum}) - unused?");
      Unconditional, on the world thread, for a client-supplied message.
      Console output is synchronised and slow, so this is a cheap way to flood
      the console and slow the world thread. FIX: delete the line, or log at

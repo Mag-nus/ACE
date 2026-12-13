@@ -43,6 +43,12 @@ public static class Program
             case "types":
                 TypeBreakdown.Run(pos[0], int.Parse(Opt(args, "mb", "600")));
                 return 0;
+            case "checks":
+                Checks.Run();
+                return 0;
+            case "los":
+                Los.Run();
+                return 0;
             case "walk":
                 Modes.Walk(int.Parse(Opt(args, "n", "100000")), int.Parse(Opt(args, "seed", "1")), Opt(args, "dump"), Opt(args, "compare"));
                 return 0;
@@ -63,7 +69,7 @@ public static class Program
                 return 0;
             default:
                 Console.WriteLine("modes: list | measure <scenario>... [--harmony=pg1|pg1noop] [--reps=9] [--classes] | count <scenario> [--n=4000] | types <scenario> [--mb=600]");
-                Console.WriteLine("       walk [--n=100000] [--seed=1] [--dump=file] [--compare=file] | freq | harmony <pristine|noop-prefix|old|transpiler> [--client] | lbload | smoke");
+                Console.WriteLine("       walk [--n=100000] [--seed=1] [--dump=file] [--compare=file] | freq | harmony <pristine|noop-prefix|old|transpiler> [--client] | lbload | smoke | checks | los");
                 Console.WriteLine("fix variants are separate run directories: out/<variant>/PhysE2E.dll (see make_variants.py, build.sh)");
                 return 1;
         }

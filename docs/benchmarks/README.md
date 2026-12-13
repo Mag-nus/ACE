@@ -100,6 +100,11 @@ dotnet out/pg1/PhysE2E.dll measure a
   `dotnet build PhysE2E.csproj -c Release -p:AceBin=<ACE.Server bin folder>
   -p:UseAsp=true -o out/master`.
 - `walk --dump` and `walk --compare` run the identical-results check.
+- `checks` and `los` are the runs behind `bugs-physics.txt` (2026-12-12): the real
+  methods of M.1, G.2, G.9 and G.13, and the real `IsDirectVisible` for Q.3.
+  `variants/h2clear/source.diff` is H.2's one-line fix against master, and
+  `results/bugs-2026-12-12.txt` has the outputs, with H.2's `measure` and `walk` runs
+  on master and on that fix.
 - Count calls with `DOTNET_JitNoInline=1`. A Harmony prefix is bypassed wherever
   the JIT inlined its target.
 - Set `ACE_SRC` to use a source tree other than `../../../Source`.
