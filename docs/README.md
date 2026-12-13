@@ -55,7 +55,9 @@ those two sections against the source and re-measured them on the real classes:
   physics updates run end to end (R.4, run again on master on 2026-12-12).
 - `perf-network.txt` Section H: Section G re-measured on the real session classes
   (H.A, H.B), the Linux send-cost finding (H.1), and the inbound action path on
-  the world thread (H.I, findings IN.*).
+  the world thread (H.I, findings IN.*). Sections G and H were run again on master
+  on 2026-12-12; the report's header says what the load tests show, and Section L
+  what their heap dumps hold.
 
 Where the review disagrees with the first pass, the finding carries a
 `[Pass 7 ...]` or `[Review ...]` pointer, and R.C / H.B list the corrections. R.E and
@@ -261,7 +263,9 @@ ordering.
 - **`perf-network.txt` P.8** — `cachedPackets` retains every sent packet for 120
   seconds: roughly 1 MB per session, so ~200 MB at 200 players, all promoted to Gen2 —
   when the NAK window (`MaxNumNakSeqIds`) is only 115 packets. Cap by count, not just
-  by age.
+  by age. *(That is a client that never acknowledges. In the load tests' heap dumps a
+  session holds 17-32 cached packets, 5-19 MB in all at 500 and at 1,000 clients:
+  `perf-network.txt` L.2.)*
 
 ### Tier 2 — Promotion. Allocations that live long enough to be copied.
 

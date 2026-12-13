@@ -1,0 +1,91 @@
+[env] .NET 10.0.15, 8 cpus, ServerGC=True, latency=Interactive, log=none, listeners 127.0.0.1:34380 / 127.0.0.1:34381, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=False
+[env] Timers.PortalYearTicks=311239687  (ushort)=9223
+
+=== (b) FLUSH on the REAL NetworkSession: EnqueueSend + Update() (real SendBundle/FlushPackets/SendPacketRaw/Socket.SendTo), n=20000 per run, 7 runs, client not draining (kernel drops) ===
+    'real total' = EnqueueSend + every Update() call needed to put the scenario on the wire. 'sendto' = the same datagrams sent by a bare
+    Socket.SendTo(byte[],int,SocketFlags,EndPoint) on the same listener socket to the same client, interleaved 1:1 with the real flushes.
+    'COPY' = docs LegacySession (verbatim copy, NullSink) fed the SAME message objects in the same run, measured the docs way (new bundle + Fill + SendBundle + FlushPackets).
+
+--- 1 x 60 B message   [1 Update() call(s) -> 1 datagram(s): 96 B EF 1 frag]   docs NT.3:  858 B / 245 ns
+    REAL EnqueueSend(msgs[])                      41.0 ns (med      46.5)       56.0 B
+    REAL Update() x1 (incl. sendto)             4237.6 ns (med    4396.7)      848.0 B
+    REAL total per scenario (incl. sendto)      4278.6 ns (med    4438.7)      904.0 B
+    bare sendto x1 (in situ)                    3532.1 ns (med    3563.6)       40.0 B
+    REAL total MINUS sendto                      653.0 ns (med     847.7)      864.0 B
+    COPY docs LegacySession + REAL sendto       3861.6 ns (med    4088.8)      896.0 B     (one bundle => same datagrams)
+    REAL-only loop, thread CPU per scenario:        user     658 ns + kernel    3603 ns   (wall    4356 ns)
+    COPY+REAL-sendto-only loop, thread CPU:         user     366 ns + kernel    3566 ns   (wall    4019 ns)
+    bare-sendto-only loop, thread CPU:              user     154 ns + kernel    3667 ns   (wall    3834 ns)
+    COPY docs LegacySession, NullSink (docs)     211.8 ns (med     232.5)      856.0 B
+    => bytes REAL-minus-sendto / COPY = 1.01   ns REAL-minus-sendto / COPY = 3.08   ns REAL total / COPY = 20.2
+
+--- 6 small (60,44,80,52,72,40)   [1 Update() call(s) -> 1 datagram(s): 464 B EF 6 frag]   docs NT.3: 2146 B / 490 ns
+    REAL EnqueueSend(msgs[])                     125.1 ns (med     127.4)      144.0 B
+    REAL Update() x1 (incl. sendto)             4792.8 ns (med    4873.3)     2048.0 B
+    REAL total per scenario (incl. sendto)      4917.8 ns (med    5003.9)     2192.0 B
+    bare sendto x1 (in situ)                    3444.2 ns (med    3475.9)       40.0 B
+    REAL total MINUS sendto                     1473.6 ns (med    1539.5)     2152.0 B
+    COPY docs LegacySession + REAL sendto       4728.0 ns (med    4767.2)     2184.0 B     (one bundle => same datagrams)
+    REAL-only loop, thread CPU per scenario:        user    1019 ns + kernel    3745 ns   (wall    4959 ns)
+    COPY+REAL-sendto-only loop, thread CPU:         user     799 ns + kernel    3591 ns   (wall    4589 ns)
+    bare-sendto-only loop, thread CPU:              user     250 ns + kernel    3530 ns   (wall    3780 ns)
+    COPY docs LegacySession, NullSink (docs)     622.9 ns (med     667.7)     2144.0 B
+    => bytes REAL-minus-sendto / COPY = 1.00   ns REAL-minus-sendto / COPY = 2.37   ns REAL total / COPY = 7.9
+
+--- ack + echo only   [1 Update() call(s) -> 1 datagram(s): 32 B EAe]   docs NT.3:  482 B / 123 ns
+    REAL EnqueueSend(msgs[])                      17.2 ns (med      17.3)        0.0 B
+    REAL Update() x1 (incl. sendto)             4278.2 ns (med    4342.0)      528.0 B
+    REAL total per scenario (incl. sendto)      4295.4 ns (med    4359.2)      528.0 B
+    bare sendto x1 (in situ)                    3548.6 ns (med    3664.2)       40.0 B
+    REAL total MINUS sendto                      641.5 ns (med     746.7)      488.0 B
+    COPY docs LegacySession + REAL sendto       3767.5 ns (med    3927.8)      520.0 B     (one bundle => same datagrams)
+    REAL-only loop, thread CPU per scenario:        user     558 ns + kernel    3586 ns   (wall    4190 ns)
+    COPY+REAL-sendto-only loop, thread CPU:         user     391 ns + kernel    3504 ns   (wall    3938 ns)
+    bare-sendto-only loop, thread CPU:              user     184 ns + kernel    3665 ns   (wall    3865 ns)
+    COPY docs LegacySession, NullSink (docs)     144.8 ns (med     156.3)      480.0 B
+    => bytes REAL-minus-sendto / COPY = 1.02   ns REAL-minus-sendto / COPY = 4.43   ns REAL total / COPY = 29.7
+
+--- ack + echo + 3 small (60,48,64)   [2 Update() call(s) -> 2 datagram(s): 32 B EAe | 240 B EF 3 frag]   docs NT.3: 1386 B / 302 ns
+    REAL EnqueueSend(msgs[])                      65.9 ns (med      68.1)       56.0 B
+    REAL Update() x2 (incl. sendto)             8937.3 ns (med    9178.0)     1744.0 B
+    REAL total per scenario (incl. sendto)      9005.4 ns (med    9246.9)     1800.0 B
+    bare sendto x2 (in situ)                    7008.7 ns (med    7247.0)       80.0 B
+    REAL total MINUS sendto                     1636.6 ns (med    1996.6)     1720.0 B
+    COPY docs LegacySession + REAL sendto       4351.6 ns (med    4437.5)     1424.0 B     (one bundle => 1 datagram where the real code sends 2)
+    REAL-only loop, thread CPU per scenario:        user    1422 ns + kernel    7159 ns   (wall    8758 ns)
+    COPY+REAL-sendto-only loop, thread CPU:         user     606 ns + kernel    3646 ns   (wall    4375 ns)
+    bare-sendto-only loop, thread CPU:              user     256 ns + kernel    7305 ns   (wall    7572 ns)
+    COPY docs LegacySession, NullSink (docs)     406.1 ns (med     417.2)     1384.0 B
+    => bytes REAL-minus-sendto / COPY = 1.24   ns REAL-minus-sendto / COPY = 4.03   ns REAL total / COPY = 22.2
+
+--- 1500 B + 3 small (60,92,40)   [1 Update() call(s) -> 4 datagram(s): 484 B EF 1 frag | 484 B EF 1 frag | 484 B EF 1 frag | 432 B EF 4 frag]   docs NT.3: 3938 B / 809 ns
+    REAL EnqueueSend(msgs[])                      84.2 ns (med     100.2)       56.0 B
+    REAL Update() x1 (incl. sendto)            16516.4 ns (med   16767.4)     4048.0 B
+    REAL total per scenario (incl. sendto)     16616.6 ns (med   16852.4)     4104.0 B
+    bare sendto x4 (in situ)                   14241.3 ns (med   14396.9)      160.0 B
+    REAL total MINUS sendto                     2339.7 ns (med    2455.5)     3944.0 B
+    COPY docs LegacySession + REAL sendto      16112.9 ns (med   16428.7)     4096.0 B     (one bundle => same datagrams)
+    REAL-only loop, thread CPU per scenario:        user    1918 ns + kernel   14291 ns   (wall   16558 ns)
+    COPY+REAL-sendto-only loop, thread CPU:         user    1792 ns + kernel   14785 ns   (wall   16936 ns)
+    bare-sendto-only loop, thread CPU:              user     861 ns + kernel   14462 ns   (wall   15342 ns)
+    COPY docs LegacySession, NullSink (docs)     962.2 ns (med    1006.3)     3936.0 B
+    => bytes REAL-minus-sendto / COPY = 1.00   ns REAL-minus-sendto / COPY = 2.43   ns REAL total / COPY = 17.3
+
+--- pure ack only (2 s timer)   [1 Update() call(s) -> 1 datagram(s): 24 B A]   docs NT.3: (not in docs)
+    REAL EnqueueSend(msgs[])                      17.1 ns (med      18.2)        0.0 B
+    REAL Update() x1 (incl. sendto)             4170.2 ns (med    4199.8)      488.0 B
+    REAL total per scenario (incl. sendto)      4190.8 ns (med    4216.9)      488.0 B
+    bare sendto x1 (in situ)                    3556.5 ns (med    3566.3)       40.0 B
+    REAL total MINUS sendto                      634.3 ns (med     641.9)      448.0 B
+    COPY docs LegacySession + REAL sendto       3774.0 ns (med    3811.4)      480.0 B     (one bundle => same datagrams)
+    REAL-only loop, thread CPU per scenario:        user     485 ns + kernel    3507 ns   (wall    4036 ns)
+    COPY+REAL-sendto-only loop, thread CPU:         user     261 ns + kernel    3578 ns   (wall    3880 ns)
+    bare-sendto-only loop, thread CPU:              user     235 ns + kernel    3550 ns   (wall    3787 ns)
+    COPY docs LegacySession, NullSink (docs)     110.5 ns (med     115.6)      440.0 B
+    => bytes REAL-minus-sendto / COPY = 1.02   ns REAL-minus-sendto / COPY = 5.74   ns REAL total / COPY = 37.9
+
+=== sendto reference on the real S2C listener socket (Socket.SendTo(byte[],int,SocketFlags,EndPoint), the overload NetworkSession uses) ===
+    24 B datagram   client not reading (dropped)    3747.0 ns (med    3755.6)       40.0 B     client drained    3677.0 ns (med    3733.8)       40.0 B
+    96 B datagram   client not reading (dropped)    3747.9 ns (med    3763.3)       40.0 B     client drained    3644.9 ns (med    3660.8)       40.0 B
+   464 B datagram   client not reading (dropped)    3758.8 ns (med    3873.1)       40.0 B     client drained    3644.1 ns (med    3669.0)       40.0 B

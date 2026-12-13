@@ -1,0 +1,11 @@
+[env] .NET 10.0.15, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:20778 / 127.0.0.1:20779, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311239792  (ushort)=9327
+
+=== (e2) INBOUND END TO END through the REAL ConnectionListener receive loop (real UDP datagrams to the real C2S port), n=100000 per run ===
+    receive-side bytes = GC.GetTotalAllocatedBytes(all threads) minus the sender thread's own; receive-side CPU = process CPU minus the sender thread's CPU.
+    The sender keeps at most 32 datagrams in flight (the real path needs them in order) and drains InboundMessageQueue as the world thread would.
+datagram                                  size |  recv-side B/dgram  recv-side CPU us/dgram  wall us/dgram |  sender B/dgram  sender CPU us/dgram
+ack-only, encrypted                         24 |             1021.5                   14.23           4.42 |            40.0                 4.31
+one action fragment (64 B)                 100 |              763.0                   12.64           4.42 |            40.0                 4.18
+ack + action                               104 |             1534.7                   12.98           4.45 |            40.0                 4.30

@@ -1,0 +1,55 @@
+.NET 10.0.15, 8 cpus, ServerGC=False
+
+=== Hash32 (ACE.Common) vs vectorised; per call ===
+Hash32.Calculate(Span,len) len=16                                             1.6 ns/op (mean      1.6)       0.0 B/op
+Hash32.Calculate(byte[],off,len) len=16                                       1.6 ns/op (mean      1.6)       0.0 B/op
+Hash32Fast (MemoryMarshal.Cast + Vector128) len=16                            1.0 ns/op (mean      1.0)       0.0 B/op
+Hash32.Calculate(Span,len) len=20                                             1.9 ns/op (mean      2.0)       0.0 B/op
+Hash32.Calculate(byte[],off,len) len=20                                       1.9 ns/op (mean      1.9)       0.0 B/op
+Hash32Fast (MemoryMarshal.Cast + Vector128) len=20                            1.1 ns/op (mean      1.1)       0.0 B/op
+Hash32.Calculate(Span,len) len=68                                             5.2 ns/op (mean      5.3)       0.0 B/op
+Hash32.Calculate(byte[],off,len) len=68                                       4.8 ns/op (mean      5.0)       0.0 B/op
+Hash32Fast (MemoryMarshal.Cast + Vector128) len=68                            3.6 ns/op (mean      4.0)       0.0 B/op
+Hash32.Calculate(Span,len) len=200                                           14.1 ns/op (mean     14.3)       0.0 B/op
+Hash32.Calculate(byte[],off,len) len=200                                     13.6 ns/op (mean     14.3)       0.0 B/op
+Hash32Fast (MemoryMarshal.Cast + Vector128) len=200                           5.3 ns/op (mean      5.4)       0.0 B/op
+Hash32.Calculate(Span,len) len=448                                           31.0 ns/op (mean     31.1)       0.0 B/op
+Hash32.Calculate(byte[],off,len) len=448                                     34.4 ns/op (mean     35.3)       0.0 B/op
+Hash32Fast (MemoryMarshal.Cast + Vector128) len=448                          11.0 ns/op (mean     11.0)       0.0 B/op
+PacketHeader.CalculateHash32 (stackalloc+Pack+Hash32)                         4.3 ns/op (mean     10.3)       0.0 B/op
+
+=== Logging guard cost: packetLog.IsEnabled(Debug) through Serilog as the server plugs it in, Packets=Information ===
+packetLog.IsEnabled(LogLevel.Debug) [false]                                   6.3 ns/op (mean      6.4)       0.0 B/op
+log.LogDebug("..{EndPoint}..{Id}", ep, (ushort)id) unguarded, Default=Verbose so ENABLED      203.3 ns/op (mean    548.7)     528.0 B/op
+
+=== Inbound dispatch: InboundMessageManager.HandleClientMessage closure vs one action object ===
+legacy: display class + Action + ActionEventDelegate                         80.4 ns/op (mean    111.4)     160.8 B/op
+proposed: sealed InboundMessageAction                                        31.0 ns/op (mean     37.2)      64.8 B/op
+
+=== EnqueueSend(params GameMessage[]) per call site / per broadcast recipient ===
+EnqueueSend(msg) -> params GameMessage[] (today)                              3.4 ns/op (mean      3.5)      32.0 B/op
+EnqueueSend(msg) -> params ReadOnlySpan<GameMessage> (C# 13)                  0.2 ns/op (mean      0.2)       0.0 B/op
+EnqueueSend(msg) -> single-message overload                                   0.2 ns/op (mean      0.2)       0.0 B/op
+
+=== NetworkBundle swap: new bundle per flush vs reuse (bundle with 3 messages) ===
+new LNetworkBundle + 3 Enqueue (today: currentBundles[i] = new NetworkBundle())       22.6 ns/op (mean     31.3)     136.0 B/op
+reused bundle: Reset + 3 Enqueue                                             14.1 ns/op (mean     14.1)       0.0 B/op
+
+=== Retransmit cache: per-ACK cost with K cached packets (ack removes 4, 4 added per ack) ===
+K=  40 legacy: cachedPackets.Keys.Where(x<seq) + TryRemove, + 4 TryAdd      539.2 ns/op (mean    550.2)     472.0 B/op
+K=  40 P.0d fix: foreach (kv in cachedPackets) TryRemove, + 4 TryAdd        458.3 ns/op (mean    524.7)     224.0 B/op
+K=  40 seq-walk: for (s=lowest; s<seq; s++) TryRemove(s), + 4 TryAdd        240.6 ns/op (mean    241.7)     160.0 B/op
+K=  40 RetransmitRing (lock, array indexed by seq), + 4 Add                  47.3 ns/op (mean     47.9)       0.0 B/op
+K= 400 legacy: cachedPackets.Keys.Where(x<seq) + TryRemove, + 4 TryAdd     2249.6 ns/op (mean   2289.8)    1912.0 B/op
+K= 400 P.0d fix: foreach (kv in cachedPackets) TryRemove, + 4 TryAdd       1836.5 ns/op (mean   1860.6)     224.0 B/op
+K= 400 seq-walk: for (s=lowest; s<seq; s++) TryRemove(s), + 4 TryAdd         94.4 ns/op (mean     95.2)     160.0 B/op
+K= 400 RetransmitRing (lock, array indexed by seq), + 4 Add                  46.3 ns/op (mean     47.6)       0.0 B/op
+K=2400 legacy: cachedPackets.Keys.Where(x<seq) + TryRemove, + 4 TryAdd     8592.4 ns/op (mean   8721.3)    9912.0 B/op
+K=2400 P.0d fix: foreach (kv in cachedPackets) TryRemove, + 4 TryAdd       8579.4 ns/op (mean   8696.4)     224.0 B/op
+K=2400 seq-walk: for (s=lowest; s<seq; s++) TryRemove(s), + 4 TryAdd         93.8 ns/op (mean     95.4)     160.0 B/op
+K=2400 RetransmitRing (lock, array indexed by seq), + 4 Add                  44.7 ns/op (mean     46.2)       0.0 B/op
+
+=== NetworkStatistics: global Interlocked.Increment from parallel tick workers (false/true sharing) ===
+S2C_Packets_Aggregate_Increment, 1 threads x n/threads                        3.5 ns/op (mean      3.5)       0.0 B/op
+S2C_Packets_Aggregate_Increment, 2 threads x n/threads                        4.7 ns/op (mean      4.9)       0.0 B/op
+S2C_Packets_Aggregate_Increment, 4 threads x n/threads                        5.1 ns/op (mean      5.1)       0.0 B/op

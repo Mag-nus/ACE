@@ -1,0 +1,19 @@
+payload sizes (fragment body incl. F7B1 header): MoveToState=68 B, AutonomousPosition=56 B, IdentifyObject=16 B, QueryHealth=16 B, Ping=12 B
+
+=== G. reference units (same run) ===
+  new ClientMessage(byte[]) only                                                120 B        12 ns 
+  new GameMessageUpdatePosition(player)   [reference unit]                      464 B       138 ns 
+
+=== H. parse only ===
+  AutonomousPosition parse (ClientMessage + hdr + Position + 4 u16 + byte)      208 B        46 ns 
+  MoveToState parse (ClientMessage + hdr + new MoveToState)                     384 B        61 ns 
+
+=== I. ClientMessage + real dispatch + real handler on a real Player (2 other players known and in range) ===
+  PingRequest                                                                   664 B       105 ns 
+  AutonomousPosition                                                            240 B        97 ns 
+  MoveToState (run forward)                                                    1272 B       852 ns 
+  MoveToState (stop, hold key = Run)                                           1280 B       760 ns 
+  QueryHealth (monster)                                                         840 B       312 ns 
+  QueryItemMana (equipped item)                                                1480 B       753 ns 
+  QueryItemMana (item in main pack)                                             696 B       187 ns 
+  IdentifyObject (monster, same target)                                        4800 B      2862 ns 

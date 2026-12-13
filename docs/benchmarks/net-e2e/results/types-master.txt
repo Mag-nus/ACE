@@ -1,0 +1,62 @@
+[env] .NET 10.0.15, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:29212 / 127.0.0.1:29213, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311239840  (ushort)=9375
+[types] sampler=sampled: keywords 0x80000000001 at Verbose (AllocationSampled; with this keyword on, .NET 10 does not emit GCAllocationTick)
+
+=== (3) ALLOCATION BREAKDOWN BY TYPE on the real path (runtime allocation events, measuring thread only) ===
+
+--- flush '6 small messages' (EnqueueSend(msgs[]) + real Update()), 1,200,000 flushes
+    exact: 2,630,400,528 B over 1,200,000 flush = 2192.0 B/flush   (events: 25786 total, 25514 on the measuring thread 17629; other threads: 17663x272)
+    GCAllocationTick (share by AllocationAmount64): no events
+    AllocationSampled (random per-byte sampling, share by sample count): 25514 events
+        share    B/flush  obj size  type
+        24.7%      541.9    40-104  System.Byte[]
+        13.0%      285.7     56-88  ACE.Server.Network.MessageFragment[]
+        10.9%      239.4        40  ACE.Server.Network.MessageFragment
+         9.1%      198.5        32  ACE.Server.Network.PacketFragmentHeader
+         8.8%      193.6        32  ACE.Server.Network.ServerPacketFragment
+         6.8%      149.9     56-88  ACE.Server.Network.PacketFragment[]
+         6.5%      142.1     56-88  ACE.Server.Network.GameMessages.GameMessage[]
+         2.8%       61.2        64  ACE.Server.Network.ServerPacket
+         2.8%       60.8        32  System.Collections.Generic.List`1[ACE.Server.Network.MessageFragment]
+         2.8%       60.6        64  System.Predicate`1[ACE.Server.Network.MessageFragment]
+         2.2%       47.9        48  ACE.Server.Network.NetworkBundle
+         1.9%       41.2        40  System.Collections.Generic.Queue`1[ACE.Server.Network.GameMessages.GameMessage]
+         1.8%       38.9        40  ACE.Server.Network.PacketHeader
+         1.8%       38.7        40  Node[System.UInt32,ACE.Server.Network.ServerPacket]
+         1.5%       33.2        32  System.Collections.Generic.List`1[ACE.Server.Network.PacketFragment]
+         1.4%       31.2        32  ACE.Server.Network.ServerPacket[]
+         1.2%       27.1        24  <>c__DisplayClass78_0
+
+--- inbound 'one action fragment' (64 B GameAction): new ClientPacket + Unpack + NetworkManager.ProcessPacket + ReleaseBuffer, plus InboundMessageQueue.RunActions every 16; 2,000,000 datagrams
+    exact: 1,552,000,000 B over 2,000,000 dgram = 776.0 B/dgram   (events: 15410 total, 15239 on the measuring thread 17629; other threads: 17663x171)
+    GCAllocationTick (share by AllocationAmount64): no events
+    AllocationSampled (random per-byte sampling, share by sample count): 15239 events
+        share    B/dgram  obj size  type
+        11.6%       89.8        88  System.Byte[]
+        11.2%       86.6        88  ACE.Server.Network.ClientPacket
+         9.0%       69.9        72  ACE.Server.Network.PacketHeaderOptional
+         8.7%       67.9        64  System.IO.MemoryStream
+         8.1%       62.6        64  System.Action
+         7.6%       59.1        56  System.IO.BinaryReader
+         6.8%       53.1        56  ACE.Server.Network.PacketFragment[]
+         6.1%       47.2        48  <>c__DisplayClass10_0
+         5.6%       43.2        40  ACE.Server.Network.ClientMessage
+         5.4%       41.7        40  ACE.Server.Network.PacketHeader
+         4.0%       31.4        32  ACE.Server.Entity.Actions.ActionEventDelegate
+         4.0%       31.3        32  <>c__DisplayClass7_0
+         4.0%       30.8        32  ACE.Server.Network.PacketFragmentHeader
+         4.0%       30.7        32  System.Collections.Generic.List`1[ACE.Server.Network.PacketFragment]
+         4.0%       30.7        32  ACE.Server.Network.ClientPacketFragment
+
+    closure legend (reflection over ACE.Server):
+      NetworkSession+<>c__DisplayClass51_0: fields UInt16 currentTime
+      NetworkSession+<>c__DisplayClass54_0: fields MemoryStream msReqData
+      NetworkSession+<>c__DisplayClass73_0: fields UInt32 sequence
+      NetworkSession+<>c__DisplayClass78_0: fields List`1 removeList
+      InboundMessageManager+<>c__DisplayClass10_0: fields MessageHandlerInfo messageHandlerInfo, Session session, ClientMessage message, GameMessageOpcode opcode
+      NetworkManager+<>c__DisplayClass14_0: fields IPEndPoint endPoint
+      NetworkManager+<>c__DisplayClass15_0: fields UInt32 accountId
+      NetworkManager+<>c__DisplayClass16_0: fields String account
+      NetworkManager+<>c__DisplayClass7_0: fields IPEndPoint endPoint, PacketInboundConnectResponse connectResponse
+    runtime events seen by the listener (all threads, whole run): GCJoin_V2 x53800, AllocationSampled x50819, GCMarkWithType x10707, GCDynamicEvent x2807, FinalizeObject x1661, GCPerHeapHistory_V3 x1556, GCCreateSegment_V1 x1486, GCFreeSegment_V1 x1473, GCSuspendEEEnd_V1 x851, GCRestartEEBegin_V1 x851, GCRestartEEEnd_V1 x851, GCSuspendEEBegin_V1 x851, GCHeapStats_V2 x847, GCStart_V2 x847, GCEnd_V1 x847, GCGlobalHeapHistory_V4 x847, GCTriggered x839, PinObjectAtGCTime x838, GCFinalizersBegin_V1 x123, GCFinalizersEnd_V1 x123, GCFitBucketInfo x62, GCCreateConcurrentThread_V1 x5, IncreaseMemoryPressure x4

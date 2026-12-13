@@ -233,10 +233,10 @@ call sites; they are different paths and both reports are accurate.
   creation path (perf-network.txt P.1), not the broadcast path.
 
   STILL WORTH FIXING on the broadcast path: each EnqueueBroadcast allocates a
-  `params GameMessage[]` and a fresh List<Player> via
-  `KnownPlayers.Values.Select().OfType<Player>().ToList()` under a lock
-  (ObjectMaint.cs:717-728), called for every moving monster at ~5Hz and every
-  player position broadcast. EnqueueBroadcast(excludePlayers, ...) at line 1457
+  `params GameMessage[]` and a fresh List<Player>, filled from a snapshot
+  of the known players (ObjectMaint.cs:869; no lock and no LINQ since
+  #4573), called for every moving monster at ~5Hz and every player
+  position broadcast. EnqueueBroadcast(excludePlayers, ...) at line 1458
   adds an .Except() that builds a HashSet per call.
   FIX: a cached or pooled known-player list invalidated on visibility change,
   plus non-params overloads for 1-2 messages. (Same finding as

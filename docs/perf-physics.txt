@@ -2194,9 +2194,10 @@ S.1  [HIGH at scale] On a populated surface the landblock groups merge, and
      6,050-6,378 landblocks (base), 42.8 ms at 6,944 (base), 59.8 ms at
      7,492 and 71,600 creatures (q5pa), with the host's speed checked
      steady. In the profiles the growth is in crowding costs: the
-     shadow-list removal (P.4), monsters' visible-target scans
-     (perf-worldobjects.txt P.6) and the contended sequence lock
-     (perf-network.txt NM.4). Detail in loadtest-plan.txt D.14.
+     shadow-list removal (P.4) and monsters' visible-target scans
+     (perf-worldobjects.txt P.6). The samples under the sequence lock
+     grew too, but they are not a wait (perf-network.txt NM.4). Detail
+     in loadtest-plan.txt D.14.
      LOAD-TESTED (loadtest-plan.txt C.5, runs 31-34, ABBA, surface load, no
      players): tick landblocks in 4 x 4 colour phases, so that same-colour
      landblocks are at least 4 apart, and run each phase in parallel. Each
@@ -2208,8 +2209,9 @@ S.1  [HIGH at scale] On a populated surface the landblock groups merge, and
      parallel depends on how the groups form: the pool threads held 16%
      and 38% of the landblock-tick samples in the two off runs, 51% in
      both on runs. Still over the 16.7 ms budget; the parallel part now
-     waits on the sequence lock (perf-network.txt NM.4) and on
-     ObjectMaint's static lock (F.1). On the dungeon load the same build
+     waits on ObjectMaint's static lock (F.1). Its samples under the
+     sequence lock are not a wait (perf-network.txt NM.4). On the
+     dungeon load the same build
      was slower than base, 8.0 against 6.1 ms on a quiet VM (run 46), the
      world thread waiting for the parallel tick in 13.8% of samples
      against 3.3%: base hands out its groups heaviest first, the phases

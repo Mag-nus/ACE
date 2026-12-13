@@ -1,0 +1,10 @@
+GetKnownPlayersValuesAsPlayer replica, 1 known players             alloc=     64 B     114.1 ns
+GetKnownPlayersValuesAsPlayer replica, 10 known players            alloc=    136 B      59.4 ns
+GetKnownPlayersValuesAsPlayer replica, 50 known players            alloc=    456 B     273.4 ns
+GetKnownPlayersValuesAsPlayer replica, 150 known players           alloc=   1256 B     783.3 ns
+EnqueueSend(params GameMessage[]) with 1 msg  [current, per call]  alloc=     32 B      43.0 ns
+EnqueueSend(params GameMessage[]) with 2 msgs [current, per call]  alloc=     40 B      47.0 ns
+EnqueueSend(GameMessage) single overload                           alloc=      0 B      11.1 ns
+EnqueueSend(params ReadOnlySpan<GameMessage>) with 2 msgs          alloc=      0 B      54.3 ns
+SequenceManager.GetSequence(ObjectPosition)  [lock + Dictionary]   alloc=      0 B      49.1 ns
+array-slot lookup with lock-free lazy create (prototype)           alloc=      0 B       1.9 ns

@@ -1,0 +1,22 @@
+.NET 10.0.15, 8 cpus, ServerGC=False
+
+=== SENDER cost (64 distinct destination endpoints, from ONE server socket) - per datagram ===
+SendTo(byte[], size, flags, EndPoint) - current NetworkSession.SendPacketRaw     2516.1 ns/op (mean   2559.8)      40.0 B/op
+SendTo(byte[], size, flags, EndPoint) same endpoint every time             2494.9 ns/op (mean   2503.8)      40.0 B/op
+SendTo(ReadOnlySpan, flags, SocketAddress cached per session)              2509.9 ns/op (mean   2524.2)       0.0 B/op
+
+=== RECEIVER cost per datagram (allocations: all threads, receiver+sender; sender is zero-alloc) ===
+sender alone: 0.0 B/datagram
+R1 APM BeginReceiveFrom/EndReceiveFrom (current)                         recv  200000/200000    526.8 B/dgram    19025 ns CPU/dgram (process, incl. sender)  wall   4438 ns
+R2 await ReceiveFromAsync(Memory, flags, SocketAddress) loop             recv  200001/200000      0.0 B/dgram    13524 ns CPU/dgram (process, incl. sender)  wall   3975 ns
+R3 dedicated thread, blocking ReceiveFrom(Span, flags, SocketAddress)    recv  200000/200000      0.0 B/dgram     4454 ns CPU/dgram (process, incl. sender)  wall   3317 ns
+R4 R2 + materialise IPEndPoint per datagram (design doc 5b option 1)     recv  200000/200000     72.0 B/dgram    12445 ns CPU/dgram (process, incl. sender)  wall   3779 ns
+R1 APM BeginReceiveFrom/EndReceiveFrom (current)                         recv  200000/200000    526.3 B/dgram    15137 ns CPU/dgram (process, incl. sender)  wall   3772 ns
+R2 await ReceiveFromAsync(Memory, flags, SocketAddress) loop             recv  200029/200000      0.0 B/dgram    12084 ns CPU/dgram (process, incl. sender)  wall   3702 ns
+R3 dedicated thread, blocking ReceiveFrom(Span, flags, SocketAddress)    recv  200009/200000      0.0 B/dgram     4315 ns CPU/dgram (process, incl. sender)  wall   3218 ns
+R4 R2 + materialise IPEndPoint per datagram (design doc 5b option 1)     recv  200012/200000     72.0 B/dgram    13472 ns CPU/dgram (process, incl. sender)  wall   3850 ns
+
+=== Endpoint validation: per-datagram cost of the check NetworkManager.ProcessPacket does ===
+IPEndPoint.Equals(IPEndPoint)                                                 0.6 ns/op (mean      0.6)       0.0 B/op
+SocketAddress.Equals(SocketAddress)                                           2.0 ns/op (mean      2.0)       0.0 B/op
+SocketAddress.Buffer.Span.SequenceEqual                                       2.1 ns/op (mean      2.1)       0.0 B/op

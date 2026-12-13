@@ -1,0 +1,28 @@
+.NET 10.0.15, 8 cpus, ServerGC=False
+parity OK: 1 x 60B msg                              1.3 datagrams/flush, sizes 96,96,96,96
+parity OK: 6 x 40-80B msgs                          1.3 datagrams/flush, sizes 464,464,464,464
+parity OK: ack+echo only, no msgs                   1.3 datagrams/flush, sizes 32,32,32,32
+parity OK: ack+echo + 3 small msgs                  1.3 datagrams/flush, sizes 252,252,252,252
+parity OK: 1500B CreateObject + 3 small (UI)        4.3 datagrams/flush, sizes 484,484,484,430
+parity OK: exact 896B (N.0c boundary) + 1 small     3.3 datagrams/flush, sizes 484,484,76,484
+
+=== OUTBOUND per flush: SendBundle + FlushPackets + serialise (socket replaced by sink), cache trimmed every 32 pkts ===
+1 x 60B msg                          LEGACY (new NetworkBundle per flush)      244.7 ns/op (mean    359.1)     858.0 B/op
+1 x 60B msg                          DIRECT (+ reused bundle)                76.0 ns/op (mean    143.4)     210.0 B/op
+6 x 40-80B msgs                      LEGACY (new NetworkBundle per flush)      482.9 ns/op (mean    487.4)    2146.0 B/op
+6 x 40-80B msgs                      DIRECT (+ reused bundle)               187.2 ns/op (mean    188.5)     578.0 B/op
+ack+echo only, no msgs               LEGACY (new NetworkBundle per flush)      122.4 ns/op (mean    124.4)     482.0 B/op
+ack+echo only, no msgs               DIRECT (+ reused bundle)                56.0 ns/op (mean     56.4)     146.0 B/op
+ack+echo + 3 small msgs              LEGACY (new NetworkBundle per flush)      299.3 ns/op (mean    302.6)    1386.0 B/op
+ack+echo + 3 small msgs              DIRECT (+ reused bundle)               123.7 ns/op (mean    124.2)     370.0 B/op
+1500B CreateObject + 3 small (UI)    LEGACY (new NetworkBundle per flush)      790.1 ns/op (mean    799.2)    3938.0 B/op
+1500B CreateObject + 3 small (UI)    DIRECT (+ reused bundle)               489.0 ns/op (mean    492.6)    2346.0 B/op
+exact 896B (N.0c boundary) + 1 small LEGACY (new NetworkBundle per flush)      499.2 ns/op (mean    502.3)    2650.0 B/op
+exact 896B (N.0c boundary) + 1 small DIRECT (+ reused bundle)               303.4 ns/op (mean    306.0)    1394.0 B/op
+
+=== Retained bytes per cached packet (what cachedPackets keeps alive) ===
+1 x 60B msg                              legacy    413 B/cached pkt   direct    235 B/cached pkt
+6 x 40-80B msgs                          legacy   1179 B/cached pkt   direct    603 B/cached pkt
+ack+echo only, no msgs                   legacy    363 B/cached pkt   direct    171 B/cached pkt
+ack+echo + 3 small msgs                  legacy    859 B/cached pkt   direct    395 B/cached pkt
+1500B CreateObject + 3 small (UI)        legacy    825 B/cached pkt   direct    599 B/cached pkt

@@ -167,8 +167,9 @@ D.5  Pluralize, Shuffle and Product are each called from one or two non-hot
 D.6  RollingAmountOverHitsTracker.LargestAmount iterates the full ring buffer,
      but is admin-command only.
 D.7  BinaryReaderExtensions is login-path only; TimeSpanExtensions is
-     chat-formatting only. (BinaryReaderExtensions does have CORRECTNESS bugs -
-     see bugs-common.txt C.10 - just not performance ones.)
+     chat-formatting only. (The login path reads its strings with the
+     wrong encoding - bugs-common.txt C.10 - which is not a performance
+     matter.)
 
 
 SECTION E - SUGGESTED PRIORITY

@@ -218,27 +218,25 @@ C.9  ISAAC keystream is determined by 32 bits, from a constant table
      validates length today, so a short seed throws ArgumentException from
      BitConverter.
 
-C.10 String readers mis-handle the packed-length prefix and use UTF-8
-     Extensions/BinaryReaderExtensions.cs:22-31, 40-44
+C.10 The login request's strings are decoded as UTF-8
+     ACE.Server/Network/ClientPacket.cs:72;
+     ACE.Server/Network/Packets/PacketInboundLoginRequest.cs:23-34
 
-     ReadString32L decides the packed-word prefix width with `if (length > 255)`,
-     but AC's packed word uses 2 bytes whenever the HIGH BIT of the first byte
-     is set (value >= 128). Both readers also use reader.ReadChars(n), which
-     decodes UTF-8 and consumes a VARIABLE number of bytes.
+     ClientPacket's DataReader is `new BinaryReader(Data)`, so the login
+     request's strings (client version, account, the account to log in
+     as, password or GLS ticket) go through ReadString16L and
+     ReadString32L with a UTF-8 decoder. The client writes one byte per
+     character (Windows-1252), and reader.ReadChars(n) reads until it has
+     n CHARACTERS.
 
-     FAILURE: a login string of 128-254 characters consumes one prefix byte too
-     few, shifting the string by one character and mis-computing the trailing
-     pad. For ReadString16L, a client sending any byte >= 0x80 - and AC uses
-     Windows-1252 - makes ReadChars(length) read PAST length bytes to produce
-     length chars, desynchronising the stream so subsequent fields are garbage
-     or throw EndOfStreamException.
+     FAILURE (run against master's ACE.Common, 2026-12-12): a lone byte of
+     0x80 or above comes out as U+FFFD. Two bytes that form a UTF-8
+     sequence (C3 A9) come out as one character, the read takes one byte
+     of the next field, and that field is read wrong.
+     Game messages are not affected: ClientMessage reads with a cp1252
+     reader, and ReadString32L tests the prefix's high bit (#4574).
 
-     CALLERS: ACE.Entity/CharacterCreateInfo.cs:62 (character name) and roughly
-     40 GameAction* handlers reading player names, chat text and book pages -
-     ALL ATTACKER-CONTROLLED.
-
-     FIX: branch on the high bit of the first prefix byte; read raw bytes and
-     decode with an explicit single-byte encoding.
+     FIX: give DataReader the encoding that ClientMessage uses.
 
 
 SECTION C - INVESTIGATED, NOT A BUG
@@ -300,15 +298,15 @@ SECTION D - SUGGESTED PRIORITY
           the stats path (causing C.8). One fix resolves several symptoms.
   2. C.1  DerethDateTime 626,000-iteration decode, on the landblock tick
           thread, growing every year. Pure algorithm replacement.
-  3. C.10 String reader prefix/encoding bugs - attacker-controlled input on
-          roughly 40 handlers.
-  4. C.3  CryptoSystem saturation - a remotely induced silent session hang.
-  5. C.4  ISAAC release race and the unreleased IssacServer.
-  6. C.6  Lore-year conversion - persisted into deed text, so wrong values
+  3. C.3  CryptoSystem saturation - a remotely induced silent session hang.
+  4. C.4  ISAAC release race and the unreleased IssacServer.
+  5. C.6  Lore-year conversion - persisted into deed text, so wrong values
           outlive the fix.
-  7. C.5, C.8 - correctness of the diagnostics you would otherwise use to
+  6. C.5, C.8 - correctness of the diagnostics you would otherwise use to
           validate everything else. Worth doing early for that reason alone.
-  8. C.9  Documentation plus a length guard.
+  7. C.9  Documentation plus a length guard.
+  8. C.10 The login reader's encoding - one line; only an account name or
+          password with a byte of 0x80 or above is affected.
 
 NOTE: C.2 and C.8 form a chain - the missing thread limits produce -1, which
 propagates into the statistics tracker. Fix C.2 first, then C.8 as hardening.

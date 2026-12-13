@@ -1,0 +1,17 @@
+[env] .NET 10.0.15, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:20348 / 127.0.0.1:20349, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311239782  (ushort)=9318
+
+=== (e) INBOUND on the REAL path: new ClientPacket + Unpack + NetworkManager.ProcessPacket(listener, packet, endPoint) + ReleaseBuffer, n=100000 datagrams per run, fresh real session per run ===
+    = ConnectionListener.OnDataReceive lines 119-124 without the socket. 'docs method' = Unpack + VerifyCRC(standalone CryptoSystem) + new ClientMessage per fragment (what NT.6 measured), same datagrams, same run.
+    'queue run' = NetworkManager.InboundMessageQueue.RunActions() cost per dispatched message (world thread; handler body returns at once because session.Player == null).
+datagram                                      size |                  docs method |               REAL full path |          queue run / msg | docs NT.6
+ack-only, cleartext CRC (pure ACK)              24 |      43.6 ns (med      46.8)      232.0 B |     195.4 ns (med     199.6)      496.0 B |                          | -
+ack-only, encrypted                             24 |      47.6 ns (med      48.5)      232.0 B |     201.9 ns (med     207.7)      496.0 B |                          |  736 B /  76 ns
+ack-only, encrypted, 40 packets cached          24 |      50.6 ns (med      53.1)      232.0 B |     384.6 ns (med     388.5)      648.0 B |                          | (736 B /  76 ns)
+one action fragment (64 B GameAction)          100 |     101.8 ns (med     104.6)      600.0 B |     198.7 ns (med     201.6)      776.0 B |       8.7 ns (med       9.3)        0.0 B |  824 B / 125 ns
+ack + action                                   104 |     104.5 ns (med     107.3)      600.0 B |     298.1 ns (med     301.1)     1008.0 B |       8.9 ns (med       9.6)        0.0 B | 1104 B / 144 ns
+ack + action, 40 packets cached                104 |     103.8 ns (med     106.9)      600.0 B |     455.6 ns (med     462.4)     1160.0 B |       9.2 ns (med       9.6)        0.0 B | (1104 B / 144 ns)
+one action fragment (12 B PingRequest)          48 |      97.1 ns (med      97.9)      552.0 B |     194.3 ns (med     197.5)      728.0 B |       8.7 ns (med       9.1)        0.0 B | -
+note: with 0 'cached' the session still holds its one TimeSync packet (sequence 2) in cachedPackets, as a real session does.
+note: every ns figure above includes the measurement bracket itself: 16.1 ns (subtract it for absolute values; it cancels in differences).

@@ -1,0 +1,21 @@
+[env] .NET 10.0.15, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:34494 / 127.0.0.1:34495, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311239800  (ushort)=9336
+
+=== (f) REAL NetworkSession.AcknowledgeSequence(seq) (private; called directly through an accessor) with K packets in the real cachedPackets, n=20000 acks per run ===
+    Between acks, 4 (or 1, or 0) REAL packets are flushed through the real session (outside the timed region), and the ack removes that many.
+    COPY = docs Micro.cs shape on ConcurrentDictionary<uint, object>: (a) the scan only, timed like REAL; (b) the docs loop as written (4 TryAdd + scan in the timed region).
+ K cached removed/ack |           REAL AcknowledgeSequence |                     COPY scan only |     COPY docs loop (4 TryAdd + scan) | docs NT.7 'Keys.Where (today)'
+    (REAL and 'COPY scan only' ns figures include the measurement bracket: 16.1 ns)
+       10           4 |     251.1 ns (med     264.2)      280.0 B |     228.9 ns (med     238.3)      256.0 B |     237.3 ns (med     255.2)      352.0 B | (not measured)
+       10           1 |     197.7 ns (med     202.1)      272.0 B |     170.8 ns (med     185.6)      248.0 B |                                      | 
+       10           0 |     154.5 ns (med     163.5)      264.0 B |     142.6 ns (med     161.1)      240.0 B |                                      | 
+       40           4 |     352.3 ns (med     370.4)      400.0 B |     405.4 ns (med     427.2)      376.0 B |     409.6 ns (med     425.9)      472.0 B | 476 ns, 472 B
+       40           1 |     321.5 ns (med     353.1)      392.0 B |     343.9 ns (med     349.0)      368.0 B |                                      | 
+       40           0 |     271.7 ns (med     288.3)      384.0 B |     312.9 ns (med     329.3)      360.0 B |                                      | 
+      400           4 |    2178.0 ns (med    2195.8)     1840.0 B |    2379.9 ns (med    2394.7)     1816.0 B |    2246.1 ns (med    2279.2)     1912.0 B | 1.7 us, 1.9 KB
+      400           1 |    2101.3 ns (med    2257.6)     1832.0 B |    2442.8 ns (med    2472.9)     1808.0 B |                                      | 
+      400           0 |    2101.3 ns (med    2129.8)     1824.0 B |    2398.0 ns (med    2420.0)     1800.0 B |                                      | 
+     2400           4 |   10512.6 ns (med   10641.8)     9840.0 B |   11623.0 ns (med   11772.8)     9816.0 B |   10291.3 ns (med   10457.4)     9912.0 B | 6.8 us, 9.9 KB
+     2400           1 |   10444.1 ns (med   10739.3)     9832.0 B |   11701.1 ns (med   11806.7)     9808.0 B |                                      | 
+     2400           0 |    9749.2 ns (med    9894.4)     9824.0 B |   11413.5 ns (med   11538.7)     9800.0 B |                                      | 

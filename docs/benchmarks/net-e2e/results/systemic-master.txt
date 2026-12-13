@@ -1,0 +1,17 @@
+[env] .NET 10.0.15, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:39774 / 127.0.0.1:39775, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311239586  (ushort)=9121
+
+=== (5) SYSTEMIC: loop { NetworkManager.DoSessionWork(); Thread.Sleep(1); } with 1000 real idle in-world sessions, 5 s per row ===
+variant                                      dop   iter/s  CPU ms per wall s    user  kernel  us in DSW/iter  alloc KB/s  S2C pkts/s  gen0
+baseline: Thread.Sleep(1) only                 0      728               25.4    20.2     5.1             0.5         4.8           0     0
+      threads: [dotnet#16986: 18.5 ms/s, 728 runs/s]
+pure idle (ack/timesync timers pushed out)     1      627              173.5   141.3    32.2           242.5      1010.9           0     0
+      threads: [dotnet#16986: 170.4 ms/s, 630 runs/s]  [.NET Tiered Com#17045: 3.3 ms/s, 1 runs/s]
+pure idle (ack/timesync timers pushed out)     4      639              324.5   227.0    97.6           171.2      1336.7           0     0
+      threads: [dotnet#16986: 123.6 ms/s, 726 runs/s]  [.NET TP Worker#17016: 65.9 ms/s, 13629 runs/s]  [.NET TP Worker#17020: 58.6 ms/s, 11587 runs/s]  [.NET TP Worker#17014: 38.5 ms/s, 7219 runs/s]  [.NET TP Worker#17017: 34.2 ms/s, 4501 runs/s]  [.NET Tiered Com#17045: 3.8 ms/s, 4 runs/s]
+natural (2 s acks, 20 s timesync, 5 s prune)   1      626              261.2   191.0    70.2           257.0      1284.1         573     0
+      threads: [dotnet#16986: 180.3 ms/s, 630 runs/s]  [.NET TP Worker#17014: 32.2 ms/s, 5098 runs/s]  [.NET TP Worker#17017: 18.7 ms/s, 2627 runs/s]  [.NET TP Worker#17020: 15.4 ms/s, 2590 runs/s]  [.NET Sockets#17013: 14.2 ms/s, 474 runs/s]  [.NET Tiered Com#17045: 0.5 ms/s, 1 runs/s]
+natural (2 s acks, 20 s timesync, 5 s prune)   4      642              351.6   249.1   102.5           171.3      1663.0         572     0
+      threads: [dotnet#16986: 123.5 ms/s, 853 runs/s]  [.NET TP Worker#17016: 56.9 ms/s, 2941 runs/s]  [.NET TP Worker#17014: 39.6 ms/s, 1962 runs/s]  [.NET TP Worker#17089: 39.3 ms/s, 2412 runs/s]  [.NET TP Worker#17017: 36.8 ms/s, 1242 runs/s]  [.NET TP Worker#17090: 28.9 ms/s, 1865 runs/s]
+tight loop, no sleep, dop=1, pure idle: 4972 DoSessionWork/s = 201.1 us per call

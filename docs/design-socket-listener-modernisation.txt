@@ -182,7 +182,7 @@ D4. THE CompletedSynchronously DANCE EXISTS ONLY TO AVOID D3
 D5. REDUNDANT DEBUG COPY
     ConnectionListener.cs:107 allocates `new byte[dataSize]` purely to hex-dump,
     although BuildPacketString already accepts (startPosition, bytesToOutput)
-    and is called that way at NetworkSession.cs:799.
+    and is called that way at NetworkSession.cs:900.
     Filed as perf-network.txt P.0e.
 
 D6. SIO_UDP_CONNRESET IS COMMENTED OUT

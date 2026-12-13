@@ -29,7 +29,8 @@
     <Reference Include="ACE.Entity"><HintPath>$(AceBin)/ACE.Entity.dll</HintPath></Reference>
     <Reference Include="ACE.DatLoader"><HintPath>$(AceBin)/ACE.DatLoader.dll</HintPath></Reference>
     <Reference Include="ACE.Database"><HintPath>$(AceBin)/ACE.Database.dll</HintPath></Reference>
-    <Reference Include="log4net"><HintPath>$(AceBin)/log4net.dll</HintPath></Reference>
+    <Reference Include="Serilog"><HintPath>$(AceBin)/Serilog.dll</HintPath></Reference>
+    <Reference Include="Serilog.Extensions.Logging"><HintPath>$(AceBin)/Serilog.Extensions.Logging.dll</HintPath></Reference>
   </ItemGroup>
 
 </Project>

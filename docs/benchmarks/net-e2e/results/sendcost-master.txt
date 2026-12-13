@@ -1,0 +1,15 @@
+[env] .NET 10.0.15, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:24458 / 127.0.0.1:24459, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311239619  (ushort)=9155
+
+=== SENDTO cost by socket and loop shape (bare Socket.SendTo(byte[],int,SocketFlags,EndPoint), 24 B datagram, one destination client that never reads) ===
+  tight loop:
+    plain blocking UDP socket (never used async)                       2763 ns wall/send      2946 ns process CPU/send   40.0 B   threads: [dotnet#17108: 1001.6 ms/s, 24 runs/s]  [.NET Tiered Com#17126: 66.6 ms/s, 7 runs/s]  [.NET Server GC#17117: 1.2 ms/s, 11 runs/s]  [.NET Finalizer#17125: 0.1 ms/s, 2 runs/s]
+    REAL S2C ConnectionListener socket (BeginReceiveFrom pending)      3919 ns wall/send     12095 ns process CPU/send   40.0 B   threads: [dotnet#17108: 999.6 ms/s, 24 runs/s]  [.NET TP Worker#17137: 656.6 ms/s, 1194 runs/s]  [.NET TP Worker#17139: 347.7 ms/s, 1203 runs/s]  [.NET TP Worker#17144: 272.4 ms/s, 614 runs/s]
+  main-loop shape: loop { K x SendTo; Thread.Sleep(1); } for 3 s:
+    socket                                                           K  iter/s  pkts/s  CPU ms per wall s  wall us per send   threads (CPU ms per wall s)
+    (no send: Sleep(1) only)                                         0     737       0               27.4               0.0   [dotnet#17108: 17.4 ms/s, 737 runs/s]  [.NET Tiered Com#17126: 10.3 ms/s, 1 runs/s]
+    plain blocking UDP socket (never used async)                     1     714     714               26.2              10.1   [dotnet#17108: 24.3 ms/s, 715 runs/s]  [.NET Tiered Com#17126: 2.2 ms/s, 1 runs/s]  [.NET Server GC#17117: 0.1 ms/s, 1 runs/s]
+    REAL S2C ConnectionListener socket (BeginReceiveFrom pending)    1     694     694              163.8              21.6   [.NET TP Worker#17144: 39.2 ms/s, 6120 runs/s]  [dotnet#17108: 34.6 ms/s, 695 runs/s]  [.NET TP Worker#17139: 33.7 ms/s, 6098 runs/s]  [.NET TP Worker#17137: 30.4 ms/s, 11648 runs/s]
+    plain blocking UDP socket (never used async)                     4     691    2765               32.4               5.0   [dotnet#17108: 31.3 ms/s, 692 runs/s]  [.NET Tiered Com#17126: 1.5 ms/s, 0 runs/s]
+    REAL S2C ConnectionListener socket (BeginReceiveFrom pending)    4     692    2769              158.0               8.0   [.NET TP Worker#17137: 43.2 ms/s, 7348 runs/s]  [dotnet#17108: 40.3 ms/s, 763 runs/s]  [.NET TP Worker#17144: 30.7 ms/s, 7285 runs/s]  [.NET Sockets#17136: 20.7 ms/s, 747 runs/s]

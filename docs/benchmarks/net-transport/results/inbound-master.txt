@@ -1,0 +1,30 @@
+.NET 10.0.15, 8 cpus, ServerGC=False
+
+=== INBOUND: parse + CRC verify (+ ClientMessage for each fragment), per datagram ===
+AckOnlyClear             current ClientPacket (+ClientMessage)              175.7 ns/op (mean    205.0)     232.0 B/op
+AckOnlyClear             V2 same classes, span parse, no streams             97.7 ns/op (mean    104.8)     144.0 B/op
+AckOnlyClear             V3 readonly-struct headers                          38.9 ns/op (mean     40.4)     104.0 B/op
+AckOnlyClear             (ref) CryptoSystem only, new per run                 7.2 ns/op (mean      7.7)       0.0 B/op
+AckOnlyEncrypted         current ClientPacket (+ClientMessage)               30.8 ns/op (mean    140.4)     232.0 B/op
+AckOnlyEncrypted         V2 same classes, span parse, no streams             20.7 ns/op (mean     21.1)     144.0 B/op
+AckOnlyEncrypted         V3 readonly-struct headers                          12.5 ns/op (mean     14.2)     104.0 B/op
+AckOnlyEncrypted         (ref) CryptoSystem only, new per run                 2.1 ns/op (mean      2.2)       0.0 B/op
+ActionEncrypted          current ClientPacket (+ClientMessage)               90.6 ns/op (mean    157.5)     600.0 B/op
+ActionEncrypted          V2 same classes, span parse, no streams             76.4 ns/op (mean     78.1)     512.0 B/op
+ActionEncrypted          V3 readonly-struct headers                          61.5 ns/op (mean     63.0)     352.0 B/op
+ActionEncrypted          (ref) CryptoSystem only, new per run                 2.1 ns/op (mean      2.2)       0.0 B/op
+AckPlusActionEncrypted   current ClientPacket (+ClientMessage)               85.0 ns/op (mean     94.6)     600.0 B/op
+AckPlusActionEncrypted   V2 same classes, span parse, no streams             69.5 ns/op (mean     71.7)     512.0 B/op
+AckPlusActionEncrypted   V3 readonly-struct headers                          60.0 ns/op (mean     64.4)     352.0 B/op
+AckPlusActionEncrypted   (ref) CryptoSystem only, new per run                 2.1 ns/op (mean      2.1)       0.0 B/op
+EchoTimeSyncAck          current ClientPacket (+ClientMessage)               30.9 ns/op (mean     35.3)     232.0 B/op
+EchoTimeSyncAck          V2 same classes, span parse, no streams             23.9 ns/op (mean     24.1)     144.0 B/op
+EchoTimeSyncAck          V3 readonly-struct headers                          15.0 ns/op (mean     16.8)     104.0 B/op
+EchoTimeSyncAck          (ref) CryptoSystem only, new per run                 2.1 ns/op (mean      2.1)       0.0 B/op
+
+=== INBOUND allocation breakdown (single objects) ===
+new ClientPacket()                                                           14.2 ns/op (mean     14.6)     232.0 B/op
+ClientPacket.Unpack ack-only (no verify)                                     17.8 ns/op (mean     18.3)     232.0 B/op
+new ClientMessage(byte[64])                                                  13.1 ns/op (mean     13.5)     160.0 B/op
+new MemoryStream(byte[]) + BinaryReader                                       8.1 ns/op (mean      8.3)     120.0 B/op
+new MemoryStream() + BinaryWriter + Write(uint)                              23.1 ns/op (mean     23.7)     384.0 B/op

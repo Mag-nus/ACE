@@ -29,17 +29,17 @@ dotnet bin/Release/net10.0/<Project>.dll <mode>
 To point a project at another build, pass `-p:AceBin=/path/to/bin`.
 
 The source tree was `Claude1` @ `867315772` / `0dfa403e0`, the state of upstream
-master through #4553, while it still used log4net. Some harnesses
-reference `log4net.dll` or the log4net bridge. The Serilog switch (#4558) was
-merged on 2026-11-29, so those references, and NT.12's logging measurement, now
-need updating.
+master through #4553. The network harnesses build against master `fc77a7caf`
+and were run on it on 2026-12-12: `net-e2e` and `net-transport` log through
+Serilog as the server does (#4558), and `net-messages` has the known-player
+list in master's shape (#4573).
 
 ## Reading the results
 
 - **Allocation figures are exact and deterministic.** They are measured with
   `GC.GetAllocatedBytesForCurrentThread`.
-- **Timings are not absolute.** The original runs shared a 4-vCPU VM, so compare
-  timings only as ratios within one run.
+- **Timings are not absolute.** The original runs shared a 4-vCPU VM (8 vCPUs for
+  the runs on master), so compare timings only as ratios within one run.
 - **Run one benchmark process at a time.**
 - **Let tiered compilation finish before measuring.** A benchmark that ends
   within ~100 ms measures Tier-0 code, where `Enum.HasFlag` boxes and shows
@@ -71,7 +71,9 @@ need updating.
 | `socket-checks/` | H.1, H.A | Two small standalone programs: send cost by receive mode on the same socket, and whether a received `SocketAddress` equals a serialised endpoint. They need no ACE build. |
 
 `net-e2e/results/`, `inbound-actions/results/` and `physics-e2e/results/` hold the
-outputs of the runs the reports quote.
+outputs of the runs the reports quote. The `*-master.txt` files there, and in
+`net-transport/results/` and `net-messages/results/`, are the runs on master
+(2026-12-12).
 
 ### physics-e2e
 

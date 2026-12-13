@@ -1,0 +1,47 @@
+=== GameMessage (len = bytes written incl. 4-byte opcode; cap = final MemoryStream capacity) ===
+UpdatePosition (no velocity, no placement)   len=   52 cap=   68 alloc/msg=    512 B      831 ns
+UpdateMotion (Ready, NonCombat)              len=   28 cap=   88 alloc/msg=    768 B      548 ns
+UpdateMotion (attack anim, speed 1.25)       len=   32 cap=   88 alloc/msg=    768 B      373 ns
+VectorUpdate                                 len=   36 cap=   36 alloc/msg=    272 B      205 ns
+Sound                                        len=   16 cap=   16 alloc/msg=    184 B       52 ns
+Script                                       len=   16 cap=   16 alloc/msg=    184 B       50 ns
+PublicUpdatePropertyInt                      len=   17 cap=   17 alloc/msg=    224 B      106 ns
+PrivateUpdatePropertyInt                     len=   13 cap=   13 alloc/msg=    216 B      101 ns
+PrivateUpdatePropertyInt64                   len=   17 cap=   17 alloc/msg=    224 B      101 ns
+PublicUpdatePropertyFloat                    len=   21 cap=   21 alloc/msg=    224 B      110 ns
+PrivateUpdateAttribute2ndLevel               len=   13 cap=   13 alloc/msg=    216 B      100 ns
+SetState                                     len=   16 cap=   16 alloc/msg=    248 B      158 ns
+PickupEvent                                  len=   12 cap=   12 alloc/msg=    248 B      149 ns
+DeleteObject                                 len=   12 cap=   12 alloc/msg=    248 B      107 ns
+SetStackSize                                 len=   17 cap=   17 alloc/msg=    224 B      180 ns
+PublicUpdateInstanceID                       len=   17 cap=   17 alloc/msg=    224 B      111 ns
+PrivateUpdatePropertyString (14 ch)          len=   28 cap=  256 alloc/msg=    552 B      235 ns
+HearSpeech (40 ch msg, 14 ch name)           len=   72 cap=  256 alloc/msg=    584 B      296 ns
+HearRangedSpeech (40/14)                     len=   76 cap=  256 alloc/msg=    584 B      294 ns
+EmoteText (14/40)                            len=   68 cap=  256 alloc/msg=    584 B      309 ns
+SystemChat (40 ch)                           len=   52 cap=  256 alloc/msg=    520 B      174 ns
+SystemChat (120 ch)                          len=  132 cap=  256 alloc/msg=    864 B      351 ns
+CreateObject (bare stub WO, no ObjDesc, no PhysicsObj) len=   92 cap=  256 alloc/msg=   1080 B     3730 ns
+SoulEmote (14/40)                            len=   68 cap=   88 alloc/msg=    416 B      286 ns
+
+=== GameEvent (16-byte header: opcode, guid, seq, eventType) ===
+GameEventWeenieError                         len=   20 cap=  256 alloc/msg=    472 B       88 ns
+GameEventUseDone                             len=   20 cap=  256 alloc/msg=    472 B       88 ns
+GameEventAttackDone                          len=   20 cap=  256 alloc/msg=    472 B       86 ns
+GameEventCombatCommenceAttack                len=   16 cap=  256 alloc/msg=    472 B       80 ns
+GameEventUpdateHealth                        len=   24 cap=  256 alloc/msg=    480 B       93 ns
+GameEventWieldItem                           len=   24 cap=  256 alloc/msg=    480 B       91 ns
+GameEventItemServerSaysContainId             len=   32 cap=  256 alloc/msg=    488 B      166 ns
+GameEventItemServerSaysMoveItem              len=   20 cap=  256 alloc/msg=    472 B       89 ns
+GameEventMagicUpdateSpell                    len=   20 cap=  256 alloc/msg=    472 B       91 ns
+GameEventMagicRemoveEnchantment              len=   20 cap=  256 alloc/msg=    472 B       90 ns
+GameEventAttackerNotification (14 ch)        len=   60 cap=   76 alloc/msg=    328 B      194 ns
+GameEventDefenderNotification (14 ch)        len=   64 cap=   80 alloc/msg=    352 B      237 ns
+GameEventEvasionAttackerNotification         len=   32 cap=   48 alloc/msg=    296 B      170 ns
+GameEventEvasionDefenderNotification         len=   32 cap=   48 alloc/msg=    296 B      161 ns
+GameEventCommunicationTransientString 40     len=   60 cap=  156 alloc/msg=    440 B      204 ns
+GameEventTell (40/14)                        len=   92 cap=  256 alloc/msg=    600 B      325 ns
+GameEventChannelBroadcast (14/40)            len=   80 cap=  256 alloc/msg=    600 B      312 ns
+GameEventPopupString (40)                    len=   60 cap=  256 alloc/msg=    536 B      208 ns
+GameEventMagicUpdateEnchantment              len=   80 cap=  256 alloc/msg=    536 B      160 ns
+GameEventKillerNotification (60)             len=   80 cap=  120 alloc/msg=    568 B      252 ns

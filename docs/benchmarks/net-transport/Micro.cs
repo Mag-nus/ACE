@@ -118,7 +118,7 @@ namespace Bench
 
         public static void Run()
         {
-            H.Header("Hash32 (ACE.Common, netstandard2.0) vs vectorised; per call");
+            H.Header("Hash32 (ACE.Common) vs vectorised; per call");
             foreach (int len in new[] { 16, 20, 68, 200, 448 })
             {
                 var data = new byte[len]; new Random(len).NextBytes(data);
@@ -133,19 +133,20 @@ namespace Bench
                 H.Measure("PacketHeader.CalculateHash32 (stackalloc+Pack+Hash32)", 5_000_000, n => { uint s = 0; for (int i = 0; i < n; i++) s += h.CalculateHash32(); GC.KeepAlive(s); });
             }
 
-            H.Header("Logging guard cost: packetLog.IsEnabled(Debug) with the production Log4NetBridgeProvider, Packets=INFO");
+            H.Header("Logging guard cost: packetLog.IsEnabled(Debug) through Serilog as the server plugs it in, Packets=Information");
             {
-                var repo = log4net.LogManager.CreateRepository("bench");
-                var xml = new System.Xml.XmlDocument();
-                xml.LoadXml("<log4net><logger name=\"Packets\"><level value=\"INFO\" /></logger><root><level value=\"ALL\" /></root></log4net>");
-                log4net.Config.XmlConfigurator.Configure(repo, xml.DocumentElement);
+                // The levels of the shipped serilog.json.example, with no sink: the cost is the level check, or building the event
+                var serilog = new Serilog.LoggerConfiguration()
+                    .MinimumLevel.Verbose()
+                    .MinimumLevel.Override("Packets", Serilog.Events.LogEventLevel.Information)
+                    .CreateLogger();
                 var factory = new LoggerFactory();
-                factory.AddProvider(new ACE.Server.Logging.Log4NetBridgeProvider(repo));
+                factory.AddProvider(new Serilog.Extensions.Logging.SerilogLoggerProvider(serilog, dispose: true));
                 var packetLog = factory.CreateLogger("Packets");
                 if (packetLog.IsEnabled(LogLevel.Debug) || !packetLog.IsEnabled(LogLevel.Information)) throw new Exception("log config");
                 H.Measure("packetLog.IsEnabled(LogLevel.Debug) [false]", 5_000_000, n => { int c = 0; for (int i = 0; i < n; i++) if (packetLog.IsEnabled(LogLevel.Debug)) c++; GC.KeepAlive(c); });
                 var other = factory.CreateLogger("ACE.Server.Network.Managers.NetworkManager");
-                H.Measure("log.LogDebug(\"..{EndPoint}..{Id}\", ep, (ushort)id) unguarded, root=ALL so ENABLED", 200_000, n => { var ep = new System.Net.IPEndPoint(0x0100007F, 9000); for (int i = 0; i < n; i++) other.LogDebug("Unsolicited Packet from {EndPoint} with Id {Id}", ep, (ushort)i); });
+                H.Measure("log.LogDebug(\"..{EndPoint}..{Id}\", ep, (ushort)id) unguarded, Default=Verbose so ENABLED", 200_000, n => { var ep = new System.Net.IPEndPoint(0x0100007F, 9000); for (int i = 0; i < n; i++) other.LogDebug("Unsolicited Packet from {EndPoint} with Id {Id}", ep, (ushort)i); });
             }
 
             H.Header("Inbound dispatch: InboundMessageManager.HandleClientMessage closure vs one action object");

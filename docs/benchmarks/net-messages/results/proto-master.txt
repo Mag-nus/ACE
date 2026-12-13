@@ -1,0 +1,39 @@
+UpdatePositionLean byte-identical over 70,000 msgs (incl. ushort wrap): True
+UpdatePositionLean adminMove byte-identical: True
+UpdatePositionLean (placement + axis-aligned rotation) byte-identical: True  len=44
+UpdateMotionSeqOnly byte-identical over 70,000 msgs: True
+WriteString16L / WritePackedDword prototypes byte-identical (incl. non-ASCII cp1252, 300-char): True
+WeenieErrorFixed byte-identical: True
+SystemChatLean byte-identical: True
+HearSpeechLean byte-identical: True
+
+--- round 1 ---
+GameMessageUpdatePosition [current]                        alloc=    512 B     662.3 ns
+UpdatePositionSeqOnly (keep intermediates, no seq byte[])  alloc=    320 B     490.4 ns
+UpdatePositionLean (no PositionPack/Origin/seq byte[])     alloc=    240 B     396.7 ns
+UpdatePositionLean + sequence slots (no lock/dict)         alloc=    240 B     228.2 ns
+GameMessageUpdateMotion(wo, motion) [current]              alloc=    592 B     317.4 ns
+UpdateMotionSeqOnly                                        alloc=    496 B     313.6 ns
+GameMessageSystemChat(40) [current]                        alloc=    520 B     174.4 ns
+SystemChatLean(40)                                         alloc=    224 B     105.2 ns
+GameMessageHearSpeech(40,14) [current]                     alloc=    584 B     289.3 ns
+HearSpeechLean(40,14)                                      alloc=    240 B     140.7 ns
+GameEventWeenieError [current]                             alloc=    472 B      84.6 ns
+WeenieErrorFixed (+16 capacity)                            alloc=    208 B      73.8 ns
+GameEventUpdateHealth [current]                            alloc=    480 B      89.5 ns
+UpdateHealthFixed (+16 capacity)                           alloc=    216 B      80.2 ns
+--- round 2 ---
+GameMessageUpdatePosition [current]                        alloc=    512 B     502.7 ns
+UpdatePositionSeqOnly (keep intermediates, no seq byte[])  alloc=    320 B     481.3 ns
+UpdatePositionLean (no PositionPack/Origin/seq byte[])     alloc=    240 B     394.7 ns
+UpdatePositionLean + sequence slots (no lock/dict)         alloc=    240 B     146.4 ns
+GameMessageUpdateMotion(wo, motion) [current]              alloc=    592 B     323.4 ns
+UpdateMotionSeqOnly                                        alloc=    496 B     313.3 ns
+GameMessageSystemChat(40) [current]                        alloc=    520 B     176.2 ns
+SystemChatLean(40)                                         alloc=    224 B      99.6 ns
+GameMessageHearSpeech(40,14) [current]                     alloc=    584 B     280.5 ns
+HearSpeechLean(40,14)                                      alloc=    240 B     152.1 ns
+GameEventWeenieError [current]                             alloc=    472 B      85.6 ns
+WeenieErrorFixed (+16 capacity)                            alloc=    208 B      73.7 ns
+GameEventUpdateHealth [current]                            alloc=    480 B      92.7 ns
+UpdateHealthFixed (+16 capacity)                           alloc=    216 B      80.5 ns

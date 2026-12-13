@@ -1,0 +1,34 @@
+[env] .NET 10.0.15, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:21554 / 127.0.0.1:21555, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311239739  (ushort)=9275
+
+=== (d) BROADCAST on the real path: build ONE real message, EnqueueSend it to R real sessions, TickOutbound each (real sendto) ===
+    form A = session.Network.EnqueueSend(msgArray) with one shared array (what WorldObject.EnqueueBroadcast(params GameMessage[]) does)
+    form B = session.Network.EnqueueSend(msg) per recipient (C# params array per call: EnqueueBroadcast(msg, range), PlayerManager broadcasts)
+
+--- GameMessageUpdatePosition (stub WorldObject): message 52 B, group SmartboxQueue, datagram 88 B
+   R  form | construct B construct ns | enqueue B/rcpt enqueue ns/rcpt | tick B/rcpt tick ns/rcpt | sendto ns/rcpt | per rcpt EXCL construct: B       ns ns minus sendto | per rcpt INCL construct: B       ns
+   1     A |         512          255 |           88.0            49.1 |       840.0         4572 |           3353 |                      928.0     4621            1268 |                     1440.0     4877
+   1     B |         512          250 |           88.0            48.3 |       840.0         4904 |           3674 |                      928.0     4952            1278 |                     1440.0     5203
+  10     A |         512          221 |           59.2            26.9 |       840.0         4648 |           3713 |                      899.2     4674             962 |                      950.4     4697
+  10     B |         512          333 |           88.0            43.7 |       840.0         4448 |           3627 |                      928.0     4492             865 |                      979.2     4525
+ 100     A |         512          422 |           56.3            30.0 |       840.0         4585 |           3724 |                      896.3     4615             891 |                      901.4     4619
+ 100     B |         512          387 |           88.0            29.5 |       840.0         4392 |           3730 |                      928.0     4421             691 |                      933.1     4425
+
+--- GameMessageSystemChat 60 B: message 60 B, group UIQueue, datagram 96 B
+   R  form | construct B construct ns | enqueue B/rcpt enqueue ns/rcpt | tick B/rcpt tick ns/rcpt | sendto ns/rcpt | per rcpt EXCL construct: B       ns ns minus sendto | per rcpt INCL construct: B       ns
+   1     A |         528          223 |           88.0            74.0 |       848.0         4630 |           3433 |                      936.0     4704            1271 |                     1464.0     4927
+   1     B |         528          187 |           88.0            49.8 |       848.0         4666 |           3469 |                      936.0     4715            1246 |                     1464.0     4903
+  10     A |         528          225 |           59.2            38.9 |       848.0         4514 |           3686 |                      907.2     4553             867 |                      960.0     4576
+  10     B |         528          211 |           88.0            43.0 |       848.0         4500 |           3603 |                      936.0     4543             940 |                      988.8     4564
+ 100     A |         528          335 |           56.3            31.2 |       848.0         4630 |           3914 |                      904.3     4662             747 |                      909.6     4665
+ 100     B |         528          356 |           88.0            29.8 |       848.0         4503 |           3873 |                      936.0     4533             660 |                      941.3     4536
+
+--- GameMessageSound 16 B: message 16 B, group SmartboxQueue, datagram 52 B
+   R  form | construct B construct ns | enqueue B/rcpt enqueue ns/rcpt | tick B/rcpt tick ns/rcpt | sendto ns/rcpt | per rcpt EXCL construct: B       ns ns minus sendto | per rcpt INCL construct: B       ns
+   1     A |         184           82 |           88.0            50.1 |       800.0         5004 |           3416 |                      888.0     5054            1638 |                     1072.0     5136
+   1     B |         184           66 |           88.0            49.1 |       800.0         4743 |           3396 |                      888.0     4792            1395 |                     1072.0     4858
+  10     A |         184           83 |           59.2            30.2 |       800.0         4624 |           3743 |                      859.2     4654             911 |                      877.6     4662
+  10     B |         184           81 |           88.0            28.8 |       800.0         4658 |           3866 |                      888.0     4687             821 |                      906.4     4695
+ 100     A |         184          131 |           56.3            29.4 |       800.0         4413 |           3753 |                      856.3     4442             689 |                      858.2     4443
+ 100     B |         184          136 |           88.0            34.9 |       800.0         4316 |           3741 |                      888.0     4351             611 |                      889.8     4353

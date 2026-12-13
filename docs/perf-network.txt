@@ -1,14 +1,44 @@
 ================================================================================
 ACE.Server/Network - PERFORMANCE REPORT
 ================================================================================
-Scope   : Source/ACE.Server/Network  (426 files, ~18,650 lines)
-Date    : 2026-07-25
+Scope   : Source/ACE.Server/Network  (426 files, ~19,000 lines)
+Date    : 2026-07-25; checked against master fc77a7caf on 2026-12-12
 Companion document: bugs-network.txt
 
 Sections 0-F are UNPROFILED: static reading of call paths, costs reasoned.
 Section G (2026-11-25) is MEASURED; G.C corrects several earlier findings.
 Section H (2026-11-25) re-measures Section G on the real classes, corrects
 it (H.B), and adds the inbound action path (H.I).
+Section L (2026-12-12) is from the heap dumps of the load tests.
+
+ON MASTER (fc77a7caf, 2026-12-12). Every file:line reference was checked
+against master. The benchmarks of Sections G and H were run again on
+master's build (.NET 10.0.15, the same VM, now with 8 vCPUs), all but
+socket-checks, which uses no ACE code. Outputs:
+docs/benchmarks/<harness>/results/*-master.txt. The byte figures are the
+same but for three changes in master, marked where they apply:
+  - a flush allocates 8 B more (#4568 added a field to NetworkBundle);
+  - a broadcast's list of known players is one presized List (#4573;
+    P.9);
+  - a datagram is parsed from the receive buffer (#4591; H.B).
+The timings repeat within what a shared VM gives (up to ~30% either way)
+unless a line says otherwise.
+
+UNDER LOAD (loadtest-plan.txt: Mag-ACClient clients fighting in dungeons,
+4 world threads). Of this report's fixes only NM.4's slots were
+load-tested; they gained nothing.
+  - 500 clients (C.19, run 107): DoSessionWork takes 0.2 ms a call.
+    Session.TickOutbound is 8.8% of the samples in managed code, of it
+    FlushPackets 2.7 and Socket.SendTo 2.5; receiving packets is 0.1%.
+    NetworkSession.SendBundle is 2.45% and
+    MessageFragment.CreateServerFragment 1.7% of the allocated bytes.
+  - 500 clients, after four PRs (D.22, run 152): sending is 5.6% of the
+    allocated bytes and 7.1% of the managed samples. A monster's
+    position update is 8.0% of the bytes (NM.3). The Network namespace's
+    objects are 126 MB of the 4,799 MB in the heap dump, three quarters
+    of it state that every world object carries (L.1).
+  - 1,000 clients (C.25, runs 153-158): thread-pool workers that spin
+    between parallel loops are about 7% of the server's CPU (H.1, H.2).
 
 CALL-FREQUENCY MODEL
   NetworkManager.DoSessionWork   ~1000Hz (WorldManager outer loop)
@@ -22,16 +52,18 @@ SECTION 0 - FINDINGS FROM THE INITIAL SWEEP (folded in)
 ================================================================================
 
 P.0a  Parallel.ForEach over a mostly-empty 1000-slot array, ~1000 times/second
-      NetworkManager.cs:362
+      NetworkManager.cs:365
 
           Parallel.ForEach(sessionMap, ..., s => s?.TickOutbound());
 
-      sessionMap is a fixed-size array sized to MaximumAllowedSessions. The
-      SHIPPED config value (Config.js:15) is 1000, while the code default
-      (ACE.Common/NetworkSettings.cs:28) is 128.
+      sessionMap is a fixed-size array sized to MaximumAllowedSessions:
+      128 in Config.js.example (line 15) and as the code default
+      (ACE.Common/NetworkSettings.cs:28). The measurements in Sections G
+      and H use 1000, a shard that has raised it; the load-test builds
+      have 3000.
 
-      With 5 players online this still partitions and dispatches 1000 slots,
-      roughly 1000 times per second, to perform 5 slots of real work.
+      With 5 players online this still partitions and dispatches every
+      slot, roughly 1000 times per second, to perform 5 slots of real work.
       Parallel.ForEach carries real per-invocation partitioning and
       task-scheduling overhead.
 
@@ -44,21 +76,21 @@ P.0a  Parallel.ForEach over a mostly-empty 1000-slot array, ~1000 times/second
       [Measured: overstated - see G.C.]
 
 P.0b  Per-tick LINQ allocation and a slow null comparison
-      NetworkManager.cs:367
+      NetworkManager.cs:370
           foreach (var session in sessionMap.Where(k => !Equals(null, k)))
       Allocates an enumerator every tick and uses the static object.Equals
       overload where `k != null` would do.
 
 P.0c  Full-array scans under lock on every login
-      NetworkManager.cs - GetSessionCount (~198),
-      GetAuthenticatedSessionCount (~211),
-      GetSessionEndpointTotalByAddressCount (~245)
-      Each performs a full 1000-element scan while holding the session lock,
-      on the login path. Running counters, or reuse of the compact
+      NetworkManager.cs - GetSessionCount (201),
+      GetAuthenticatedSessionCount (214),
+      GetSessionEndpointTotalByAddressCount (248)
+      Each scans the whole array while holding the session lock, on the
+      login path. Running counters, or reuse of the compact
       active-session collection from P.0a, removes them.
 
 P.0d  AcknowledgeSequence materialises the whole dictionary on every ACK
-      NetworkSession.cs:692
+      NetworkSession.cs:787
           var removalList = cachedPackets.Keys.Where(x => x < sequence);
       ConcurrentDictionary.Keys does NOT return a lazy view - it acquires all
       internal locks and materialises a new List of EVERY key, on every ACK
@@ -87,31 +119,24 @@ P.0e  Serialisation allocations
         ever adds [SkipLocalsInit] the padding would silently become
         uninitialised stack memory written into outbound packets - an
         information leak.
-      NetworkSession.cs:425 - `needSeq.ForEach(k => msReqData.Write(BitConverter.GetBytes(k), 0, 4))`
+      NetworkSession.cs:477 - `needSeq.ForEach(k => msReqData.Write(BitConverter.GetBytes(k), 0, 4))`
         allocates up to 115 four-byte arrays per NAK. reqData itself escapes
         into reqPacket.Data so it cannot be stack-allocated, but the loop
         should write via BinaryPrimitives.WriteUInt32LittleEndian directly into
         it.
       ConnectionListener.cs:107 - the debug-only `new byte[dataSize]` copy is
         redundant; BuildPacketString already accepts (startPosition,
-        bytesToOutput) and is called that way at NetworkSession.cs:799.
+        bytesToOutput) and is called that way at NetworkSession.cs:900.
       SessionConnectionData.cs:63-65 - a purely local `byte[8]` that never
         escapes; a clean stackalloc candidate, but cold (once per session).
 
-      WHERE stackalloc MUST NOT BE USED: PacketHeaderOptional.cs:74 and
+      WHERE stackalloc MUST NOT BE USED: PacketHeaderOptional.cs:180 and
       GameAction/Actions/GameActionSetCharacterOptions.cs:193 derive their
       sizes from CLIENT-SUPPLIED packet data. A stackalloc on an
       attacker-controlled length is a remotely triggerable StackOverflowException,
       which in .NET is UNCATCHABLE and kills the process immediately.
       MessageFragment.cs:91 escapes into ServerPacketFragment.Data.
-      NetworkSession.cs:781 already correctly uses ArrayPool.
-
-      BUILD CONSTRAINT: ACE.Server targets net10.0, but ACE.Common,
-      ACE.DatLoader and ACE.Entity target netstandard2.0 where Span<T> is not
-      in the framework. ACE.Common/Cryptography/Hash32.cs compiles only via a
-      transitive System.Memory pulled in by System.Text.Json, which is fragile.
-      Any Span work in ACE.DatLoader needs an explicit System.Memory reference
-      first.
+      NetworkSession.cs:882 already correctly uses ArrayPool.
 ================================================================================
 
 
@@ -148,7 +173,7 @@ SECTION B - PER-RECIPIENT COST IN THE SEND PATH
 P.2  Broadcast amplification lives at the FRAGMENT layer, not the message layer
      MessageFragment.cs:91-92
 
-     Good news first: WorldObject_Networking.cs:1378/1419 and Landblock.cs:1213
+     Good news first: WorldObject_Networking.cs:1378/1420 and Landblock.cs:1239
      correctly share ONE GameMessage across all recipients.
 
      But at flush time, each session's SendBundle calls CreateServerFragment,
@@ -161,7 +186,7 @@ P.2  Broadcast amplification lives at the FRAGMENT layer, not the message layer
      (Message.Data.GetBuffer(), offset, len) instead of owning a copy.
      CreateReadyToSendPacket already only BlockCopys out of it. The buffer is
      only read once the message is built, so sharing it across the parallel
-     SendBundle calls (NetworkManager.cs:362) is safe.
+     SendBundle calls (NetworkManager.cs:365) is safe.
      [Measured: rate overstated, and NT.3 is the safer fix - see G.C.]
 
 P.3  Payload Hash32 recomputed per recipient
@@ -180,7 +205,7 @@ SECTION C - PER-TICK OVERHEAD
 ================================================================================
 
 P.4  12 locks and ~16 DateTime.UtcNow per session per 1kHz tick
-     NetworkSession.cs:185-256
+     NetworkSession.cs:225-305
 
      WorldManager sleeps 1ms, so DoSessionWork runs ~1000Hz - but bundles only
      flush every 5ms, so at least 80% of these ticks do nothing useful.
@@ -197,7 +222,7 @@ P.4  12 locks and ~16 DateTime.UtcNow per session per 1kHz tick
      and NT.1.]
 
 P.5  ArrayPool rent is 8x oversized
-     NetworkSession.cs:781
+     NetworkSession.cs:882
 
      Rent size is `20 + Data.Length + Fragments.Count * 464`, but a finished
      packet is bounded at 484 bytes (MaxPacketSize 464 + 20 header). An
@@ -215,7 +240,7 @@ P.6  Every property-update message allocates a byte[] under a global lock
      freshly allocated 1/2/4-byte array via BitConverter.GetBytes or
      `new byte[]{...}`.
 
-     PositionPack (Structure/PositionPack.cs:44-53) allocates FOUR of these per
+     PositionPack (Structure/PositionPack.cs:46-54) allocates FOUR of these per
      UpdatePosition. GameMessageUpdateMotion, GameMessageVectorUpdate and all
      GameMessagePublicUpdateProperty* allocate 1-2 each.
 
@@ -225,7 +250,7 @@ P.6  Every property-update message allocates a byte[] under a global lock
 
 
 P.8  cachedPackets retains every sent packet for 120 seconds
-     NetworkSession.cs:73, 756
+     NetworkSession.cs:77, 854
 
      Each retained ServerPacket holds its Fragments list and their byte[]
      payloads. At ~20 packets/sec/session that is ~2,400 packets - over 1 MB
@@ -237,21 +262,26 @@ P.8  cachedPackets retains every sent packet for 120 seconds
      MaxNumNakSeqIds is 115 - so retaining 2,400 packets serves no purpose.
      [Measured: see G.C and NT.7.]
 
-P.9  EnqueueBroadcast allocates a LINQ pipeline plus a List per broadcast
-     Physics/Common/ObjectMaint.cs:717, called from
+P.9  EnqueueBroadcast allocates a List of the known players per broadcast
+     Physics/Common/ObjectMaint.cs:869, called from
      WorldObject_Networking.cs:1393, 1436
 
-     `KnownPlayers.Values.Select(...).OfType<Player>().ToList()` allocates a
-     list plus two enumerators under a read lock, for EVERY movement, motion
-     and effect broadcast. EnqueueBroadcast(params GameMessage[]) adds a params
-     array per call.
+     GetKnownPlayersValuesAsPlayer fills a new List<Player>, presized to
+     the snapshot of known players (#4573: no lock, no LINQ), for EVERY
+     movement, motion and effect broadcast: 64 / 136 / 456 / 1,256 B for
+     1 / 10 / 50 / 150 known players (measured on a replica of the
+     method; the real MoveToState handler, with 2 known players,
+     allocates about 140 B less than before #4573, H.I).
+     EnqueueBroadcast(params GameMessage[]) adds a params array per call.
 
-     FIX: expose a foreach-friendly enumeration or a pooled reusable buffer,
-     and add a single-message non-params overload.
-     (Also reported from the Entity side - see perf-entity-server.txt.)
+     FIX: fill a list that the calling thread keeps, and add a
+     single-message non-params overload. Not checked: that every caller
+     is done with the list before the next call on its thread. Do not
+     hand out a typed Player[] snapshot (perf-physics.txt F.2 says why).
+     (The same finding: perf-entity-server.txt E.3, perf-physics.txt F.2.)
 
 P.10 O(n*m) fragment removal and LINQ in SendBundle
-     NetworkSession.cs:870, 896, 933
+     NetworkSession.cs:971, 997, 1034
 
      Per packet iteration: a fresh List<MessageFragment> removeList, then
      `fragments.RemoveAll(x => removeList.Contains(x))` - a closure allocation
@@ -267,7 +297,7 @@ SECTION D - INBOUND PATH
 ================================================================================
 
 P.11 Inbound datagram processing is fully serialized per port
-     ConnectionListener.cs:76-123
+     ConnectionListener.cs:74-156
 
      One shared buffer per listener means BeginReceiveFrom is only re-armed
      AFTER NetworkManager.ProcessPacket - including CRC search and fragment
@@ -297,9 +327,9 @@ P.12 CryptoSystem.Search can walk 256 ISAAC iterations per inbound packet
 
 SECTION E - LOOKS EXPENSIVE BUT IS COLD
 ================================================================================
-E.1  Structure/AppraiseInfo.cs (866 lines) - built only from Player.cs:273,
+E.1  Structure/AppraiseInfo.cs (874 lines) - built only from Player.cs:273,
      285, 293, 345, i.e. a player-initiated Assess. Its 7 dictionary copies,
-     SortedDictionary rebuilds (line 800) and PackableHashTable writes are
+     SortedDictionary rebuilds (from line 800) and PackableHashTable writes are
      per-click, not per-tick.
      [Review: NOT cold with identify-everything plugins; measured at 5-17 KB
      and 3-13 us per request - see H.I.]
@@ -308,14 +338,14 @@ E.2  InboundMessageManager.DefineMessageHandlers / DefineActionHandlers - full
 E.3  Extensions.BuildPacketString and the StringBuilder blocks in
      SendPacketRaw / OnDataReceive - already correctly guarded by
      IsEnabled(LogLevel.Debug).
-E.4  DoRequestForRetransmission (NetworkSession.cs:396) - List, MemoryStream,
+E.4  DoRequestForRetransmission (NetworkSession.cs:448) - List, MemoryStream,
      per-element BitConverter.GetBytes and a Select/Aggregate string build, but
      rate-limited to once per second per session and only on loss.
-E.5  PruneCachedPackets (line 258) - LINQ over .Values with TryRemove during
+E.5  PruneCachedPackets (line 307) - LINQ over .Values with TryRemove during
      enumeration, but only every 5 seconds.
 E.6  NetworkManager.GetUniqueSessionEndpointCount /
-     GetSessionEndpointTotalByAddressCount - full 1000-slot scans, login path
-     only.
+     GetSessionEndpointTotalByAddressCount - full scans of the array, login
+     path only.
 E.7  NetworkStatistics - plain Interlocked.Increment, correctly cheap.
 E.8  PacketHeader.CalculateHash32 / PacketFragmentHeader.Pack - already
      stackalloc plus BinaryPrimitives, no allocation. Leave alone.
@@ -383,9 +413,9 @@ CONTEXT ESTABLISHED WHILE MEASURING (several findings depend on it)
     inline ON THE WORLD THREAD. Either way the world loop waits for
     DoSessionWork, so its cost is on the world thread's critical path.
   - NetworkSession.Update is not single-threaded per session, despite the
-    comment at NetworkSession.cs:246. AuthenticationHandler.cs:41 (account name
+    comment at NetworkSession.cs:286. AuthenticationHandler.cs:41 (account name
     over 50 characters) -> NetworkManager.SendLoginRequestReject ->
-    session.Network.Update() (NetworkManager.cs:195) runs on the RECEIVE thread
+    session.Network.Update() (NetworkManager.cs:198) runs on the RECEIVE thread
     for a session already in sessionMap. Rare, but every buffer-reuse design
     below has to survive it.
   - CryptoSystem (ACE.Common/Cryptography/CryptoSystem.cs) mutates ISAAC state
@@ -400,7 +430,7 @@ CONTEXT ESTABLISHED WHILE MEASURING (several findings depend on it)
 
 NT.1 [HIGH] Idle session tick: 182 ns per session per tick; a dirty-group mask
      cuts it to 12 ns
-     NetworkSession.cs:185-256 (Update); Session.cs:121-178 (TickOutbound)
+     NetworkSession.cs:225-305 (Update); Session.cs:121-178 (TickOutbound)
 
      Every ~1 ms, every session takes 12 lock/unlock pairs and reads
      DateTime.UtcNow 4 times, even with nothing queued.
@@ -431,8 +461,8 @@ NT.1 [HIGH] Idle session tick: 182 ns per session per tick; a dirty-group mask
 
 NT.2 [HIGH] The receive loop allocates 527 B per datagram; a dedicated blocking
      receive thread allocates 0 B and used the least CPU
-     ConnectionListener.cs:74-145 (new IPEndPoint at 78 and 98, EndReceiveFrom,
-     Task.Run at 142)
+     ConnectionListener.cs:74-156 (new IPEndPoint at 78 and 98, EndReceiveFrom,
+     Task.Run at 153)
 
      Loopback, 64 client sockets, 200k datagrams, two repetitions. Process CPU
      per datagram includes a ~2.5 us sender:
@@ -442,6 +472,9 @@ NT.2 [HIGH] The receive loop allocates 527 B per datagram; a dedicated blocking
             ReceiveFrom(Span, SocketFlags, SocketAddress)       0 B    4.4-4.8 us
          R4 = R2 plus materialising an IPEndPoint              72 B
      SocketAddress.Equals costs 2.0 ns and 0 B (IPEndPoint.Equals 0.6 ns).
+     On 2026-12-12, with the VM at 8 vCPUs, the bytes are the same and the
+     two async forms cost more CPU: R1 15.1-19.0 us, R2 12.1-13.5 us,
+     R3 4.3-4.5 us.
 
      FIX: one background thread per listener running
          while (!stop) { n = socket.ReceiveFrom(buffer, SocketFlags.None, addr);
@@ -462,15 +495,15 @@ NT.2 [HIGH] The receive loop allocates 527 B per datagram; a dedicated blocking
 NT.3 [HIGH for allocation and retention, MEDIUM for CPU] Serialise each
      outbound packet once into an exact-size wire byte[], and cache that
      instead of the ServerPacket object graph
-     NetworkSession.cs:734-760 (FlushPackets), 779-826 (SendPacketRaw),
-     834-951 (SendBundle); MessageFragment.cs:91-92; ServerPacket.cs:37-72
+     NetworkSession.cs:829-861 (FlushPackets), 880-927 (SendPacketRaw),
+     935-1052 (SendBundle); MessageFragment.cs:91-92; ServerPacket.cs:37-72
 
      Per flush today:
        - a NetworkBundle with its Queue;
        - a List<MessageFragment>, plus a MessageFragment per message;
        - per packet: a ServerPacket, a PacketHeader, a List<PacketFragment>, a
          removeList with a RemoveAll closure, and a params ServerPacket[1]
-         (line 949);
+         (line 1050);
        - per fragment: a ServerPacketFragment, a PacketFragmentHeader and a
          byte[] copy of the payload;
        - for optional headers: a MemoryStream, a BinaryWriter and a byte[32];
@@ -501,6 +534,11 @@ NT.3 [HIGH for allocation and retention, MEDIUM for CPU] Serialise each
          1500 B + 3 small            3938 B / 809 ns  ->  2346 B / 491 ns
      Retained per cached packet: 358-1174 B in ~10 objects -> 166-598 B in 2.
      At ~30k flushes/s that is roughly 40 MB/s -> 11 MB/s of gen0 allocation.
+     "Current" is the copy of the code as it was. On master the real
+     flush allocates 8 B more (H.A).
+     UNDER LOAD (500 clients): SendBundle and CreateServerFragment are
+     about 4% of the allocated bytes, all sending 5.6% (loadtest-plan.txt
+     D.21, D.22). That bounds what this saves there.
 
      Design points:
        - Convert the public EnqueueSend(params ServerPacket[]) packets
@@ -522,7 +560,7 @@ NT.3 [HIGH for allocation and retention, MEDIUM for CPU] Serialise each
      the "ack + echo + 3 small" scenario cannot occur - see H.B.]
 
 NT.4 [MEDIUM, trivial] SendTo with an EndPoint allocates 40 B per packet
-     NetworkSession.cs:805
+     NetworkSession.cs:906
      SendTo(byte[], int, SocketFlags, EndPoint) allocates 40 B per call.
      SendTo(ReadOnlySpan<byte>, SocketFlags, SocketAddress) with a cached
      SocketAddress allocates 0 B. Cache the SocketAddress for EndPointC2S /
@@ -531,7 +569,7 @@ NT.4 [MEDIUM, trivial] SendTo with an EndPoint allocates 40 B per packet
 
 NT.5 [MEDIUM, trivial] EnqueueSend(params GameMessage[]) allocates a
      GameMessage[1] on every call, and per RECIPIENT in ranged broadcasts
-     NetworkSession.cs:118
+     NetworkSession.cs:142
      There are 1,704 `Network.EnqueueSend(` call sites, nearly all
      single-message. Per-recipient callers include WorldObject_Networking.cs:1408
      (EnqueueBroadcast(msg, range): local chat, spell words, emotes, ranged
@@ -548,7 +586,7 @@ NT.5 [MEDIUM, trivial] EnqueueSend(params GameMessage[]) allocates a
 
 NT.7 [MEDIUM when the cache is large] Acknowledge by walking the sequence
      range, not by scanning the dictionary
-     NetworkSession.cs:686-696 (AcknowledgeSequence)
+     NetworkSession.cs:781-791 (AcknowledgeSequence)
 
      Measured per ACK that removes 4 packets (with 4 added between ACKs):
          cached (K)   Keys.Where (today)   P.0d's fix       sequence walk
@@ -567,7 +605,8 @@ NT.7 [MEDIUM when the cache is large] Acknowledge by walking the sequence
          4-billion-step loop.
        - Wrap at uint.MaxValue is ignored, as today.
      Not verified: how large K is in production; that depends on the retail
-     client's ack interval.
+     client's ack interval. With Mag-ACClient clients under load it is
+     17-32 (L.2).
      Confidence: VERIFIED.
      [Review: the clamp must be to CurrentValue, not lastSentSequence + 1 -
      see H.B.]
@@ -600,9 +639,8 @@ NT.9 [MEDIUM, world-thread time] The sendto syscall dominates outbound CPU and
 NT.10 [LOW] Hash32 is scalar
      ACE.Common/Cryptography/Hash32.cs
      32 ns for 448 B. A MemoryMarshal.Cast<byte, uint> + Vector128 version takes
-     7.5 ns (68 B: 5.4 -> 1.9 ns), parity checked. It would have to live in
-     ACE.Server (net10.0), because ACE.Common targets netstandard2.0. Only worth
-     doing as part of NT.3. Confidence: VERIFIED.
+     7.5-11 ns (68 B: 5.4 -> 1.9-3.6 ns), parity checked. Only worth doing
+     as part of NT.3. Confidence: VERIFIED.
 
 NT.11 [LOW] ProcessDDDQueue polls a Stopwatch every tick for any session that
      has ever used DDD
@@ -614,17 +652,20 @@ NT.11 [LOW] ProcessDDDQueue polls a Stopwatch every tick for any session that
      Confidence: VERIFIED by reading.
 
 NT.12 [LOW] Logging checks and log-flood vectors
-     - packetLog.IsEnabled(LogLevel.Debug) costs 4.8 ns through the current
-       logging bridge, and runs ~10-15 times per outbound packet. Caching it in
-       a local per flush is optional.
-     - With a config that logs everything (root ALL), every non-Packets
-       LogDebug is really formatted and written: 346 ns and 431 B measured.
-     - The spoofable per-datagram branches at NetworkManager.cs:158/162/167
+     - packetLog.IsEnabled(LogLevel.Debug) costs 6.4 ns through Serilog,
+       with Packets at Information as in serilog.json.example. It runs
+       ~10-15 times per outbound packet. Caching it in a local per flush
+       is optional.
+     - With a config that logs everything (the example's Default is
+       Verbose), every non-Packets LogDebug builds its log event on the
+       calling thread: 528 B and ~0.2 us. The example's Async sink then
+       formats and writes it on another thread (not measured).
+     - The spoofable per-datagram branches at NetworkManager.cs:161/165/170
        ("Unsolicited Packet", IP mismatch) are a cheap log-flood vector, not a
        steady-state cost.
-     Measured against the log4net bridge, which #4558 (merged 2026-11-29)
-     replaced with Serilog; re-measure on master. Confidence: VERIFIED for
-     the log4net bridge.
+     Confidence: VERIFIED. Measured 2026-12-12 on the Serilog provider that
+     the server adds to its logger factory (#4558), with the example's
+     levels and no sink or enricher.
 
 
 --- G.2 MESSAGE CONSTRUCTION AND FAN-OUT --------------------------------------
@@ -721,14 +762,19 @@ NM.3 [MEDIUM] GameMessageUpdatePosition: 512 B and 4 locked sequence lookups
      it lazily, or apply only the sequence fix (320 B, no API change).
      Confidence: VERIFIED.
      [Review: small next to the per-recipient transport cost - see H.B.]
+     UNDER LOAD (loadtest-plan.txt D.22, run 152, 500 clients and 18,100
+     creatures): a monster's position update is 8.0% of the allocated
+     bytes - byte arrays 3.43, PositionPack 1.49, MemoryStream 0.85, the
+     message 0.67, BinaryWriter 0.57, Origin 0.54, GameMessage[] 0.45 -
+     against 5.6% for all sending. Not built.
 
-NM.4 [MEDIUM] The sequence lookup (lock + Dictionary) costs more than the
-     byte[] it returns
+NM.4 [LOW] The sequence lookup (lock + Dictionary) costs more than the
+     byte[] it returns; without the lock nothing was gained under load
      Sequence/SequenceManager.cs:156; UShortSequence.cs:43/45,
      ByteSequence.cs:43/45
 
      GetSequence takes `lock (sequenceList)` plus a Dictionary<uint, ISequence>
-     lookup on every call: 48.7 ns. There are 92 call sites: 4 per
+     lookup on every call: 48.7 ns. There are about 60 call sites: 4 per
      UpdatePosition, 3 per UpdateMotion, 9 per CreateObject, 1 per property
      update. The *Bytes accessors add 32 B each.
      An array slot for the nine Object* sequence types, lazily created with
@@ -744,11 +790,16 @@ NM.4 [MEDIUM] The sequence lookup (lock + Dictionary) costs more than the
        - Keep the byte[] API; the change is additive.
      SAFETY: the increment race is pre-existing and unchanged (NextValue
      already runs outside the lock). Confidence: VERIFIED.
-     MEASURED under load (perf-physics.txt Section S; surface, no players,
-     60 s CPU profile after the window): the lock is CONTENDED. Threads
-     waiting in Monitor.Enter under GetSequence are 3.0% of the landblock
-     tick's samples on base and 5.0% on q5pa, the largest single source
-     of Monitor waiting in the tick. The slots in the FIX take no lock.
+     LOAD-TESTED, NO GAIN (loadtest-plan.txt C.11, runs 63, 65 and 68, and
+     C.12, run 78; dungeons, no clients). The ISequence[9] slots, built
+     alone and on top of three other builds, took GetSequence's lock out
+     of the CPU trace and changed nothing that could be measured: world
+     update -0.3% in run 63, 8.845 against 8.846 ms in run 78. The
+     trace's Monitor.Enter under GetSequence (3% to 24% of the landblock
+     tick's samples; 14.2% in run 152) is where the sampler stops running
+     threads, not a wait (C.12). The slots are dropped.
+     What is left is the 32 B of each *Bytes accessor: the writers above,
+     which were not in those builds and which NM.3 needs.
 
 NM.5 = NT.5 (EnqueueSend params array). Found independently by both passes.
 
@@ -782,7 +833,7 @@ NM.6 [MEDIUM] Strings: a process-wide encoding lock, an intermediate byte[]
        - Keep the static zero array for Pad (the [SkipLocalsInit] warning in
          P.0e still applies).
        - Resolve the Encoding lazily, NOT in an Extensions static initialiser.
-         The provider is registered at Program.cs:61, and a type-initialiser
+         The provider is registered at Program.cs:59, and a type-initialiser
          failure would be permanent.
        - Truncation above 65535 characters is unchanged.
      Confidence: VERIFIED.
@@ -791,14 +842,14 @@ NM.6 [MEDIUM] Strings: a process-wide encoding lock, an intermediate byte[]
 
 NM.7 [LOW] Pad and Align allocate even when the pad is 0
      `new byte[0]` allocates 24 B. Measured: Pad(0) 24 B; Align at a 4-byte
-     boundary 24 B. Every WriteString16L (101 sites) and Align (13 sites)
+     boundary 24 B. Every WriteString16L (100 sites) and Align (13 sites)
      allocates; UpdateMotion does 2 Aligns, CreateObject 2-3. NM.6's static
      zero array fixes it. Confidence: VERIFIED.
 
 NM.8 [LOW-MEDIUM] Creature.OnHealthUpdate recomputes Health.MaxValue per
      selecting player
      WorldObjects/Creature.cs:370-382 calls QueryHealth for each player that
-     has the creature selected; WorldObject.cs:616 computes
+     has the creature selected; WorldObject.cs:620 computes
      `creature.Health.MaxValue` per recipient. It is called from
      DamageHistory.cs:93/131 on every damage or heal.
      MaxValue is 4 top-layer queries: ~584 B / ~0.3 us each for a lightly
@@ -811,7 +862,7 @@ NM.8 [LOW-MEDIUM] Creature.OnHealthUpdate recomputes Health.MaxValue per
 
 NM.9 [MEDIUM] Zone-entry CreateObject sharing: the implementable site and its
      constraints (sharpens P.1)
-     Physics/PhysicsObj.cs:2398-2411 (enter_cell_server)
+     Physics/PhysicsObj.cs:2383-2420 (enter_cell_server; the loop is at 2406)
 
          foreach (var player in ObjMaint.GetKnownPlayersValues()) { ... if (player.handle_visible_obj(this)) player.enqueue_obj(this); }
 
@@ -822,7 +873,7 @@ NM.9 [MEDIUM] Zone-entry CreateObject sharing: the implementable site and its
      loop and pass it through a new TrackObject overload. Use it ONLY in the
      immediate branch:
        - not in the TeleportCreateObjectDelay or wo.Teleporting action-chain
-         branches of enqueue_obj (PhysicsObj.cs ~2321-2352), because those
+         branches of enqueue_obj (PhysicsObj.cs:2332-2361), because those
          capture state later;
        - not when Adminvision is set (build that one separately).
      Leave BroadcastMoveTo per recipient. Each recipient currently advances the
@@ -842,7 +893,7 @@ NM.9 [MEDIUM] Zone-entry CreateObject sharing: the implementable site and its
 
 NM.10 [LOW] TurbineChat global fan-out does loop-invariant config lookups per
      recipient on the world thread
-     Network/Handlers/TurbineChatHandler.cs ~285-320
+     Network/Handlers/TurbineChatHandler.cs:291-319
      Per online player it does a GetCharacterOption, a PropertyManager.GetBool
      (ConcurrentDictionary<string> ContainsKey plus two indexer lookups), a
      Squelches.Contains and the NT.5 params array. That is ~1000 x ~100 ns
@@ -862,24 +913,23 @@ NM.11 [LOW] UpdateMotion: 592 B per message, plus 176 B for the caller's Motion
      is a public field that callers mutate. Confidence: VERIFIED.
 
 NM.12 [LOW] Inbound message handling: only ReadString16L is worth touching
-     - ClientMessage(byte[]) costs 160 B (a MemoryStream plus a BinaryReader
-       with its UTF-8 decoder).
+     - ClientMessage(byte[]) costs 160 B (itself, a MemoryStream and a
+       BinaryReader).
      - The dispatch closure costs 144 B (NT.8).
      - The MoveToState parse costs 384 B in total, but its MoveToState and
        Position are retained (LastMoveToState, Location = RequestedLocation),
        so that is not waste.
-     - ReadString16L (ACE.Common/Extensions/BinaryReaderExtensions.cs:44)
-       builds a char[] and a string through a UTF-8 decoder: 264 B for 40
-       characters. A cp1252 GetString over the buffer saves ~200 B and also
-       fixes the decoding bug in bugs-common.txt. It needs ClientMessage's
-       MemoryStream created with publiclyVisible: true. ACE.Common is
-       netstandard2.0, so use the byte[] overload.
-     Confidence: VERIFIED.
+     - ReadString16L (ACE.Common/Extensions/BinaryReaderExtensions.cs:42-50)
+       builds a char[] and a string through the reader's decoder: 272 B
+       for 40 characters. A cp1252 GetString over the buffer saves 208 B.
+       It needs ClientMessage's MemoryStream created with
+       publiclyVisible: true.
+     Confidence: VERIFIED (2026-12-12, on the cp1252 reader of #4574).
 
 PER-BROADCAST vs PER-RECIPIENT, message layer only (the transport copy is NT.3)
   - UpdatePosition via EnqueueBroadcast(params):
       per broadcast: the 512 B message, the 32 B params array, and the
-      known-player List and LINQ (P.9: 208 / 280 / 600 / 1,400 B for
+      known-player List (P.9: 64 / 136 / 456 / 1,256 B for
       1 / 10 / 50 / 150 known players);
       per recipient: 0 B.
   - UpdateMotion: Motion 176 + message 592 + 32 + the list per broadcast;
@@ -928,7 +978,7 @@ P.2  The allocation is real, but the per-recipient rate was ~12-60x too high
      to 120 s, and it assumes nothing writes to a GameMessage after
      EnqueueSend (not verified). NT.3 avoids both with one copy into the wire
      buffer, a copy that is needed anyway.
-     Upstream PR #4506 (open as of 2026-11-27) takes a third route: one
+     Upstream PR #4506 (open as of 2026-12-12) takes a third route: one
      exact-size ToArray() snapshot per GameMessage at NetworkBundle.Enqueue,
      each fragment a ReadOnlyMemory slice of it. Retention is no worse than
      today (one exact-size array shared by every recipient's cached packets),
@@ -960,6 +1010,8 @@ P.8  "2,400 packets per session" assumes the client never acks; the real size
      depends on the client's ack interval (not verified). Measured retention
      per cached packet: 358-1174 B today, 166-598 B with NT.3. The NT.7 ring
      gives the count cap for free.
+     Under load, with clients that acknowledge, a session holds 17-32
+     packets and not 2,400 (L.2).
 
 P.11 OVERSTATED as a throughput problem. A single receive thread spends about
      2-7 us per datagram all-in; the socket dominates, and parsing is ~0.1 us.
@@ -1000,7 +1052,7 @@ POOLING GameMessage BUFFERS (ArrayPool / RecyclableMemoryStream) IS UNSAFE as
 
   - NetworkStatistics Interlocked increments: 3.9 / 4.6 / 5.0 ns with 1 / 2 / 4
     threads. No meaningful false sharing.
-  - DateTime.UtcNow per inbound packet (NetworkSession.cs:337): 17 ns.
+  - DateTime.UtcNow per inbound packet (NetworkSession.cs:389-391): 17 ns.
   - Enum.HasFlag in the flush path: a JIT intrinsic, no boxing.
   - MessageBuffer reassembly (LINQ All, Sort, MemoryStream): only for client
     messages over 448 B.
@@ -1016,8 +1068,9 @@ POOLING GameMessage BUFFERS (ArrayPool / RecyclableMemoryStream) IS UNSAFE as
   - FrozenDictionary for the inbound handler maps: ~10k lookups/s, and mods may
     insert handlers reflectively.
   - A ref-struct inbound reader instead of ClientMessage: ~300 B per message at
-    a few thousand messages/s, across 152 handlers plus mods.
-  - MovementData.Serialize() / ToArray (MovementData.cs:177): dead code.
+    a few thousand messages/s, across 163 handlers (149 GameAction, 14
+    GameMessage) plus mods.
+  - MovementData.Serialize() / ToArray (MovementData.cs:174): dead code.
   - AppraiseInfo, PlayerDescription (presized to 16 KB, login only),
     ViewContents, FellowshipFullUpdate, AllegianceUpdate, house payment LINQ:
     per click or per login.
@@ -1054,8 +1107,8 @@ By expected impact per unit of risk:
   5. NT.4  SendTo(span, SocketAddress). About 10 lines.
   6. NT.1  Dirty mask and a single clock read in the session tick. One class,
            about 60 lines; the largest world-thread CPU win in this section.
-  7. NM.4 + NM.3  Sequence slots and scalar writers, then the lean
-           UpdatePosition.
+  7. NM.3  The lean UpdatePosition, with NM.4's scalar writers. (NM.4's
+           sequence slots gained nothing under load.)
   8. NT.2  A dedicated receive thread with SocketAddress validation.
   9. NT.3 (+ the NT.7 ring and bundle reuse)  Serialise-once outbound. The
            largest allocation and retention win, and the biggest change; do it
@@ -1111,13 +1164,15 @@ Benchmark code: docs/benchmarks/net-e2e (H.*), docs/benchmarks/inbound-actions
 
   - NT.3 allocation per flush is byte-exact on the real path once the 40 B per
     SendTo (NT.4) is added: 896 / 2184 / 520 / 4096 B real, against
-    858 / 2146 / 482 / 3938 B.
+    858 / 2146 / 482 / 3938 B. On master each real figure is 8 B more
+    (904 / 2192 / 528 / 4104 B): #4568 added a field to NetworkBundle.
   - NT.1 idle tick: 177 ns on the real Session.TickOutbound (201 ns when
     cycling 1000 sessions), against 182 ns on the copy.
   - NT.4 (40 B per SendTo), NT.5 (32 B params array), and retention per cached
     packet (336-1152 B real, excluding the dictionary's bucket table).
-  - NT.7's measured costs (within noise, except K = 2400, which is 24% slower
-    on the real session).
+  - NT.7's measured costs (within noise. K = 2400 was 24% slower on the
+    real session; on master it is 10.5 us against 10.3 us for the copy
+    in the same run).
   - NT.2's validation design. Section G only measured SocketAddress.Equals
     between two SERIALISED addresses. Checked here: an address filled in by
     ReceiveFrom(Span, SocketFlags, SocketAddress) does compare equal to the
@@ -1144,8 +1199,8 @@ NT.3 TIME IS UNDERSTATED 3-7x. The copy was accurate about itself, but it
 NT.3 SCENARIO "ack + echo + 3 small" CANNOT HAPPEN. No message type uses group
      0, so optional headers never share a packet with fragments. On the real
      path it is two datagrams (32 B and 240 B) from two Update() calls at
-     least 5 ms apart: 1784 B and 9.3 us, retaining 1008 B in two cached
-     packets. See H.3.
+     least 5 ms apart: 1800 B on master and ~9 us, retaining 1008 B in two
+     cached packets. See H.3.
 
 NT.9 IS UNDERSTATED ON LINUX. "~2.5 us per packet" is the cost on a plain
      socket. On the real listener socket a send costs about 10 us of process
@@ -1172,12 +1227,17 @@ THE REAL INBOUND PATH (ClientPacket + Unpack + NetworkManager.ProcessPacket
          ack-only, through the listener's socket    1,022 B
      Of the 496 B, the new ClientPacket and its Unpack are 232 B. Over
      the 44,763,264 client packets of the retail captures they are
-     340.5 B a packet. With 40 packets cached, an ack adds ~150 B
-     (AcknowledgeSequence; measured 2026-11-25). Receive-side CPU through
-     the socket is 11-15 us per datagram.
-     What is left was not measured by type. On 2026-11-25 the dispatch
-     closure + Action + ActionEventDelegate were 148 B (NT.8), and a
-     closure that Section G missed 32 B (H.4).
+     340.5 B a packet. With 40 packets cached, an ack adds 152 B
+     (AcknowledgeSequence). Receive-side CPU through the socket is
+     11-15 us per datagram. All three sizes measured the same on master.
+     BY TYPE (2026-12-12; one 64 B action fragment, 776 B):
+       - the packet, 440 B: ClientPacket 88, the fragment's payload copy
+         88, the fragment list and its array 88, PacketHeaderOptional 72,
+         PacketHeader 40, ClientPacketFragment and its header 64;
+       - the ClientMessage with its stream and reader, 160 B;
+       - the dispatch closure, Action and ActionEventDelegate, 144 B
+         (NT.8);
+       - ProcessPacket's closure, which Section G missed, 32 B (H.4).
 
 NT.8  The dispatch allocates 144 B per message (48 closure + 64 Action + 32
      ActionEventDelegate), not 161 B. NM.12's figure was right.
@@ -1213,16 +1273,20 @@ NM.1 SEVERITY. HIGH rests on the assumed vital-change rate and on
 NM.3 IN CONTEXT. A broadcast's cost is dominated by the per-recipient
      transport path, not by building the message. Measured on the real path:
      848-928 B and ~5.1 us per recipient (about 4 us of it sendto), against
-     512 B and ~0.3 us once per broadcast for UpdatePosition. At 100
-     recipients construction is under 1% of the bytes. NM.3's 272 B saving is
-     per broadcast, so NT.3 matters far more for crowded areas.
+     512 B and ~0.3 us once per broadcast for UpdatePosition. (On master
+     856-936 B and ~4.6 us.) At 100 recipients construction is under 1%
+     of the bytes. NM.3's 272 B saving is per broadcast, so NT.3 matters
+     far more for crowded areas.
+     In the load tests it is the other way round: the position update is
+     8.0% of the allocated bytes and all sending 5.6% (run 152, NM.3).
+     How many recipients a broadcast has there was not counted.
 
 
 --- H.1-H.6 NEW TRANSPORT FINDINGS ---------------------------------------------
 
 H.1  [HIGH on Linux] Every send on a socket with a pending async receive wakes
      the runtime's epoll thread and the thread pool: about 4x the CPU per send
-     NetworkSession.cs:805 (SendTo on the listener socket);
+     NetworkSession.cs:906 (SendTo on the listener socket);
      ConnectionListener.cs:79 (BeginReceiveFrom keeps that socket registered
      with the async engine)
 
@@ -1236,7 +1300,10 @@ H.1  [HIGH on Linux] Every send on a socket with a pending async receive wakes
          BeginReceiveFrom pending (today)          10.1 us        154 ms CPU/s
          ReceiveFromAsync pending                  12.5 us        181 ms CPU/s
      The real S2C ConnectionListener socket measured the same as the third row
-     in a second harness (10.3-10.6 us per send; 150-187 ms CPU/s).
+     in a second harness (10.3-10.6 us per send; 150-187 ms CPU/s). On
+     master, at 8 vCPUs: 12.1 us and 158-164 ms CPU/s, against 2.9 us and
+     26-32 ms CPU/s on a plain socket. The four-row table was not run
+     again.
      MECHANISM: strace shows epoll_wait returning EPOLLOUT for the listener
      socket on these sends (2,386 events for about 3,000 sends). The epoll
      thread then wakes thread-pool workers, which ran tens of thousands of
@@ -1262,10 +1329,20 @@ H.1  [HIGH on Linux] Every send on a socket with a pending async receive wakes
      Linux only. Windows uses a different mechanism (IOCP) and was not
      measured; the size of the effect will also vary by machine.
      Confidence: VERIFIED on Linux (two independent harnesses, plus strace).
+     IN THE SERVER (loadtest-plan.txt C.25, run 158; 1,000 clients, 4 world
+     threads, one run): with DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0
+     the server used 0.13-0.15 cores less, about 7% of its CPU, and the
+     world update was no slower. LowLevelLifoSemaphore.Wait was 10.26% of
+     the managed samples before and none after. That is all of the
+     workers' spinning: what the sends wake (this finding) is not
+     separated from the three Parallel.ForEach of a tick (H.2). The
+     user's branch thread-pool sets it in ACE.Server.csproj. The receive
+     thread of the FIX was not load-tested. By the mechanism above it
+     removes the wake-ups too, which the setting does not (reasoned).
 
 H.2  [MEDIUM] Ticking sessions with Parallel.ForEach at DOP > 1 doubles the idle
      CPU
-     NetworkManager.cs:362
+     NetworkManager.cs:365
      Loop of DoSessionWork(); Thread.Sleep(1); with 1000 real idle sessions:
                                           DOP 1                 DOP 4
          process CPU, timers pushed out   149.5 ms/s            298.8 ms/s
@@ -1274,6 +1351,9 @@ H.2  [MEDIUM] Ticking sessions with Parallel.ForEach at DOP > 1 doubles the idle
          per DoSessionWork call (tight)   199.9 us              55.3 us
      DOP 4 shortens the call, but it wakes pool workers ~630 times a second and
      they spin: 172 ms/s of extra CPU to save 18 ms/s on the world thread.
+     On master, at 8 vCPUs: 173.5 and 324.5 ms/s with the timers pushed
+     out, 261.2 and 351.6 ms/s with the real timers, 200.9 and 55.3 us a
+     call.
      FIX: tick sessions with a plain serial loop. After NT.1 an idle session
      costs ~12 ns, so 1000 sessions are ~12 us per call and parallel dispatch
      can only lose. Go parallel only when many sessions have bundles to flush
@@ -1281,12 +1361,15 @@ H.2  [MEDIUM] Ticking sessions with Parallel.ForEach at DOP > 1 doubles the idle
      This reinstates the second half of P.0a's original fix ("fall back to a
      serial loop"). Not measured: the break-even point under real flush load.
      Confidence: VERIFIED (measured on the real DoSessionWork).
+     UNDER LOAD: 0.2 ms a call with 500 clients on 4 world threads (run
+     107). The serial loop was not load-tested. The spin limit of run 158
+     (H.1) stops the workers' spinning without it.
      [Second review: applies to hosts with 6 or more vCPU, and with real
      timers the increase is ~30%, not 2x. See H.V.]
 
 H.3  [LOW-MEDIUM, behaviour] One bundle per ~6 ms per session, lowest group
      first: observed on the wire
-     NetworkSession.cs:223/234/251. Filed as bugs-network.txt F.2.
+     NetworkSession.cs:263/274/291. Filed as bugs-network.txt F.2.
        - With three groups queued at t = 0 and Update() every 1 ms: Database
          (group 5) left at call 0, UI (9) at call 6, Smartbox (10, movement)
          at call 12. Order is by group index, not enqueue order.
@@ -1296,11 +1379,13 @@ H.3  [LOW-MEDIUM, behaviour] One bundle per ~6 ms per session, lowest group
          ack due, group 0 left at call 0 and the three data groups at 6, 12
          and 18.
        - Acks never piggyback on data. Each in-world session sends a pure-ack
-         datagram every 2 s (480 B allocated, plus the send): 572 datagrams/s
+         datagram every 2 s (488 B allocated, plus the send): 572 datagrams/s
          for 1000 idle sessions, counting time-sync.
        - Starvation: with a UI message enqueued every 1 ms, one Smartbox
-         message waited 305 ms. Real UI traffic is burstier than that, so
-         expect delays of one or two windows, not starvation.
+         message waited 305 ms (on master, four runs: 46, 305, 310 and
+         208 ms; why they differ was not looked into). Real UI traffic is
+         burstier than that, so expect delays of one or two windows, not
+         starvation.
      OPTIONS (design decisions; not verified against the client):
        - flush every ready group in the same Update(), as separate packets as
          today. Same packet count, no waiting.
@@ -1309,7 +1394,7 @@ H.3  [LOW-MEDIUM, behaviour] One bundle per ~6 ms per session, lowest group
          Fewer packets and fewer sends.
 
 H.4  [LOW] NetworkManager.ProcessPacket allocates a closure for every datagram
-     NetworkManager.cs:45-100
+     NetworkManager.cs:46-94
      The LINQ query in the ConnectResponse branch captures the `endPoint`
      parameter (and connectResponse), so the 32 B closure is allocated at
      method entry for EVERY datagram, on both ports. FIX: move the
@@ -1317,8 +1402,9 @@ H.4  [LOW] NetworkManager.ProcessPacket allocates a closure for every datagram
      (allocation sampled by type).
 
 H.5  [LOW-MEDIUM] A quarter of a flush's bytes is List and Queue growth
-     NetworkSession.cs:834-951; NetworkBundle.cs
-     Allocation by type for the "6 small messages" flush (2184 B, sampled):
+     NetworkSession.cs:935-1052; NetworkBundle.cs
+     Allocation by type for the "6 small messages" flush (2184 B, sampled;
+     on master 2192 B, with every share within 0.4 points of these):
          byte[] payload copies + SendTo's 40 B           541 B   24.8%
          MessageFragment[] (fragments, removeList)       285 B   13.1%
          MessageFragment                                 235 B   10.8%
@@ -1332,8 +1418,8 @@ H.5  [LOW-MEDIUM] A quarter of a flush's bytes is List and Queue growth
      and reuse `removeList` (P.10).
      Confidence: VERIFIED.
 
-H.6  Not in Section G: a pure-ack flush costs 480 B and 4.4 us on the real
-     path (0.73 us with sendto removed), every 2 s per in-world session.
+H.6  Not in Section G: a pure-ack flush costs 488 B and 4.2 us on the real
+     path (0.64 us with sendto removed), every 2 s per in-world session.
 
 
 --- H.I INBOUND ACTIONS ON THE WORLD THREAD ------------------------------------
@@ -1341,7 +1427,8 @@ H.6  Not in Section G: a pure-ack flush costs 480 B and 4.4 us on the real
 Every client message is executed on the single world thread
 (InboundMessageManager.cs:89 -> NetworkManager.InboundMessageQueue ->
 WorldManager.UpdateWorld). Nothing rate-limits inbound actions: the only
-RateLimiter instances are the DDD queue and /passwd (Session.cs:81-84).
+limits are the DDD queue's RateLimiter (Session.cs:81) and the timestamp
+that the /passwd command checks (Session.cs:86).
 
 E.1 above classes appraisal as cold ("per click"). With Decal plugins that
 identify items and creatures automatically, it is one of the most frequent
@@ -1361,7 +1448,7 @@ COST PER CALL, whole handler (add 144 B / ~0.1 us for the dispatch, NT.8):
     IdentifyObject, loot item in a corpse                9.5 KB    4.3 us
     IdentifyObject, a monster                            5.2 KB    3.7 us
     Talk / emote / spell words, 50 known creatures       3.1 KB    1.0 us
-    MoveToState                                          1.4 KB    0.85 us
+    MoveToState                                          1.3 KB    0.85 us
     QueryItemMana, equipped item                         1.5 KB    0.78 us
     QueryHealth                                          0.84 KB   0.33 us
     PingRequest                                          0.66 KB   0.12 us
@@ -1376,9 +1463,9 @@ IN.1 [MEDIUM] Every FindObject for something outside the main pack first walks
      all side packs with LINQ + ToList
      Container.cs:274
          var sideContainers = Inventory.Values.Where(i => i.WeenieType == WeenieType.Container).ToList();
-     Called first by Player.FindObject (Player_Inventory.cs:515), which has 69
-     call sites: every appraisal, Use, pickup or QueryItemMana of a landscape,
-     corpse or equipped object.
+     Called first by Player.FindObject (Player_Inventory.cs:515), which has
+     about 75 call sites: every appraisal, Use, pickup or QueryItemMana of a
+     landscape, corpse or equipped object.
      Measured: a miss costs 784 B / 0.41 us (60 loose items + 7 packs). Finding
      a monster in the current landblock costs 832 B / 0.62 us, against 48 B /
      9 ns for the landblock lookup alone.
@@ -1450,7 +1537,7 @@ IN.5 [LOW-MEDIUM] Attribute highlight and colour masks evaluate ModifierType
 
 IN.6 [HIGH as a client-triggerable cost, MEDIUM in normal play] A guid the
      server cannot find costs O(objects in 9 landblocks + known objects)
-     Player_Inventory.cs:587 -> Landblock.cs:1080; Player_Inventory.cs:615 ->
+     Player_Inventory.cs:587 -> Landblock.cs:1095; Player_Inventory.cs:615 ->
      Player_Tracking.cs:46
          result = CurrentLandblock?.GetWieldedObject(objectGuid);
              var creatures = worldObjects.Values.OfType<Creature>();   // this landblock + 8 adjacents
@@ -1468,7 +1555,7 @@ IN.6 [HIGH as a client-triggerable cost, MEDIUM in normal play] A guid the
                200                      203          5,304 B    6.2 us
                500                      503         10,104 B   14.1 us
              1,000                    1,003         18,104 B   29.2 us
-     FIX 1: use the keyed ObjectMaint.GetKnownObject(guid) (ObjectMaint.cs:97)
+     FIX 1: use the keyed ObjectMaint.GetKnownObject(guid) (ObjectMaint.cs:182)
      for the known-objects stage: 0 B / ~20 ns, against 8,328 B / 3.7-6.9 us at
      503 known. This relies on KnownObjects key == PhysicsObj.ID ==
      Guid.Full. AddKnownObject and set_object_guid were checked; not every
@@ -1505,7 +1592,7 @@ IN.7 [MEDIUM-HIGH] IdentifyObject has no rate limit, and the existing check
 IN.8 [MEDIUM] Every say, emote and SPELL CAST walks all known creatures,
      allocating per creature in range
      Player_Magic.cs:602 (`OnTalk(spellWords);`, unconditional, also for weapon
-     spells and empty words); Player.cs:858; ObjectMaint.cs:735;
+     spells and empty words); Player.cs:859; ObjectMaint.cs:883;
      EmoteManager.cs:1513-1517
      OnTalk materialises every known creature (Select + OfType + ToList under
      the static lock) and calls EmoteManager.OnHearChat on each one in range.
@@ -1532,11 +1619,11 @@ IN.9 [LOW-MEDIUM] ChangeCombatMode rescans equipment before its own guard, and
 
 IN.10 [LOW-MEDIUM] MoveToState computes the run rate before knowing whether it
      is needed
-     MovementData.cs:99
+     MovementData.cs:102
          var speed = holdKey == HoldKey.Run ? creature.GetRunRate() : 1.0f;
-     Used only in the forward and sidestep branches (:113, :126). GetRunRate is
-     192 B and ~0.3 us of a 1,424 B / 0.85 us handler. FIX: compute it lazily
-     in the two branches.
+     Used only in the forward and sidestep branches (:116, :129). GetRunRate is
+     192 B and ~0.3 us of a 1,272 B / 0.85 us handler (1,424 B before
+     #4573's known-player list). FIX: compute it lazily in the two branches.
      Not verified: whether the retail client sets HoldKey.Run on stop and
      turn-only packets, which decides how often this saves anything.
      Confidence: PLAUSIBLE.
@@ -1550,7 +1637,7 @@ IN.11 [LOW] Smaller items
      - AppraiseInfo.cs:480-488 reads SpellDID and ProcSpell three times each.
      - GameEventIdentifyObjectResponse declares no initial capacity, so a 408 B
        reply grows its stream 256 -> 512.
-     - Player.cs:954 and :957: Jump makes two separate EnqueueBroadcast calls.
+     - Player.cs:963 and :966: Jump makes two separate EnqueueBroadcast calls.
      - GameActionSetSingleCharacterOption.cs:27 and :31 broadcast an ObjDesc
        without checking that the value changed.
      - AllegianceProfile.cs:32 `profile.Node.Monarch.TotalFollowers` recurses
@@ -1605,7 +1692,7 @@ REPRODUCED
       - H.4: the lambda captures the endPoint parameter, so the closure is
         created at method entry.
       - The NT.7 / F.4 clamp: a pure ack reuses CurrentValue
-        (NetworkSession.cs:747-748).
+        (NetworkSession.cs:845-846).
       - IN.1, IN.7 and IN.8.
 
 CORRECTIONS
@@ -1656,11 +1743,81 @@ G.E's order mostly stands. Changes:
     copy's time by user CPU (H.V), so the prototype's ratios do not
     transfer); its allocation and retention case is confirmed.
   - NT.7 stays last, and needs the clamp to CurrentValue.
+From the load tests (2026-12-12):
+  - NM.3 moves up, next to the trivial items: the position update is the
+    largest network allocation under load (8.0% of the bytes, against
+    5.6% for all sending). NM.4's slots are out; its writers go with NM.3.
+  - The spin limit of run 158 takes the thread-pool spinning that H.1 and
+    H.2 measure: about 7% of the server's CPU at 1,000 clients. How much
+    NT.2's receive thread and H.2's serial loop save on top of it was not
+    measured.
+  - NT.3's allocation case has a ceiling of about 4% of the allocated
+    bytes at 500 clients. Its retention case is small with clients that
+    acknowledge (L.2).
+  - L.1 is new: 2% of the heap is network state that most world objects
+    never use.
 
 NOT VERIFIED in Section H: production rates and object sizes; Windows; the
 retail client's ack behaviour and its acceptance of piggybacked headers or
 multi-group flushes; plugin behaviour under an appraisal limiter; the
 break-even point for parallel session ticking under load.
+
+================================================================================
+================================================================================
+SECTION L - FROM THE HEAP DUMPS OF THE LOAD TESTS (2026-12-12)
+================================================================================
+================================================================================
+
+Two dumps, each taken at the end of a run with its clients online
+(typestat-q27-base-1.txt and typestat-q28-base-1.txt, beside the dumps):
+  run 152:   500 clients, 243,486 world objects, 4,799 MB;
+  run 153: 1,000 clients, 299,152 world objects, 6,224 MB.
+MB is 10^6 bytes, as in loadtest-plan.txt.
+
+L.1  [LOW-MEDIUM, memory] Every world object carries network state that
+     most never use: 96 MB at 500 clients, 132 MB at 1,000 (2% of the heap)
+     WorldObjects/WorldObject.cs:65; Sequence/SequenceManager.cs:10;
+     WorldObjects/WorldObject_Properties.cs:867-868
+
+     public SequenceManager Sequences { get; } = new SequenceManager();
+     public MoveToState CurrentMoveToState { get; set; } = new MoveToState();
+     public MovementData CurrentMovementData { get; set; } = new MovementData();
+
+     The types of the Network namespace in the two dumps:
+                                                run 152      run 153
+         sequence managers and what they hold   61.9 MB      91.6 MB
+         MoveToState and MovementData           33.8 MB      40.8 MB
+         everything else                        30.2 MB      23.7 MB
+     SEQUENCES (run 152). The 243,486 SequenceManagers and their
+     Dictionaries are 25.3 MB with nothing in them. 67,200 of the
+     dictionaries have entries: 23.9 MB of Entry[] and 12.6 MB in 523,125
+     UShortSequences. GetSequence makes a sequence when a message that
+     carries it is first built (SequenceManager.cs:158-183), so no such
+     message was ever built for the other 176,286 objects. Which objects
+     those are was not checked.
+     MOVEMENT. CurrentMoveToState is read only by Player (Player.cs:996,
+     1013). CurrentMovementData is read only by Creature and Player
+     (Creature_Vitals.cs:205, Player.cs:991-1019, Player_Combat.cs:274,
+     Player_Tick.cs:387). About 20,000 of the 243,486 objects in run 152
+     are creatures or players, so about 30 MB of the 33.8 MB is never
+     read.
+     FIX, not built:
+       - make the two movement objects on first read (a getter with
+         `??=`): every reader, a mod included, sees what it sees today;
+       - make SequenceManager's Dictionary on the first GetSequence or
+         SetSequence. Its lock is the dictionary itself today, so that
+         needs a lock object of its own.
+     Not measured: what the fix leaves.
+
+L.2  The retransmit cache holds 17-32 packets a session (P.8, NT.7)
+     Run 152: 16,197 cached packets in 500 sessions (32 a session), with
+     46,613 fragments. Run 153: 16,775 in 1,000 sessions (17 a session),
+     with 49,157. By H.A's 336-1,152 B a cached packet that is 5-19 MB in
+     all. So with a client that acknowledges, P.8's 1 MB a session does
+     not happen, and NT.7's K is that of its first row.
+     The clients are Mag-ACClient: the retail client's ack interval is
+     still not verified. Why the total is the same at twice the sessions
+     was not looked into.
 
 ================================================================================
 END OF REPORT

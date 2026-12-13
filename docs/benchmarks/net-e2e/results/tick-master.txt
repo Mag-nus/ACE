@@ -1,0 +1,29 @@
+[env] .NET 10.0.15, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:28410 / 127.0.0.1:28411, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311239523  (ushort)=9058
+[tick] 1000 real sessions, state=WorldConnected, S2C packets so far 2000 (ConnectRequest + TimeSync each), cached per session 1
+
+=== (a) IDLE TICK, per session, nothing queued, timers quiesced (ack/resync pushed out by accessor) ===
+REAL  Session.TickOutbound, 1000 sessions round-robin              195.7 ns (med     197.6)        0.0 B
+COPY  docs LegacyTickSession.TickOutbound, 1000 round-robin         177.5 ns (med     179.7)        0.0 B
+REAL  Session.TickOutbound, ONE session (cache-hot)                178.7 ns (med     179.8)        0.0 B
+COPY  docs LegacyTickSession.TickOutbound, ONE session             175.2 ns (med     176.0)        0.0 B
+ref   DateTime.UtcNow                                               17.3 ns (med      17.5)        0.0 B
+ref   uncontended lock(obj){}                                        8.3 ns (med       8.4)        0.0 B
+ratio REAL/COPY (round-robin, best) = 1.10   REAL/UtcNow = 11.3   (4 UtcNow + 12 locks = 169 ns)
+check: S2C packets sent during the idle measurement = 0 (must be 0)
+
+=== (a) REAL NetworkManager.DoSessionWork() per CALL, sessions in the real 1000-slot sessionMap ===
+layout                             dop   ns/call best  ns/call med    B/call  ns/session  serial loop ns/call  overhead ns/call
+  10 sessions, low                      1           3773         3789    1576.0       377.3                 1788              1985
+  10 sessions, low                      4           3340         3613    2167.7       334.0                                       
+ 200 sessions, low                      1          38312        38430    1576.0       191.6                35982              2330
+ 200 sessions, low                      4          12978        13705    2169.6        64.9                                       
+1000 sessions, low                      1         200879       202036    1576.0       200.9               196390              4489
+1000 sessions, low                      4          55335        56336    2168.2        55.3                                       
+  10 sessions, spread                   1           3832         3848    1576.0       383.2                 1786              2046
+  10 sessions, spread                   4           3098         3276    2165.9       309.8                                       
+ 200 sessions, spread                   1          38293        38458    1576.0       191.5                36156              2137
+ 200 sessions, spread                   4          12667        12853    2167.6        63.3                                       
+   0 sessions (empty 1000-slot map)       1           1939         1944    1576.0
+check: S2C packets sent during DoSessionWork measurements = 0 (must be 0)

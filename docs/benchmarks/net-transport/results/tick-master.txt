@@ -1,0 +1,34 @@
+.NET 10.0.15, 8 cpus, ServerGC=False
+
+=== CLOCK sources (per call) ===
+DateTime.UtcNow                                                              16.7 ns/op (mean     16.9)       0.0 B/op
+Stopwatch.GetTimestamp                                                       16.0 ns/op (mean     16.1)       0.0 B/op
+Environment.TickCount64                                                       3.3 ns/op (mean      3.4)       0.0 B/op
+uncontended lock(obj){}                                                       8.5 ns/op (mean      8.5)       0.0 B/op
+ArrayPool<byte>.Shared Rent(3732)+Return (today, 8-frag bundle)               3.1 ns/op (mean      3.1)       0.0 B/op
+ArrayPool<byte>.Shared Rent(484)+Return (P.5 fix)                             3.2 ns/op (mean      3.2)       0.0 B/op
+
+=== IDLE session tick (nothing queued) - per session ===
+LEGACY Session.TickOutbound+NetworkSession.Update (1000 sessions)           181.4 ns/op (mean    182.5)       0.0 B/op
+P.4 AS WRITTEN: snapshot + early-return if now<nextSend&&now<nextAck&&now<nextResync      110.9 ns/op (mean    116.9)       0.0 B/op
+FAST   snapshot clock + dirty mask (1000 sessions)                           11.5 ns/op (mean     11.6)       0.0 B/op
+
+=== DoSessionWork outer loop over sessionMap[1000] - per CALL (body = idle legacy tick) ===
+Parallel.ForEach(map, dop=1) active=10                                     3467.1 ns/op (mean   6539.4)    1528.0 B/op
+Parallel.ForEach(map, dop=2) active=10                                     2204.6 ns/op (mean   2252.4)    1688.1 B/op
+Parallel.ForEach(map, dop=-1) active=10                                    3754.4 ns/op (mean   3780.1)    3075.9 B/op
+for loop over compact[10] (serial)                                         1778.7 ns/op (mean   1785.5)       0.0 B/op
+LINQ Where(!Equals(null,k)) over map[1000] (P.0b loop)                     2306.7 ns/op (mean   2333.2)      48.0 B/op
+plain for over map[1000] null-skip (P.0b fix)                               185.1 ns/op (mean    186.0)       0.0 B/op
+Parallel.ForEach(map, dop=1) active=200                                   36488.4 ns/op (mean  36571.9)    1528.0 B/op
+Parallel.ForEach(map, dop=2) active=200                                   19357.0 ns/op (mean  19692.0)    1688.0 B/op
+Parallel.ForEach(map, dop=-1) active=200                                   8581.7 ns/op (mean   8933.0)    3054.8 B/op
+for loop over compact[200] (serial)                                       35513.9 ns/op (mean  35606.2)       0.0 B/op
+LINQ Where(!Equals(null,k)) over map[1000] (P.0b loop)                     1540.3 ns/op (mean   1574.6)      48.0 B/op
+plain for over map[1000] null-skip (P.0b fix)                               183.7 ns/op (mean    185.3)       0.0 B/op
+Parallel.ForEach(map, dop=1) active=1000                                 179882.1 ns/op (mean 180401.5)    1528.0 B/op
+Parallel.ForEach(map, dop=2) active=1000                                  95693.2 ns/op (mean  96857.8)    1688.1 B/op
+Parallel.ForEach(map, dop=-1) active=1000                                 29875.1 ns/op (mean  30579.8)    3046.9 B/op
+for loop over compact[1000] (serial)                                     179039.8 ns/op (mean 179424.5)       0.0 B/op
+LINQ Where(!Equals(null,k)) over map[1000] (P.0b loop)                     2087.6 ns/op (mean   2091.7)      48.0 B/op
+plain for over map[1000] null-skip (P.0b fix)                               192.0 ns/op (mean    196.3)       0.0 B/op

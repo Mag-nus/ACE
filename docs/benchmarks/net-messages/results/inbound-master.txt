@@ -1,0 +1,11 @@
+new ClientMessage(byte[]) (MemoryStream + BinaryReader + opcode read) alloc=    160 B     137.2 ns
+closure + delegate + ActionEventDelegate (HandleClientMessage shape) alloc=    144 B      17.9 ns
+MoveToState parse (ClientMessage + 2 header reads + new MoveToState) alloc=    384 B     221.7 ns
+Talk parse: ClientMessage + ReadString16L(40) [BinaryReader.ReadChars] alloc=    432 B     198.5 ns
+Talk parse with span decode (prototype: cp1252 GetString over GetBuffer) alloc=    224 B      87.0 ns
+-- round 2 --
+new ClientMessage(byte[]) (MemoryStream + BinaryReader + opcode read) alloc=    160 B      25.5 ns
+closure + delegate + ActionEventDelegate (HandleClientMessage shape) alloc=    144 B      16.6 ns
+MoveToState parse (ClientMessage + 2 header reads + new MoveToState) alloc=    384 B     143.8 ns
+Talk parse: ClientMessage + ReadString16L(40) [BinaryReader.ReadChars] alloc=    432 B     102.6 ns
+Talk parse with span decode (prototype: cp1252 GetString over GetBuffer) alloc=    224 B      91.7 ns

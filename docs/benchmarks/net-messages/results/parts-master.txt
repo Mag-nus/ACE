@@ -1,0 +1,31 @@
+=== fixed per-message overhead ===
+new MemoryStream(16)                                         alloc=    104 B      88.3 ns
+new MemoryStream(16) + new BinaryWriter(ms)                  alloc=    144 B      26.4 ns
+new MemoryStream() + BinaryWriter + Write(uint)  [default cap] alloc=    384 B     106.7 ns
+byte[16]                                                     alloc=     40 B       5.4 ns
+=== sequences ===
+Sequences.GetCurrentSequence(ObjectInstance) (byte[2])       alloc=     32 B      56.1 ns
+Sequences.GetNextSequence(UpdatePropertyInt, prop) (byte[1]) alloc=     32 B      54.5 ns
+Sequences.GetSequence(ObjectInstance,0) (no bytes)           alloc=      0 B      49.3 ns
+=== PositionPack / motion intermediates ===
+new PositionPack(wo)                                         alloc=    264 B     447.4 ns
+new Origin(cell, pos)                                        alloc=     32 B       6.5 ns
+wo.Location (x1)                                             alloc=      0 B      42.4 ns
+new Motion(NonCombat, Ready)                                 alloc=    176 B      18.9 ns
+new MovementData(wo, motion)                                 alloc=    184 B      22.6 ns
+=== strings (WriteString16L path) ===
+Encoding.GetEncoding(1252)                                   alloc=      0 B      23.9 ns
+cp1252.GetBytes(string 40)                                   alloc=     64 B      79.9 ns
+WriteString16L(14 ch) [current]                              alloc=     64 B      87.2 ns
+WriteString16L(40 ch) [current]                              alloc=     96 B     124.3 ns
+WriteString16L_Proto(40 ch)                                  alloc=      0 B      60.5 ns
+WriteString16L_Proto(14 ch)                                  alloc=      0 B      37.4 ns
+Pad(2) [current]                                             alloc=     32 B      10.3 ns
+Pad(0) [current]                                             alloc=     24 B       7.7 ns
+Align() [current, len%4=0 -> pad 0]                          alloc=     24 B      14.9 ns
+Align() [current, len%4=2]                                   alloc=     32 B      19.2 ns
+WritePackedDword(100) [current]                              alloc=     32 B      11.0 ns
+WritePackedDword(100000) [current]                           alloc=     32 B      11.7 ns
+WritePackedDword_Proto(100000)                               alloc=      0 B       7.6 ns
+=== GetEncoding(1252) under 4-thread contention (ratio vs cached static, same run) ===
+4 threads x 2,000,000 GetEncoding(1252): 370 ms; same work single-threaded: 119 ms; 4 threads cached static: 4 ms

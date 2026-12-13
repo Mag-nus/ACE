@@ -26,14 +26,18 @@ static class Fanout
     {
         foreach (var n in new[] { 1, 10, 50, 150 })
         {
-            var known = new Dictionary<uint, PO>();
-            for (uint i = 0; i < n; i++) known[i] = new PO { WeenieObj = new Weenie { WorldObject = new PlayerR() } };
-            var rw = new ReaderWriterLockSlim(LockRecursionPolicy.SupportsRecursion);
+            // ObjectMaint.cs:869 since #4573: a presized List filled from the cached snapshot array, no lock and no LINQ
+            var snapshot = new PO[n];
+            for (int i = 0; i < n; i++) snapshot[i] = new PO { WeenieObj = new Weenie { WorldObject = new PlayerR() } };
             P($"GetKnownPlayersValuesAsPlayer replica, {n} known players", Program.Measure(() =>
             {
-                rw.EnterReadLock();
-                try { var l = known.Values.Select(v => v.WeenieObj.WorldObject).OfType<PlayerR>().ToList(); GC.KeepAlive(l); }
-                finally { rw.ExitReadLock(); }
+                var l = new List<PlayerR>(snapshot.Length);
+                foreach (var obj in snapshot)
+                {
+                    if (obj.WeenieObj.WorldObject is PlayerR player)
+                        l.Add(player);
+                }
+                GC.KeepAlive(l);
             }));
         }
         GameMessage msg = null;   // the message object itself is irrelevant to the array allocation

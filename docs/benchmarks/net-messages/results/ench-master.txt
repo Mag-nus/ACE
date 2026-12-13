@@ -1,0 +1,3 @@
+GetEnchantmentsTopLayerByStatModType (48-entry registry, 1 match): alloc=1208 B  1575 ns
+GetEnchantmentsTopLayerByStatModType (48-entry registry, 0 match):  alloc=584 B  625 ns
+GetEnchantmentsTopLayerByStatModType (2-entry monster registry, 0 match): alloc=584 B  260 ns

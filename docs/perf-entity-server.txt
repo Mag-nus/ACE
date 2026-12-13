@@ -64,13 +64,13 @@ SECTION B - BROADCAST AND ALLOCATION
 ================================================================================
 
 E.3  Every broadcast allocates a fresh recipient list
-     Physics/Common/ObjectMaint.cs:717, called from
-     WorldObject_Networking.cs:1044, 1378, 1415/1419/1446 and PlayersInRange
+     Physics/Common/ObjectMaint.cs:869, called from
+     WorldObject_Networking.cs:1044, 1378, 1415/1420/1447, NotifyPlayers
+     (1471) and PlayersInRange
 
-     GetKnownPlayersValuesAsPlayer() does
-     `Values.Select(...).OfType<Player>().ToList()` under a rwLock, allocating
-     a List<Player> plus two LINQ iterators for EVERY motion update, damage
-     message and state change.
+     GetKnownPlayersValuesAsPlayer() fills a new List<Player> from a
+     snapshot of the known players (no lock and no LINQ since #4573) for
+     EVERY motion update, damage message and state change.
 
      Messages scale as players x known-players, so this is O(P^2) allocations
      per landblock per second in a crowded area.

@@ -179,20 +179,21 @@ namespace NetE2E
         public static void Init(string logMode)
         {
             LogMode = logMode;
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); // Program.cs:61
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); // as Program.cs does
 
             if (logMode == "bridge")
             {
-                // Same wiring as Program.cs:110-115: log4net configured from xml, bridged into Microsoft.Extensions.Logging.
-                // The config is the shipped log4net.config(.example) with the same levels (root ALL, Packets INFO),
-                // file appenders redirected into ./logs and no console appender.
+                // Same wiring as Program.cs: SerilogSetup reads serilog.json and plugs Serilog into Microsoft.Extensions.Logging.
+                // The config is the shipped serilog.json.example with the same levels (Default Verbose, Packets Information),
+                // the file sink writing into ./logs and no console sink. ("bridge" is the mode's name from the log4net days.)
                 var dir = Path.Combine(AppContext.BaseDirectory, "logs");
                 Directory.CreateDirectory(dir);
-                var cfgPath = Path.Combine(dir, "log4net.e2e.config");
-                File.WriteAllText(cfgPath, Log4NetConfig.Replace("@DIR@", dir.Replace('\\', '/')));
-                var repo = log4net.LogManager.GetRepository(Assembly.GetEntryAssembly());
-                log4net.Config.XmlConfigurator.Configure(repo, new FileInfo(cfgPath));
-                ACE.Common.Logging.LogManager.Factory.AddProvider(new ACE.Server.Logging.Log4NetBridgeProvider(repo));
+                File.WriteAllText(Path.Combine(dir, ACE.Server.Logging.SerilogSetup.ConfigFileName), SerilogConfig);
+                // SerilogSetup looks in the working directory first
+                var cwd = Directory.GetCurrentDirectory();
+                Directory.SetCurrentDirectory(dir);
+                try { ACE.Server.Logging.SerilogSetup.Initialize(dir, false, dir); }
+                finally { Directory.SetCurrentDirectory(cwd); }
             }
             else if (logMode != "none") throw new Exception("log=bridge|none");
 
@@ -300,43 +301,37 @@ namespace NetE2E
 
         public static void ClearMap() { for (int i = 0; i < SessionMap.Length; i++) SessionMap[i] = null; }
 
-        const string Log4NetConfig = @"<log4net>
-  <appender name=""RollingFileAppender"" type=""log4net.Appender.RollingFileAppender"">
-    <file value=""@DIR@/ACE_Log.txt"" />
-    <appendToFile value=""false"" />
-    <rollingStyle value=""Size"" />
-    <maxSizeRollBackups value=""2"" />
-    <maximumFileSize value=""20480KB"" />
-    <staticLogFileName value=""true"" />
-    <layout type=""log4net.Layout.PatternLayout"">
-      <conversionPattern value=""%date [%thread] %-5level (%logger) %message%newline"" />
-    </layout>
-    <threshold value=""ALL"" />
-  </appender>
-  <appender name=""RollingFileAppender-WARN"" type=""log4net.Appender.RollingFileAppender"">
-    <file value=""@DIR@/ACE_Log-WARN.txt"" />
-    <appendToFile value=""false"" />
-    <rollingStyle value=""Size"" />
-    <maxSizeRollBackups value=""2"" />
-    <maximumFileSize value=""20480KB"" />
-    <staticLogFileName value=""true"" />
-    <layout type=""log4net.Layout.PatternLayout"">
-      <conversionPattern value=""%date [%thread] %-5level (%logger) %message%newline"" />
-    </layout>
-    <threshold value=""WARN"" />
-  </appender>
-  <logger name=""Packets"">
-    <level value=""INFO"" />
-  </logger>
-  <appender name=""asyncForwarder"" type=""Log4Net.Async.AsyncForwardingAppender,Log4Net.Async"">
-    <appender-ref ref=""RollingFileAppender"" />
-    <appender-ref ref=""RollingFileAppender-WARN"" />
-  </appender>
-  <root>
-    <level value=""ALL"" />
-    <appender-ref ref=""asyncForwarder"" />
-  </root>
-</log4net>";
+        const string SerilogConfig = @"{
+  ""Serilog"": {
+    ""Using"": [ ""Serilog.Sinks.Async"", ""Serilog.Sinks.File"", ""ACE.Server"" ],
+    ""MinimumLevel"": {
+      ""Default"": ""Verbose"",
+      ""Override"": {
+        ""Packets"": ""Information""
+      }
+    },
+    ""Enrich"": [ ""WithThread"" ],
+    ""WriteTo"": [
+      {
+        ""Name"": ""Async"",
+        ""Args"": {
+          ""configure"": [
+            {
+              ""Name"": ""File"",
+              ""Args"": {
+                ""path"": ""ACE_Log.txt"",
+                ""rollOnFileSizeLimit"": true,
+                ""fileSizeLimitBytes"": 20971520,
+                ""retainedFileCountLimit"": 3,
+                ""outputTemplate"": ""{Timestamp:yyyy-MM-dd HH:mm:ss,fff} [{Thread}] {Level:u3} ({SourceContext}) {Message:lj}{NewLine}{Exception}""
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}";
     }
 
     public sealed class Runs
