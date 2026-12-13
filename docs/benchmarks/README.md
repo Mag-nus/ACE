@@ -34,6 +34,13 @@ and were run on it on 2026-12-12: `net-e2e` and `net-transport` log through
 Serilog as the server does (#4558), and `net-messages` has the known-player
 list in master's shape (#4573).
 
+#4600 (one receive thread per listener) and #4602 (the position update without a
+`PositionPack`) were merged on 2026-12-13. The `*-master.txt` results are from before
+them, and `net-e2e` and `net-transport` still name the listener's receive
+`BeginReceiveFrom` in a label and two comments. The figures for #4600 in
+`perf-network.txt` NT.2 come from `net-e2e` with a `paced` mode that is not in this
+folder yet.
+
 ## Reading the results
 
 - **Allocation figures are exact and deterministic.** They are measured with
@@ -68,7 +75,7 @@ list in master's shape (#4573).
 | `physics-e2e/` | R.3, R.4 | Real `PhysicsObj.update_object` end to end on synthetic terrain, with each proposed fix built from a source diff. See below. |
 | `net-e2e/` | H.A-H.6 | The real `Session`, `NetworkSession`, `NetworkManager` and `ConnectionListener` over loopback. Modes: `behave`, `tick`, `systemic`, `sendcost`, `flush`, `retained`, `broadcast`, `inbound`, `e2e`, `ack`, `types`; `./run-all.sh` runs them all. |
 | `inbound-actions/` | IN.1-IN.11 | Real inbound handlers with a Player built by reflection over synthetic biotas. Modes: `appraise`, `find`, `move`, `proto`, `extra`, `count`. |
-| `socket-checks/` | H.1, H.A | Two small standalone programs: send cost by receive mode on the same socket, and whether a received `SocketAddress` equals a serialised endpoint. They need no ACE build. |
+| `socket-checks/` | NT.2, H.A | Two small standalone programs: send cost by receive mode on the same socket, and whether a received `SocketAddress` equals a serialised endpoint. They need no ACE build. |
 
 `net-e2e/results/`, `inbound-actions/results/` and `physics-e2e/results/` hold the
 outputs of the runs the reports quote. The `*-master.txt` files there, and in
@@ -101,10 +108,12 @@ dotnet out/pg1/PhysE2E.dll measure a
   -p:UseAsp=true -o out/master`.
 - `walk --dump` and `walk --compare` run the identical-results check.
 - `checks` and `los` are the runs behind `bugs-physics.txt` (2026-12-12): the real
-  methods of M.1, G.2, G.9 and G.13, and the real `IsDirectVisible` for Q.3.
-  `variants/h2clear/source.diff` is H.2's one-line fix against master, and
-  `results/bugs-2026-12-12.txt` has the outputs, with H.2's `measure` and `walk` runs
-  on master and on that fix.
+  methods of M.1, G.9 and G.13, and the real `IsDirectVisible` for Q.3. `checks` also
+  runs the stationary ballistic solver straight above the shooter, which #4599 changed.
+  `variants/h2clear/source.diff` is the shadow dictionary's one-line `Clear()` against
+  the master of that day (master has it since #4599), and
+  `results/bugs-2026-12-12.txt` has the outputs, with the `measure` and `walk` runs on
+  that master and on the fix.
 - Count calls with `DOTNET_JitNoInline=1`. A Harmony prefix is bypassed wherever
   the JIT inlined its target.
 - Set `ACE_SRC` to use a source tree other than `../../../Source`.
