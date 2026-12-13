@@ -534,6 +534,16 @@ measured window.
                       times of 154-158 are estimates); 158 ends
                       about 06:00, after the user's 8 hours.
                       153, 154 and 156 end with a heap dump.
+  165  12th 22:00     q30-base-1                abm3     dungeons  queued
+  166  12th ~23:18    q30-r1-1                  q30r     dungeons  queued
+  167  13th ~00:36    q30-pos-1                 q30p     dungeons  queued
+  168  13th ~01:54    q30-base-2                abm3     dungeons  queued
+  169  13th ~03:14    q30-r1-2                  q30r     dungeons  queued
+  170  13th ~04:32    q30-pos-2                 q30p     dungeons  queued
+                      165-170: queue30 and queue31 (C.26), armed
+                      for 22:00 on the user's word. 1,000 clients,
+                      27% of the dungeons. 168 ends with a heap
+                      dump.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -6600,6 +6610,106 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
      run 164; speed probe 62.6 ms in both (max 64.2 and 76.3).
      The VM's disk has 439 MB free.
 
+C.26 queue30 and queue31: the physics tick's walk and the position
+     update's intermediate objects (12-13 December; armed for 22:00
+     on the user's word)
+     THE USER, 21:27 on the 12th: "We will defer spell-rows and
+     thread-pool for now. The architecture changes are too large. At
+     10 pm, start a new run that tests the following: physics tick
+     walks every object (R.1); monster position update's temporary
+     objects. Try to get the world tick time up to 10 ms but do not
+     exceed 1000 concurrent players."
+     THE LOAD: as C.25 (1,000 clients 0.5 s apart, /loadtest 535 s
+     after ready, 30 minutes of warm-up, a 45 minute window), with
+     27% of the dungeons in place of 20. Why 27: the 1,000-client
+     runs at 20% had 8.2-8.7 ms a world update. 1,000 clients alone
+     had 2.8 ms (2 December), and 500 clients had 6.35 ms at 15% and
+     about 7.4 at 20% (other builds): a percent is 0.21-0.28 ms, so
+     10 ms is at 26-28%. NOT RUN BEFORE at 27%. The memory is an
+     estimate: 10.9-11.2 GB of RSS at the peak (10.0-10.2 at 20%),
+     which leaves about 2 GB available.
+     THE BUILDS, scratch branches in /home/user/ace-nb:
+       abm3   ab-master3 7bb711d13: master fc77a7caf + the three
+              harness commits of C.24, picked without a conflict.
+       q30r   q30-r1 f796f868f, new (D.22 4b; perf-physics.txt R.1
+              and R.V). Landblock.TickPhysics calls
+              UpdateObjectPhysics on every Creature, as before, and
+              of the other objects only on those in a list.
+              IN: an object that is not a Creature is put in when it
+              is added to the landblock, and when its PhysicsObj is
+              activated, starts animating or becomes a missile.
+              TransientState and IsAnimating are now properties that
+              see the flag go up, so the eight sites of R.V are
+              covered without a hook at each, and MotionInterp.cs:231
+              too, which R.1 did not list. A wake-up goes through a
+              locked queue that the landblock empties at the start of
+              its tick.
+              OUT: after its update, when UpdateObjectPhysics would
+              return at once (no PhysicsObj, or not active, or not a
+              missile, not animating and past its first two updates).
+              THE CHECK IS IN THE BUILD: every 600 ticks (10 s) a
+              landblock walks all its objects, as master does every
+              tick, and counts and puts in the ones that should have
+              been in the list ("[R1] not in the list", a warning for
+              the first 60). Once a minute the log has the sums:
+              "[R1] ... landblock ticks: ... objects in them, walked
+              ... creatures and ... others".
+              NOT IN IT: the creatures. Every one is still walked.
+              R.V's cases for them (death, falling asleep, the 5 Hz
+              throttle) are not built.
+              OTHER DIFFERENCES FROM MASTER: the order of the updates
+              in a tick (creatures first, then the list); an object
+              that wakes during the physics tick is updated in the
+              next tick (master: in the same tick if it comes later
+              in the dictionary).
+       q30p   q30-pos 129f97f17, new (D.22 2a).
+              GameMessageUpdatePosition writes the flags, the cell,
+              the position, the rotation, the velocity, the placement
+              and the four sequences itself, with the same reads in
+              the same order, without the PositionPack, its Origin
+              and the four 2-byte arrays. SequenceManager gains
+              GetCurrentSequenceValue and GetNextSequenceValue
+              (ushort). The message's public PositionPack field stays
+              and is null: a PR has to decide about that field
+              (mods).
+     CHECKED BEFORE THE START (no load; runs/smoke-q30):
+     - q30p, tools/posrig (the real message against the real
+       PositionPack and its writer on one WorldObject, the sequences
+       set alike before each): 200,000 random states, 0 with
+       different bytes, 0 with different sequence values afterwards
+       (no PhysicsObj 40,070, admin move 49,662, velocity 79,540,
+       placement 100,204, on the ground 79,877, a sequence at its
+       wrap 7,717; 128 flag values, payloads of 32-64 bytes). One
+       message allocates 248 B against 512 B on abm3 and takes
+       119-120 ns against 130-131 (one thread, workstation GC,
+       2,000,000 messages a round, each build twice).
+     - q30p with 5 clients for 100 s: the scripts start and reach
+       their dungeon, no error on either side.
+     - q30r with 20 clients for 110 s: 407 audits, 0 objects missing
+       from the list. Without the /loadtest load the creatures are
+       69-71% of the objects in ticking landblocks (10,768,204 of
+       15,268,957 in one minute), so there the list takes 30% off
+       the walk. Run 152 had 30,996 corpses and about 17,500
+       creatures in 69,716 objects: what the list takes off under
+       load is what run 166 counts.
+     THE CLIENT IS NEW: /home/user/mag-cli/src is the share's working
+     tree at 68cc9eb (9 December; 0f45645 before), and loadtest.lua
+     is the share's scripts/loadtest.lua with its macros folder
+     beside it (it loads macros/AutoRecharge.lua; the first check
+     failed on a wrong folder). Each client now logs about 25
+     warnings at its start ("/config '...' didn't take"); what they
+     mean for the client is not looked at. The old copy and script
+     are kept (src-0f45645, run/loadtest.lua.0f45645). These runs
+     compare with each other only.
+     THE VM restarted on the 12th (up since about 16:00): hostload.py
+     and probe.py run again from 21:35. The database host is
+     192.168.144.129 (8,488 characters, 31,068,696 spell rows, as on
+     the 8th). spellcount.sh reads builds/abm3 (builds/pq is gone).
+     THE ORDER (first runs first): 165 q30-base-1, 166 q30-r1-1, 167
+     q30-pos-1 (plan-q30.txt); then 168 q30-base-2 with the heap
+     dump, 169 q30-r1-2, 170 q30-pos-2 (plan-q31.txt, read when
+     queue30 ends). About 78 minutes each: the last ends about 05:50.
+
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
      cores: world update 25.1 ms against a 16.7 ms budget. (S.1)
@@ -7709,8 +7819,10 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            Origin 0.54, GameMessage[] 0.45.
            GameMessageUpdatePosition builds a PositionPack ("todo:
            avoid create intermediate object" in the code) with an
-           Origin and four 2-byte sequence arrays. NOT BUILT.
-           PositionPack is a public field of the message (mods).
+           Origin and four 2-byte sequence arrays. BUILT as q30p
+           (C.26): 248 B a message for 512, the same bytes; in
+           queue30. PositionPack is a public field of the message
+           (mods), null in that build.
         c. Saves, 8.6 (SaveBiota, inclusive; DoSaveBiota 5.5 as a
            first frame, LoadPopulatedCollections 1.9). The user's
            branch spell-rows (D.20 c, C.25) takes the tracked spell
@@ -7786,11 +7898,13 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            1.85 ms of thread time in the updates, on 4 world
            threads (C.16 noted its narrow width). R.1's benchmark
            has 25 ns an object at 100,000 objects, which would be
-           1.7 ms of thread time a tick here. NOT MEASURED in the
-           server: first a count (objects walked against objects
-           updated, a tick), then R.1's list of the objects that
-           can need an update. That is a coupling change, and R.V
-           found R.1's wake-up list incomplete.
+           1.7 ms of thread time a tick here. BUILT as q30r (C.26)
+           for the objects that are not creatures: a list of the
+           objects that can need an update, with the count (objects
+           in ticking landblocks against objects walked) and a
+           check of the wake-ups in the build. In queue30. It is a
+           coupling change, and R.V found R.1's wake-up list
+           incomplete: q30r hooks the flags themselves.
         c. THREAD-POOL WORKERS WAITING FOR THE NEXT PARALLEL LOOP:
            12.8% of the managed samples have
            LowLevelLifoSemaphore.Wait or WaitForSignal as their leaf
@@ -7802,17 +7916,20 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            in ACE.Server.csproj. Not a PR yet.
         d. Outside the tick: sending 7.1% of the managed samples,
            saves 4.3 (with the database driver's reads).
-     WHAT TO DO NEXT, by what is known (as of 12 December):
-     - Written, each with a PR doc from one run of each build
-       (C.25), and each needs a fresh A/B on master before its PR:
-       spell-rows (3a: 1.4 GB of live heap at 1,000 players) and
-       thread-pool (4c: 7% of the CPU).
+     WHAT TO DO NEXT, by what is known (as of 12 December, 22:00):
+     - DEFERRED BY THE USER on the 12th ("The architecture changes
+       are too large"): spell-rows (3a: 1.4 GB of live heap at 1,000
+       players) and thread-pool (4c: 7% of the CPU). Each has a PR
+       doc from one run of each build (C.25) and would need a fresh
+       A/B on master before a PR.
+     - IN QUEUE30 AND QUEUE31 (C.26, runs 165-170): the physics
+       tick's walk (4b, build q30r, the objects that are not
+       creatures) and the position update's intermediate objects
+       (2a, build q30p).
      - Built, one run, no branch for a PR: q28-small (the heartbeat
        list's node and SelectTargetingTactic, run 157).
-     - To build: the position update's intermediate objects (2a,
-       8% of the allocated bytes).
-     - To measure before building: the physics tick's walk (4b),
-       the spell projectile (1), target tracking (2d).
+     - To measure before building: the spell projectile (1), target
+       tracking (2d).
      - Not a candidate any more: lock waits (4a).
 
 

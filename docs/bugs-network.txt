@@ -9,7 +9,9 @@ Companion document: perf-network.txt
 
 VERIFICATION (pass of 2026-12-12, master fc77a7caf; line numbers are master's)
   Every finding's code was read again on master.
-  RUN : N.14 (a rig that calls the real ProcessPacket, on master).
+  RUN : N.14 (a rig that calls the real ProcessPacket, on master and with
+        the fix of upstream PR #4599, which is written and not merged:
+        delete N.14 when it merges).
         F.2 was observed on the real NetworkSession on 2026-11-25;
         perf-network.txt H.3 has master's figures.
   BY READING : everything else. Spot-check before fixing.
@@ -113,10 +115,25 @@ N.14 Out-of-order packets are held without a cap between retransmit requests
      counts a fragment when ProcessFragment holds it, and a held packet's
      fragments have not been through ProcessFragment.
 
-     FIX (not written): check the range before the packet is stored, and
-     cap the entries. Not measured: how far ahead a retail client's
-     packets arrive in the captures, which sets the safe range.
-     Confidence: one burst VERIFIED with the rig; the rest by reading.
+     FIX WRITTEN (upstream PR #4599, not merged): the reordering stage
+     keeps a packet only when its sequence is at most MaximumEffortLevel
+     past the one after the next expected (desired+1 to desired+257), and
+     drops it otherwise. It adds no new way to end a session:
+     DoRequestForRetransmission ends it as before. At most 257 packets
+     are held.
+     MEASURED with the rig (its modes "packets" and "window"):
+         packets sent                         master held      fix held
+         1, then 100,000 from far ahead       100,001, 83.6 MB  1, 0.0 MB
+         1,000 with sequences 3 to 1,002      1,000             257
+     200 packets in range and then the missing one: all 201 are handled,
+     on both.
+     WHY THE RANGE IS SAFE, by reading: a packet with an encrypted
+     checksum that is further ahead already fails VerifyCRC, because
+     CryptoSystem.Search gives up after MaximumEffortLevel keys. Only
+     packets with a plain checksum reached the buffer from that far.
+     NOT RUN over a socket or with a client. Not measured: how far ahead
+     a retail client's packets arrive in the captures.
+     Confidence: the bursts VERIFIED with the rig; the rest by reading.
 
 
 SECTION B - MEDIUM SEVERITY
@@ -309,9 +326,8 @@ I.10 (was N.10, retracted 2026-12-12) AppraiseInfo.cs:126-129 does
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. N.14 Check an out-of-order packet's range before it is held, and cap
-          the entries. Memory growth from one session, shown for one
-          burst with a rig.
+  1. N.14 Written: upstream PR #4599 (12 December, not merged). The range
+          of an out-of-order packet is checked before it is held.
   2. N.8  Contract tracker null check - a stale contract id makes a character
           permanently unable to log in.
   3. N.5  Re-validate SessionState at execution time - the delete-during-

@@ -36,7 +36,10 @@ VERIFICATION (2026-12-12, master fc77a7caf; line numbers are master's)
   RUN ON MASTER'S RELEASE BUILD:
       H.2   docs/benchmarks/physics-e2e; and the one-line fix, built and
             compared with master
-      M.1, G.2, G.9, G.13   the real methods, called from a test program
+      H.1, G.1, G.2, G.20   the real methods on master and with the fix
+            of PR #4599, from a test program (on the test VM:
+            /home/user/ace-lt/handoff/high-bugs-2026-12-12/Program.cs)
+      M.1, G.9, G.13   the real methods, called from a test program
       Q.3   the real WorldObject.IsDirectVisible, in the harness's world
   COMPARED WITH THE CLIENT (acclient-AI-RE, 2013-09 11.4186: decompiled
   source, not checked against the binary):
@@ -46,8 +49,11 @@ VERIFICATION (2026-12-12, master fc77a7caf; line numbers are master's)
       the client does the same, so not a porting bug (Section D):
             D.7-D.13 (were M.4, M.5, M.6, G.8, G.10, G.15, G.18), and the
             caller in G.13
-  RUN BY PASS 3, NOT AGAIN: G.1's 200,000-shot harness. Trajectory.cs has
-      not changed since 2019.
+  FIXES WRITTEN, NOT MERGED: H.1, H.2, G.1, G.2, G.7 and bugs-network.txt
+      N.14 are upstream PR #4599 (branch high-bugs, 12 December), with a
+      unit test for H.1, G.1, G.2 and G.7. Delete the six findings when it
+      merges. Writing the fixes corrected H.1, G.1 and G.2 (see each) and
+      found G.20.
   BY READING ONLY: everything else. Spot-check before fixing.
 
 WHY THIS CODE IS UNUSUAL
@@ -68,7 +74,7 @@ SECTION A - HIGH SEVERITY
 ================================================================================
 
 H.1  Inverted early-out runs the collision sweep when NO collision occurred
-     Sphere.cs:374-381   [VERIFIED DIRECTLY - pass 2; the client differs]
+     Sphere.cs:374-381   [RUN on master, 2026-12-12; the client differs]
 
          if (!CollidesWithSphere(disp, radsum))
          {
@@ -92,18 +98,26 @@ H.1  Inverted early-out runs the collision sweep when NO collision occurred
          { ... sweep ... }
          return TransitionState.OK;
 
-     FAILURE: a single-sphere object (dropped item, missile - anything where
-     isCreature is false) on a Collide retry pass against a sphere obstacle it
-     has already been adjusted clear of. Line 392 computes
-
+     WHERE IT IS REACHED: a mover with ONE sphere, on a Collide pass (the
+     pass after a collision: SpherePath.SetCollide, from Sphere.cs:447,
+     CylSphere.cs:380 and BSPTree.cs:217), against an obstacle that is
+     tested by its spheres (no physics BSP and no cylinder spheres) and is
+     neither a missile nor a creature (isCreature, PhysicsObj.cs:410, is
+     about the obstacle). Line 392 then computes
          Math.Sqrt(diff*diff - (disp.LengthSquared() - radsum*radsum) * lenSq)
+     for a mover that touches nothing.
 
-     With no collision, disp.LengthSquared() > radsum*radsum, so the
-     discriminant can go negative and Math.Sqrt returns NaN. Because every
-     comparison against NaN is false, the NaN is silently laundered into an OK
-     via the IsWalkableAllowable path. Alternatively, when the extended line of
-     motion does cross the obstacle, a real root outside the valid window
-     produces a spurious Collided for an object touching nothing.
+     RUN (the real method on master's Release build and with the fix: a
+     one-sphere mover and an obstacle sphere, both of radius 5, Collide
+     set, WalkInterp 1):
+         the mover                               master        with the fix
+         stands still, clear of the sphere       Collided      OK
+         moves at the sphere, stops 10 short     Collided      OK
+         moves past it, 10 clear                 OK (a NaN)    OK
+         moves into the sphere                   Collided      Collided
+     So master reports a collision for an object that touches nothing, and
+     reaches its one right answer through a NaN (every comparison with it
+     is false). NOT TRACED: what the wrong Collided looks like in game.
 
      THE CLIENT has the combined guard (CSphere::intersects_sphere,
      cgeometry/CSphere.c:868-871):
@@ -111,42 +125,24 @@ H.1  Inverted early-out runs the collision sweep when NO collision occurred
              || num_sphere > 1 && collides_with_sphere(&disp2, radsum))
      so this is a porting slip, and the fix is the client's code.
 
-     FIX: restore the combined guard, mirroring CylSphere.cs:301.
+     FIX WRITTEN (upstream PR #4599, not merged): the client's guard,
+         if (!CollidesWithSphere(disp, radsum))
+         {
+             if (transition.SpherePath.NumSphere <= 1
+                 || !CollidesWithSphere(disp_, radsum))
+                 return TransitionState.OK;
+         }
 
-     *** THERE IS A TEST FOR THIS PATH, AND IT PASSES ANYWAY ***
-     [VERIFIED DIRECTLY - read the test]
-     ACE.Server.Tests/Physics/SphereTests.cs:145-154
-     (Sphere_IntersectsSphere_Inner) exercises EXACTLY this defect path:
-
-         transition.SpherePath.NumSphere = 1;
-         transition.SpherePath.GlobalSphere[0] = sphereNonCollide;
-         SetCenter(transition);
-         var transitionState = sphere.IntersectsSphere(transition, false);
-         Assert.AreEqual(TransitionState.OK, transitionState);
-
-     NumSphere == 1, a non-colliding sphere, and isCreature: false - i.e. past
-     the `if (isCreature) return OK;` guard, on the vulnerable branch - and it
-     asserts OK.
-
-     The test is in the repository and passes. That does NOT refute this
-     finding. It means the expected answer is being reached THROUGH the sweep
-     math rather than via the early-out, because the early-out is dead on this
-     path. The test therefore cannot distinguish "the early-out works" from
-     "the sweep happens to return OK", and provides NO protection for this
-     branch.
-
-     IMPLICATIONS FOR WHOEVER FIXES THIS:
-       - Do not treat the passing test as evidence the branch is correct.
-       - After restoring the guard, this test should still pass - that is
-         necessary but not sufficient.
-       - ADD a case that fails against the CURRENT code: a single-sphere,
-         non-creature object on a Collide retry pass against an obstacle it has
-         already been adjusted clear of, asserting OK. That is the geometry
-         where the fall-through produces either a NaN-laundered OK or a
-         spurious Collided, and it is the only way to lock the fix in.
-
-     This is the clearest example in the audit of why "there is a test for it"
-     is not the same as "it is covered".
+     THE EXISTING TEST DOES NOT REACH THIS BRANCH. [Corrects passes 2 and
+     3, which said that Sphere_IntersectsSphere_Inner
+     (ACE.Server.Tests/Physics/SphereTests.cs:145-154) "exercises EXACTLY
+     this defect path" and gets its OK through the sweep. Found when the
+     fix was written.] The test never sets SpherePath.Collide, so the
+     method returns from the `if (!transition.SpherePath.Collide)` block
+     above and line 374 never runs. That is why it passes, on master and
+     with the fix. PR #4599 adds
+     Sphere_IntersectsSphere_NotTouching_OnCollidePass, which sets Collide:
+     it fails on master and passes with the fix.
 
 H.2  An object's shadow entries are never pruned: one stale entry for every
      cell it has ever been in
@@ -188,6 +184,11 @@ H.2  An object's shadow entries are never pruned: one stale entry for every
          1,499 obstacles) has the same position, cell, orientation and
          state on every update, and the same shadow cells;
        - ACE.Server.Tests: 59 pass and 2 fail, as on master.
+     FIX WRITTEN (upstream PR #4599, not merged). Measured again on that
+     branch, with its five other fixes (five alternating rounds, best of 9
+     repetitions): a 0.76-0.78 us on master and 0.76-0.82 with the fixes,
+     a-roamed 0.99-1.06 and 0.76-0.80. The 200,000-update walk is the same
+     again, and all 32 scenarios of the harness give master's hash.
      Section H lists every reader of the dictionary, and what the walk does
      not exercise. The outputs are in
      docs/benchmarks/physics-e2e/results/bugs-2026-12-12.txt, the fix in
@@ -431,26 +432,24 @@ D.13 (was G.18) MotionTable.re_modify copies the state and then reads
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. H.2  ShadowObjects.Clear() in remove_shadows_from_cells. One line, the
-          client's behaviour, built and compared with master: 0.23 us less
-          per update after 256 cells, the same walk, the same test results.
-  2. H.1  Sphere.cs:374-381 inverted early-out. Small and self-contained;
-          the client and the sibling CylSphere code give the shape to copy.
-  3. M.1  CollisionInfo - a two-line fix affecting all slope and slide
+  IN UPSTREAM PR #4599 (12 December, not merged): H.1, H.2, G.1, G.2, G.7,
+  with bugs-network.txt N.14. Delete them here when it merges.
+  1. M.1  CollisionInfo - a two-line fix affecting all slope and slide
           handling. The client normalises the field.
-  4. Q.3  Line of sight through ID-0 objects: compare references, as the
+  2. Q.3  Line of sight through ID-0 objects: compare references, as the
           client does.
-  5. M.3  CylSphere end-cap branch - mechanical, verifiable against the
+  3. M.3  CylSphere end-cap branch - mechanical, verifiable against the
           adjacent correct branch and the client.
-  6. Q.1  BBox.LocalToGlobal: seed Max from the min corner, as the client
+  4. Q.1  BBox.LocalToGlobal: seed Max from the min corner, as the client
           does. Boxes grow, so objects register in more cells.
-  7. G.1, G.2, G.7, G.11 (Section G): small and live.
-  8. L.1-L.4 and the cell arrays (Section H) as cleanup.
-  9. M.2  BSPTree / FindTimeOfCollision LAST, despite its severity - see the
+  5. G.20 the moving-target solver's two signs, and G.11 (Section G): small
+          and live.
+  6. L.1-L.4 and the cell arrays (Section H) as cleanup.
+  7. M.2  BSPTree / FindTimeOfCollision LAST, despite its severity - see the
           risk note under M.2.
 
-  Only 1 was built and run against master. 2-6 change what collides with
-  what. Each needs a run like H.2's before it is called safe
+  None of 1-4 was built and run against master. They change what collides
+  with what. Each needs a run like H.2's before it is called safe
   (docs/benchmarks/physics-e2e, `walk` with --dump and --compare, shows
   what changes) and a test in game.
 
@@ -474,8 +473,12 @@ decompiled client. Of the findings then open:
      3 of pass 3's highs have no caller on the server       -> G DORMANT
      H.2 was a different defect from the one described      -> Sections A, H
      Q.2 is never reached, and part of G.9 was wrong
-NOT COMPARED WITH THE CLIENT: G.1, G.2, G.4, G.6, G.14, L.1, L.2, L.4, L.6,
-Q.4, Q.5 and the Command/ block.
+NOT COMPARED WITH THE CLIENT: G.1, G.2, G.4, G.6, G.14, G.20, L.1, L.2, L.4,
+L.6, Q.4, Q.5 and the Command/ block.
+WRITING THE FIXES (12 December, PR #4599) corrected three findings that
+every pass had carried: G.1 and G.2 do not leak a projectile, and H.1's
+"test for this path" never reaches the path. A failure a pass describes but
+did not trace to its end is not yet a finding.
 
 PASS 3 IS IN SECTION G BELOW. It is kept in its own section rather than
 interleaved, because it covers a disjoint region - Animation/, Managers/,
@@ -523,49 +526,6 @@ SECTION G - PASS 3 FINDINGS (Animation/, Managers/, Command/, Trajectory,
 
 --- G HIGH SEVERITY ---
 
-G.1  [VERIFIED EMPIRICALLY] NaN accepted as a projectile impact time -
-     projectiles that never hit, never expire, and leak
-     Trajectory.cs:425-450
-
-     SolveQuartic initialises s0..s3 to double.NaN and returns 1-3 for most
-     inputs, leaving NaN in the tail slots. Line 429 sorts all four REGARDLESS
-     of numTimes, and .NET's Array.Sort(double[]) NaN-prepass moves NaNs to
-     INDEX 0. The `if (t <= 0) continue` filter at line 440 does not reject
-     NaN, because every comparison against NaN is false.
-
-     EMPIRICAL RESULT: of 200,000 randomised shots, 19 of 104,581 successful
-     solves returned numSolutions == 2 with time = NaN and s0 = <NaN,NaN,NaN>.
-     TRIGGER: a close, fast target with vertical velocity - a strafing or
-     jumping player at roughly 5 metres.
-
-     FAILURE: the live caller WorldObjects/Creature_Missile.cs:329 checks only
-     `numSolutions > 0` and returns the NaN vector as the projectile velocity.
-     The projectile's position becomes NaN permanently; it never registers a
-     collision, never expires, and leaks as a live physics object for the rest
-     of the server's uptime.
-
-     FIX: skip `double.IsNaN(t)` in the loop, and only sort/scan
-     times[0..numTimes-1].
-
-G.2  [VERIFIED EMPIRICALLY] Stationary ballistic solver lacks a
-     zero-ground-distance guard its two siblings both have
-     Trajectory.cs:321-349
-
-     `proj_pos == target` (line 302) catches only exact 3D equality. When XY
-     matches but Z differs - a target directly overhead, i.e. flying, on a
-     platform, or a self-cast - groundDist is 0, Vector3.Normalize(diffXY)
-     yields NaN, and gx is 0. CONFIRMED BY EXECUTION, and again on master's
-     build on 2026-12-12 (the real method, a target 5 m straight above the
-     shooter): returns 1 with s0 = <NaN,NaN,NaN>, t0 = 0.
-
-     SolveBallisticArc:482 and solve_ballistic_arc_lateral:533 both have
-     `if (lateralDist == 0) return false;` - the correct pattern is present
-     twice in the same file and simply missing here.
-
-     Also `numSolutions = lowAng != highAng ? 2 : 1` (line 341) is a float
-     equality test that should be an epsilon compare on root.
-
-
 G.7  Target-timeout transition is unreachable, producing a stuck MoveTo
      Managers/TargetManager.cs:62-72   [the client differs]
      A guard added to dodge an NRE -
@@ -578,15 +538,30 @@ G.7  Target-timeout transition is unreachable, producing a stuck MoveTo
      loop.
      FAILURE: SetTarget on an object GetObjectA cannot resolve never times out,
      so MoveToManager.HandleUpdateTarget never sees a non-OK status and never
-     calls CancelMoveTo(ObjectGone). The same early return also skips
+     calls CancelMoveTo. The same early return also skips
      LastUpdateTime and the voyeur loop, so objects that target this one
      stop getting its position. [By reading. How often a target fails to
      resolve was not measured.]
+     WHEN: TargetPosition is null exactly until the first update
+     (ReceiveUpdate replaces TargetInfo with a copy of the update). A
+     target does not answer when ServerObjectManager.GetObjectA returns
+     null, or when the target cannot resolve the voyeur. The guard came
+     with #991 (0318370c9).
      A commented-out Console.WriteLine at line 64 marks prior debugging here.
-     FIX (about 6 lines, not written): the NRE the guard dodges is the
-     TargetInfo copy (TargetInfo.cs:44-56) taking a null TargetPosition.
-     The client's is a value and never null. Let the copy take a null, then
-     remove the guard.
+     FIX WRITTEN (upstream PR #4599, not merged): the NRE the guard dodged
+     is the TargetInfo copy (TargetInfo.cs:44-56) taking a null
+     TargetPosition; the client's is a value and never null. The copy now
+     takes a null, and the guard is gone. WHAT A TIMEOUT THEN REACHES, by
+     reading: MoveToManager.HandleUpdateTarget (623-666) and
+     StickyManager.HandleUpdateTarget (54-66) read positions only when the
+     status is OK; a timeout gives CancelMoveTo(WeenieError.NoObject) and
+     WeenieObj.OnMoveComplete: a monster returns at once for a status that
+     is not None (Monster_Navigation), a player gets a failed move
+     (Player_Move: the weenie error and HandleActionCancelAttack, or the
+     MoveTo2 path).
+     VERIFIED by the PR's unit test only
+     (TargetManager_TargetWithoutUpdate_TimesOut, which fails on master);
+     not run with a client.
 
 --- G DORMANT: NO CALLER ON THE SERVER (pass 3 rated these HIGH) ---
 Each would fail at once if it were called, and none is. A Harmony mod could
@@ -645,6 +620,115 @@ G.6  Four defects in InterpolationManager
      Wiring it up would fail immediately in four different ways.
 
 --- G MEDIUM SEVERITY ---
+
+G.1  [RUN on master, 2026-12-12] NaN accepted as a projectile impact time:
+     a shot at a moving target that could be made is refused
+     Trajectory.cs:425-450
+     [Pass 3 rated this HIGH for a projectile leak. There is none: below.]
+
+     SolveQuartic initialises s0..s3 to double.NaN and leaves NaN in the
+     slots it does not fill. Line 429 sorts all four REGARDLESS of numTimes,
+     and .NET's Array.Sort(double[]) moves NaNs to INDEX 0. The
+     `if (t <= 0) continue` filter at line 440 does not reject NaN, because
+     every comparison against NaN is false.
+
+     TRIGGER: every quartic with exactly two real roots. The two NaNs sort
+     to the front and the loop reads them as the two times. [Corrects pass
+     3's "19 of 104,581 solves" and its "close, fast target with vertical
+     velocity".]
+     RUN (the real method on master's Release build, 200,000 random shots
+     of each kind, gravity 9.8):
+         distance, projectile, target             solved    NaN velocity
+         1-60 m, 20-50 m/s, to 8 m/s              182,514          0
+         1-10 m, 10-40 m/s, to 10 m/s             176,960      4,926
+         0.5-6 m, 5-20 m/s, to 12 m/s              99,030     23,085
+     One case: origin (0,0,0), target (5,0,0) moving at (-10,-4,4), speed
+     10. The roots are 0.2665 and 1.9208 s; master returns 2 solutions
+     with s0 = NaN.
+
+     FAILURE: Creature_Missile.cs:329 checks only `numSolutions > 0` and
+     returns the NaN vector. NO PROJECTILE LEAKS [corrects pass 3, which
+     had it live with a NaN position for the rest of the uptime]:
+     Creature.LaunchProjectile (Creature_Missile.cs:82-92) starts with
+     `if (!velocity.IsValid())`, which tests for NaN. A player gets
+     WeenieError.YourAttackMisfired and no projectile is made; a monster's
+     shot is not launched. The cost is the shot: 2.8% of the close shots
+     above and 23% of the close and slow ones.
+
+     FIX WRITTEN (upstream PR #4599, not merged):
+     `Array.Sort(times, 0, numTimes)` and
+     `if (t <= 0 || double.IsNaN(t)) continue;`. With it the same shots
+     give no NaN: of the 4,926, 2,439 are solved and the rest have no
+     positive root. Test: Trajectory_MovingTarget_TwoRoots.
+     ALSO SEEN in SolveQuartic and SolveCubic, not filed and not run on
+     their own: the sequential `if (num == 0) ... if (num == 1) ...` runs
+     the second quadric again (duplicate roots), and Math.Pow of a negative
+     number to 1/3 gives NaN (SolveQuartic then returns 0).
+
+G.2  [RUN on master, 2026-12-12] Stationary ballistic solver lacks a
+     zero-ground-distance guard its two siblings both have
+     Trajectory.cs:321-349
+     [Pass 3 rated this HIGH for the same leak. There is none.]
+
+     `proj_pos == target` (line 302) catches only exact 3D equality. When X
+     and Y match bit for bit and Z differs (a target straight above or
+     below), groundDist is 0, Vector3.Normalize(diffXY) yields NaN, and gx
+     is 0. RUN on master's build (the real method, a target 5 m straight
+     above the shooter): returns 1 with s0 = <NaN,NaN,NaN>, t0 = 0.
+
+     SolveBallisticArc:482 and solve_ballistic_arc_lateral:533 both have
+     `if (lateralDist == 0) return false;`.
+
+     FAILURE: the caller ignores the return value (Creature_Missile.cs:342)
+     and hands the NaN on. It stops at LaunchProjectile's IsValid test, as
+     in G.1: a player gets YourAttackMisfired, a monster's shot is not
+     launched.
+
+     FIX WRITTEN (upstream PR #4599, not merged):
+     `if (groundDist == 0) return 0;`, as the siblings. The velocity is
+     then zero: a player gets MissileOutOfRange and the attack ends
+     (Player_Missile.cs:218); a monster has no such test
+     (Monster_Missile.cs:100-124) and launches the projectile with no
+     velocity. A shot straight up or down is still not solved. Test:
+     Trajectory_StationaryTarget_StraightAbove.
+
+     Also `numSolutions = lowAng != highAng ? 2 : 1` (line 341) is a float
+     equality test that should be an epsilon compare on root.
+
+G.20 [RUN on master, 2026-12-12] The moving-target solver's quartic has two
+     wrong signs: the shot meets the target, at another speed than asked
+     Trajectory.cs:419-420, 446   [found while G.1 was fixed; not fixed]
+
+         double L = -.5f * G;
+         double c1 = 2 * Q * L;
+         double c2 = Q * Q + 2 * K * L - S * S + P * P + R * R;
+         ...
+         solutions[numSolutions].Z = (float)((K + Q * t - L * t * t) / t);
+
+     (K is the height difference, Q the target's vertical velocity, S the
+     projectile's speed.) The velocity at line 446 is right for a flight
+     under gravity. Asking that its length be S gives
+         L^2 t^4 - 2QL t^3 + (Q^2 - 2KL - S^2 + P^2 + R^2) t^2 + ...
+     so both terms with L in c1 and c2 have the wrong sign. The roots are
+     then times at which a shot of ANOTHER speed meets the target.
+
+     RUN (the real method, the 200,000 random shots of G.1's first two
+     kinds): the returned velocity meets the target at the returned time
+     in every solved shot (none misses by 1 cm), and its length is off the
+     speed asked for by more than 1% in 117,812 of the 182,514 solved far
+     shots and 114,502 of the close ones with four roots. Three of them:
+     asked 24.98 m/s, got 25.76; 13.1, got 11.7; 7.49, got 17.7. With the
+     two signs changed (in the test program, not in ACE): 0 of 182,323
+     and 0 of 174,306. No error when K and Q are both 0 (level ground, a
+     target that does not rise or fall). The same on master and with PR
+     #4599.
+     WHAT IT MEANS IN GAME is not traced: a missile that flies faster or
+     slower than its weapon's speed and still arrives where the target
+     will be.
+     FIX (two characters, not written): `-2 * Q * L` and `- 2 * K * L`.
+     It changes every arc at a moving target that is higher, lower, or
+     moving up or down. NOT COMPARED WITH THE CLIENT: its decompiled
+     source has no ballistic or quartic solver by name.
 
 G.9  set_vector_heading swaps two quaternion components: a pitched heading
      gets the wrong orientation   [RUN on master; the client differs]

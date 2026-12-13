@@ -258,8 +258,9 @@ ordering.
 - **`bugs-physics.txt` H.2** — `ShadowObjects` is never pruned. Every physics object
   keeps one stale entry for each cell it has ever been in, and walks them all on every
   update. Measured on master (2026-12-12): 256 stale entries cost 0.23 µs per update,
-  and a one-line `Clear()` removes that with an identical 200,000-update walk. A stale
-  entry holds no cell, so this is the object's own growth, not retained landblocks.
+  and a one-line `Clear()` removes that with an identical 200,000-update walk (written:
+  upstream PR #4599, not merged). A stale entry holds no cell, so this is the object's
+  own growth, not retained landblocks.
   This entry used to say that `CellArray.Cells` grows without bound and that its
   `ElementAt` loops are why the server degrades with uptime. The measurement does not
   support that: a walking creature's own cell array stays empty, and the transition's
@@ -332,7 +333,8 @@ configurations. What survives a collection with 500 clients was measured since:
 **Confidence varies, and is stated per finding.** Every report opens with a
 verification block. Findings marked **VERIFIED DIRECTLY** were read line by line
 and confirmed; two physics trajectory findings were **VERIFIED EMPIRICALLY** by
-running a 200,000-shot harness, and `bugs-physics.txt` and `bugs-network.txt` say for
+running 200,000 random shots (run again on 2026-12-12: the NaN is real, the projectile
+leak first reported is not), and `bugs-physics.txt` and `bugs-network.txt` say for
 each finding whether it was run, compared with the client or only read (pass of
 2026-12-12). Everything else came from a subagent audit with a
 traced, concrete failure scenario but no independent re-verification — spot-check

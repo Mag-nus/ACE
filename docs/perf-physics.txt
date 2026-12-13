@@ -1890,6 +1890,14 @@ R.1  [HIGH at scale] The per-object loop in Landblock.TickPhysics is NOT cold
      Confidence: cost VERIFIED (measured); fix PLAUSIBLE.
      [Second review: the wake-up list above is incomplete, and the leave rule
      needs to be state-based. See R.V.]
+     BUILT FOR THE OBJECTS THAT ARE NOT CREATURES (12 December; build q30r,
+     loadtest-plan.txt C.26): the list, with the wake-ups hooked at the
+     flags themselves (TransientState and IsAnimating as properties: also
+     MotionInterp.cs:231, which can set IsAnimating true and is not in the
+     list above) and a state-based leave rule. Every 600 ticks a landblock
+     walks all its objects and counts what the list lacked. Without the
+     load-test load: 407 such walks, nothing missing, and creatures are
+     70% of the objects walked. Under load: runs 166 and 169 (C.26).
 
 R.3  [LOW] add_outside_cell fetches the cell before it checks the array
      Common/LandCell.cs:208-222
