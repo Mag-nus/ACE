@@ -553,16 +553,30 @@ measured window.
                       dungeons. queue31 (the second runs) and
                       queue32 (32%) were killed while they waited
                       and ran nothing.
-  168  -              q33-base-1                abm3     dungeons  waits
-  169  -              q33-pos-1                 q30p     dungeons  waits
-  170  -              q33-r1-1                  q30r     dungeons  waits
-  171  -              q33-base-2                abm3     dungeons  waits
-  172  -              q33-pos-2                 q30p     dungeons  waits
-  173  -              q33-r1-2                  q30r     dungeons  waits
-                      168-173: queue33 (C.26), the whole test
-                      again at 27%. Prepared, NOT STARTED: it
-                      waits for the user's word. 171 ends with a
-                      heap dump.
+  168  13th 10:32     q33-base-1                abm3     dungeons  done
+                      168 counts: 9.51 ms a world update, 2.288
+                      cores (9.07 and 2.227 in run 165, on the
+                      older .NET runtime; C.26, RUN 168)
+  169  13th 11:51     q33-pos-1                 q33p     dungeons  done
+                      169 counts: allocation 125.2 MB/s against
+                      168's 133.3, with 3.1% fewer creatures; no
+                      difference in CPU a creature (C.26, RUN 169)
+  170  13th 13:09     q33-r1-1                  q33r     dungeons  running
+  171  13th ~14:28    q33-lsn-1                 q33l     dungeons  waits
+  172  13th ~15:46    q33-hb-1                  q33h     dungeons  waits
+  173  13th ~17:05    q33-base-2                abm3     dungeons  waits
+  174  13th ~18:27    q33-pos-2                 q33p     dungeons  waits
+  175  13th ~19:45    q33-r1-2                  q33r     dungeons  waits
+  176  13th ~21:04    q33-lsn-2                 q33l     dungeons  waits
+  177  13th ~22:22    q33-hb-2                  q33h     dungeons  waits
+  178  13th ~23:41    q33-r1audit-1             q33ra    dungeons  waits
+                      168-178: queue33h (C.26), started 10:32 on
+                      the user's word. The whole test again at
+                      27%, on the branches' code of the 13th,
+                      with the listener and high-bugs builds.
+                      173 ends with a heap dump. 178 is the
+                      audit build and does not count for timing.
+                      It ends about 01:00 on the 14th.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -6917,14 +6931,184 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      NOT DONE: moving the queue out of the terminal's cgroup (a
      systemd user unit of its own). That would be a change to how
      things are started on the VM, for the user to decide.
-     QUEUE33 (scripts/queue33.sh [HH:MM] and plan-q33.txt), PREPARED
-     AND NOT STARTED, it waits for the user's word: the whole test
-     again at 27% with SPREADMAX=300, so that each build has two
-     runs from one session. First runs first, the position update
-     before R.1 because it has no counted run: 168 q33-base-1, 169
-     q33-pos-1, 170 q33-r1-1, then 171 q33-base-2 with the heap
-     dump, 172 q33-pos-2, 173 q33-r1-2. About 78 minutes each, 7.8
-     hours in all.
+     QUEUE33H (scripts/queue33h.sh and plan-q33h.txt), STARTED 13
+     December 10:32 on the user's word ("start the 9-run queue with
+     the listener build and the high-bugs"): the whole test again at
+     27% with SPREADMAX=300, two runs of each build from one
+     session, on the code of the user's branches as they stood that
+     morning, with two more builds. Eleven runs, about 78 minutes
+     each, to about 01:00 on the 14th. First runs first: 168
+     q33-base-1, 169 q33-pos-1, 170 q33-r1-1, 171 q33-lsn-1, 172
+     q33-hb-1, then 173 q33-base-2 with the heap dump, 174
+     q33-pos-2, 175 q33-r1-2, 176 q33-lsn-2, 177 q33-hb-2, and last
+     178 q33-r1audit-1. The builds, each ab-master3 (abm3) plus one
+     branch:
+       q33p   position-update-allocations (scratch q33-pos
+              243a3f520). As q30p, with the cell and the position
+              read first as PositionPack's constructor reads them;
+              the message's PositionPack field is marked [Obsolete]
+              and stays null; a unit test for the two new
+              SequenceManager methods. posrig on it: 200,000
+              states, no different bytes, 248 B a message for 512,
+              121-123 ns for 139-152.
+       q33r   physics-tick-list (scratch q33-r1 7ca21bb86). R.1
+              without the audit and without the cap on the wake-up
+              queue; a dormant landblock applies its wake-ups too;
+              an object that is added again before its pending
+              removal was applied gets a wake-up.
+       q33l   background-thread-per-listener (scratch q33-lsn
+              ba8cebc80): each ConnectionListener receives on a
+              thread of its own in a blocking ReceiveFrom.
+       q33h   the user's branch high-bugs 64eac3c8a ("Fix six
+              physics and networking bugs", scratch q33-hb
+              2cb261ff0): Sphere, Trajectory, TargetManager,
+              TargetInfo, PhysicsObj and NetworkSession, with
+              tests.
+       q33ra  q33r plus an audit of its two lists every 600 ticks
+              of a landblock (scratch q33-r1-audit a156af7ef,
+              "[R1]" lines, scripts/r1sum.py). It checks the lists
+              under the full load and does not count for timing.
+     THE BUILDS HOLD THE USER'S COMMITS (checked 13 December 11:56,
+     each file of each commit against the scratch branch, line
+     endings aside): q33p is position-update-allocations 3c5685bae
+     (upstream PR #4602), q33r physics-tick-list 70bcc717f (#4601),
+     q33l background-thread-per-listener 3841ce1b8, q33h high-bugs
+     64eac3c8a. All four are on origin. The message's PositionPack
+     field went in as it was built: kept, [Obsolete], null.
+     queue33.sh and queue33l.sh (seven and nine runs with the same
+     labels) were not started and must not be.
+     SMALL RUNS OF THE 13TH, before the queue (20 clients, 10% of
+     the dungeons, 2 minutes of warm-up; /home/user/ace-listener,
+     results/tl-*.txt and pu-*.txt). Not load tests, and the runs
+     differ from each other about as much as the builds do:
+     - q33r against abm3, alternated twice, 5-minute windows: the
+       process's CPU 573 and 557 ms a second on abm3, 543 and 493 on
+       q33r; the physics tick 12 and 11 s of the window against 10
+       and 7 (the monitor reports whole seconds).
+     - q33ra, 5% of the dungeons, 4 minutes: 2,308 audits, no
+       object missing from the list, the creature list as
+       worldObjects has it, no listed object that is not the
+       landblock's.
+     - q33p against abm3, alternated twice, a 60 s allocation trace
+       each: 33.5 and 34.3 MB/s on abm3, 32.1 and 32.2 on q33p;
+       PositionPack 1.60 and 1.71% of the bytes against none,
+       Origin 0.46 and 0.51 against 0.03, Byte[] 5.74 and 5.65
+       against 3.81 and 3.84. The three together fell by about
+       1.4 MB/s, 4% of abm3's bytes. No difference in CPU.
+     THE .NET ON THE VM CHANGED ON THE 13TH AT 06:53: the system's
+     unattended upgrade took the runtime from 10.0.15 to 10.0.16
+     and the SDK from 10.0.115 to 10.0.116 (/var/log/apt/
+     history.log). Runs 165-167 ran on 10.0.15. Every run of
+     queue33h and the small runs above ran on 10.0.16, so the queue
+     compares within itself, and a figure of the 12th against one
+     of the 13th is across two runtimes. abm3 was built on the 12th
+     with the older SDK and the five q33 builds with the newer. No
+     code differs by that: ab-master3 built again on the 13th
+     (11:54, in run 169's warm-up) gives an ACE.Server.dll of the
+     same size that differs from abm3's in 72 bytes of 5,721,088,
+     and the unchanged libraries differ in 72-75 between the two
+     days. Which bytes was not decoded: too few for code, so the
+     build's stamp. The upgrade's timer ran at 06:53, after this
+     queue's end; a later one could fall between two runs of a
+     queue. Holding the packages would be a change to the system,
+     for the user to decide.
+     RUN 168 (q33-base-1, abm3) begun 10:32:40, ready after 20 s,
+     logins 10:33:00-10:41:19, /loadtest on at 10:41:54, window
+     11:02:59-11:47:59, ended 11:50:25.
+     IT COUNTS: 1,000 of 1,000 clients to the end, no error line on
+     the clients; the database answered to the end (8,989 saves in
+     the window); no far landblock; spell rows 31,068,696 and the
+     same sum; 6 GC heaps for the whole window. Outside CPU 0.35
+     cores: the client process (0.347). Outside RAM 2,414 MiB at
+     most. Speed probe 65.5 ms (max 83.7; 67.0 in run 165). 77
+     server errors of run 165's kinds (61 the portal).
+     THE LOAD: 21,337 creatures (21,108-21,706), 534 dungeons and
+     40-61 outdoor landblocks active, 39-112 dormant; about 86,000
+     objects.
+     THE WINDOW, with run 165 (the same build the evening before,
+     on the older runtime):
+                                    165       168
+       cores                      2.227     2.288
+       client process, cores       0.35      0.35
+       world update, ms            9.07      9.51
+         physics tick              2.67      2.75
+         multi-threaded            4.41      4.60
+         single-threaded           1.98      2.13
+       Monster_Tick, ms           11.64     12.11
+       allocation, MB/s           132.0     133.3
+       collections                  907       954
+       pause each, ms              60.3      60.9
+       pause in all, s             54.7      58.1
+       longest update, ms           183       168
+       peak RSS, MiB             10,438    10,510
+       least MemAvailable, MiB    2,285     2,572
+       heap in use after full GCs 6.2-6.3   6.2-6.5 GB
+     The same build takes 4.8% longer for a world update than on
+     the 12th, with as many creatures: the runtime, the day's use
+     of the host or the difference between two runs, not known
+     which. Only the runs of this queue compare with it.
+     The allocation trace (30 s after the window, 143.1 MB/s) by
+     type: Byte[] 7.9%, Position 3.1, MovementParameters 2.8,
+     PhysicsObj[] 2.5, Int32[] 2.1, the dictionary enumerator 2.1,
+     TargetInfo 2.1, ShadowObj 2.0, MemoryStream 1.8, PositionPack
+     1.65.
+     32,658 CurCell=null warnings (49,406 in run 165), 27,867 of
+     them from four corpses.
+     DISK: deleted 168's cpu.nettrace.etlx and alloc.nettrace.etlx
+     after the reports; 16 GB free.
+     RUN 169 (q33-pos-1, q33p: the position update without its
+     PositionPack, PR #4602) begun 11:51:10, ready after 21 s,
+     logins 11:51:31-11:59:51, /loadtest on at 12:00:26, window
+     12:21:31-13:06:32, ended 13:08:55.
+     IT COUNTS: 1,000 of 1,000 clients to the end, no error line on
+     the clients; the database answered to the end (8,990 saves in
+     the window); no far landblock; spell rows 31,068,696 and the
+     same sum; 6 GC heaps for the whole window. Outside CPU 0.34
+     cores: the client process (0.346). Outside RAM 2,398 MiB at
+     most. Speed probe 64.8 ms (max 103.6). 78 server errors: 63
+     the portal, the usual logins and teleports, and one that 168
+     did not have: the serverstatus console command threw a
+     NullReferenceException at 13:08:11, 99 s after the window
+     (AdminStatCommands.cs line 101, a null in the object list that
+     the command thread walks while the world thread changes it).
+     Runs 156 and 157 had the same one on other builds: not this
+     build's code.
+     THE LOAD WAS LIGHTER THAN 168'S: 20,668 creatures (20,416-
+     20,982), 531 dungeons and 24-73 outdoor landblocks active
+     (168: 40-61), 0-48 dormant.
+     THE WINDOW, with run 168 (master):
+                                    168       169
+       creatures                 21,337    20,668     -3.1%
+       cores                      2.288     2.203     -3.7%
+       cores a creature, millionths 107.2   106.6     -0.6%
+       world update, ms            9.51      8.96     -5.7%
+         physics tick              2.75      2.59
+         multi-threaded            4.60      4.38
+         single-threaded           2.13      1.98
+       Monster_Tick, ms           12.11     11.54
+       allocation, MB/s           133.3     125.2     -6.1%
+       allocation a creature, kB/s 6.247    6.058     -3.0%
+       collections                  954       848    -11.1%
+       pause each, ms              60.9      60.8
+       pause in all, s             58.1      51.6
+       longest update, ms           168       168
+       peak RSS, MiB             10,510    10,360
+       least MemAvailable, MiB    2,572     2,679
+       heap in use after full GCs 6.2-6.5   6.1-6.3 GB
+     WHAT IT SAYS: with 3% fewer creatures the CPU figures say
+     nothing for or against. Every phase fell by 5-7%, and by the
+     rig the change saves about 25 ns a message at about 22,700
+     messages a second: under a millisecond of CPU a second.
+     Allocation fell by 8.1 MB/s, 6.1%, and 3.0% for each creature.
+     By the traces (30 s after each window): PositionPack 1.65% of
+     143.1 MB/s in 168 and none in 169; the Byte[] that
+     Creature.Movement allocates 3.27% (4.7 MB/s) against 1.40% of
+     134.8 (1.9). Those two make 5.2 MB/s; the reckoning from run
+     165 was 5.9 with the Origin. Collections fell by 11%, more
+     than the bytes: 168 collected after 405 MB at first and 342 at
+     the end, 169 after 388-407 throughout. Why 168's budget fell
+     is not known. The second pair (173, 174) decides.
+     DISK: deleted 169's two .etlx files; 16 GB free.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -8138,10 +8322,10 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
        players) and thread-pool (4c: 7% of the CPU). Each has a PR
        doc from one run of each build (C.25) and would need a fresh
        A/B on master before a PR.
-     - IN QUEUE30 AND QUEUE31 (C.26, runs 165-170): the physics
-       tick's walk (4b, build q30r, the objects that are not
-       creatures) and the position update's intermediate objects
-       (2a, build q30p).
+     - IN QUEUE33H (C.26, runs 168-178), each with a branch and a
+       PR doc: the physics tick's walk (4b, build q33r, the objects
+       that are not creatures; one earlier run, 166) and the
+       position update's intermediate objects (2a, build q33p).
      - Built, one run, no branch for a PR: q28-small (the heartbeat
        list's node and SelectTargetingTactic, run 157).
      - To measure before building: the spell projectile (1), target
@@ -8162,6 +8346,24 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-12-13, queue33h: master fc77a7caf (abm3) against one build
+  for each branch. 1,000 clients, 27% dungeons, 30 min warm-up,
+  .NET runtime 10.0.16 (C.26). Not comparable with queue30
+  q33-base-1                  2.288   9.51    12.11    133    21.2   60.9    168
+    (q33-base-1: master. 6 GC heaps. 21,300 creatures)
+  q33-pos-1                   2.203   8.96    11.54    125    18.8   60.8    168
+    (q33-pos-1: build q33p, the position update without a
+    PositionPack, PR #4602. 6 GC heaps. 20,700 creatures, 3% fewer
+    than q33-base-1's)
+  2026-12-12/13, queue30: master fc77a7caf and one run of the
+  physics tick list as it then was. 1,000 clients, 27% dungeons,
+  .NET runtime 10.0.15 (C.26). Its third run was killed
+  q30-base-1                  2.227   9.07    11.64    132    20.2   60.3    183
+    (q30-base-1: master. 6 GC heaps. 21,400 creatures)
+  q30-r1-1                    1.899   7.70    11.83    133    20.2   60.3   1478
+    (q30-r1-1: build q30r, the physics tick walks a list. 6 GC
+    heaps. 21,000 creatures. The server stood still for 4.3 s at
+    00:10, cause not known: its worst does not compare)
   2026-12-07/08, queue28 and 29: master a3e62c01f and one run for
   each idea on it. 1,000 clients, 20% dungeons, 30 min warm-up
   (C.25). Not comparable with the 500-client runs below
