@@ -33,10 +33,10 @@ deferred to another document.
 
 Physics received more passes than any other subsystem — three bug passes and three
 performance passes — all consolidated into its two files. In `bugs-physics.txt`,
-pass 3's findings are Section G, and Section H is H.2 in full (the shadow dictionary
-and the cell arrays). A fourth pass (2026-12-12) checked every finding there against
-master and against the decompiled client: seven were the client's own behaviour and
-moved to its Section D, and H.2 turned out to be a different defect. In
+pass 3's findings are Section G, and Section H is the cell arrays. A fourth pass
+(2026-12-12) checked every finding there against master and against the decompiled
+client: seven were the client's own behaviour and moved to its Section D, and the
+unbounded cell array turned out to be a different defect (Section H). In
 `perf-physics.txt`, pass 2 (the coverage gap) is Section F and pass 3 (memory
 layout and GC behaviour) is Section M.
 
@@ -57,7 +57,7 @@ those two sections against the source and re-measured them on the real classes:
 - `perf-physics.txt` Section R: the per-object tick loop measured (R.1), and real
   physics updates run end to end (R.4, run again on master on 2026-12-12).
 - `perf-network.txt` Section H: Section G re-measured on the real session classes
-  (H.A, H.B), the Linux send-cost finding (H.1), and the inbound action path on
+  (H.A, H.B), the Linux send-cost finding (now in NT.2), and the inbound action path on
   the world thread (H.I, findings IN.*). Sections G and H were run again on master
   on 2026-12-12; the report's header says what the load tests show, and Section L
   what their heap dumps hold.
@@ -69,10 +69,11 @@ H.E are the current priority lists. New bugs are in `bugs-network.txt` F.5-F.6 a
 
 A second review of Sections R and H re-ran their key measurements, and they reproduce.
 R.V and H.V list what it changed:
-- the R.1 active-list design misses several wake-up sources;
-- H.2 applies to hosts with 6+ vCPU and overlaps H.1;
+- the R.1 active-list design missed several wake-up sources (those for creatures are
+  in R.1 now);
+- H.2 applies to hosts with 6+ vCPU;
 - NT.3's ratio is 2-5x;
-- `ReceiveFromAsync` is no better than today's receive.
+- `ReceiveFromAsync` is no better than an APM receive (NT.2).
 
 It also corrects the fix for `bugs-worldobjects.txt` W.17. Findings it touched carry a
 `[Second review ...]` pointer.
@@ -127,7 +128,7 @@ Severity-ordered, not effort-ordered.
 2. **Exception isolation** in the world tick —
    `bugs-managers.txt` M.0a, `bugs-entity-server.txt` E.0d. An exception in a queued
    action, a database callback or an object's tick ends the process for everyone.
-   The UDP receive callback and the client-message handlers are guarded.
+   The UDP receive thread and the client-message handlers are guarded.
    *Caveat, since this is the most-cited recommendation here:* catching is not
    free. An exception thrown mid-action leaves game state partially mutated — a
    half-completed transfer, a half-applied teleport — and log-and-continue keeps
@@ -155,8 +156,8 @@ reports combined — and carries the largest blast radius, so measure first.
 #4575. `ObjectMaint.rwLock` is still `static`, and making it per-instance would
 deadlock (see the resolved-assumptions note below), but its hot reads take no lock
 since #4573, and the load test with 500 clients has no lock wait left to take
-(`perf-physics.txt` F.1). What that test does show in physics is the tick walking every
-object 60 times a second (R.1).
+(`perf-physics.txt` F.1). What is left in the physics tick's own loop is a call for
+every creature 60 times a second (R.1).
 
 **Largest memory finding** (measured on a live shard): `perf-managers.txt` P.14.
 `PlayerManager` keeps the full biota of every character, online or not, for the life
@@ -175,7 +176,7 @@ and reuses its spheres, so an update on flat ground allocates 128 B (R.4). Secti
 is the practical part: it
 separates cheap Gen0 churn, which should be attacked structurally rather than one
 allocation at a time, from the genuinely *promoted* allocations (M.1 visibility
-lists, M.9 `LinkedList` nodes, H.2 `ShadowObjects` retention) that are worth fixing
+lists, M.9 `LinkedList` nodes) that are worth fixing
 individually. Note that `Position`'s reference semantics also *caused* a real bug —
 `bugs-physics.txt` G.14 — so a struct conversion would eliminate that class of
 defect, not just its symptom.
@@ -186,7 +187,7 @@ defect, not just its symptom.
 
 | Report | Question | Verdict |
 |---|---|---|
-| [design-socket-listener-modernisation.txt](design-socket-listener-modernisation.txt) | Modernise the UDP listener — use System.IO.Pipelines? | **Not Pipelines** (wrong tool for datagrams); modernise with `SocketAddress` overloads, concurrent receives and `ValueTask` async |
+| [design-socket-listener-modernisation.txt](design-socket-listener-modernisation.txt) | Modernise the UDP listener — use System.IO.Pipelines? | **Not Pipelines** (wrong tool for datagrams), and not an async receive either: the listener is one blocking thread per port (#4600). Left: the `IPEndPoint` per datagram and `Span` parsing |
 | [design-mod-system.txt](design-mod-system.txt) | Review the mod (plugin) system: bugs, modern standard, cost with no mods | **No cost when idle**; lifecycle bugs MOD.1-16 (hot reload, `/mod find`, command override); move from Harmony-only to explicit extension points |
 
 ## Executed tests
@@ -255,16 +256,11 @@ ordering.
 
 ### Tier 1 — Retention. Fix first, because it is not garbage at all.
 
-- **`bugs-physics.txt` H.2** — `ShadowObjects` is never pruned. Every physics object
-  keeps one stale entry for each cell it has ever been in, and walks them all on every
-  update. Measured on master (2026-12-12): 256 stale entries cost 0.23 µs per update,
-  and a one-line `Clear()` removes that with an identical 200,000-update walk (written:
-  upstream PR #4599, not merged). A stale entry holds no cell, so this is the object's
-  own growth, not retained landblocks.
-  This entry used to say that `CellArray.Cells` grows without bound and that its
-  `ElementAt` loops are why the server degrades with uptime. The measurement does not
-  support that: a walking creature's own cell array stays empty, and the transition's
-  is cleared at every reset since #4561.
+- **`bugs-physics.txt` Section H — retracted.** This entry used to say that
+  `CellArray.Cells` grows without bound and that its `ElementAt` loops are why the
+  server degrades with uptime. The measurement does not support that: a walking
+  creature's own cell array stays empty, and the transition's is cleared at every reset
+  since #4561. What grew was `ShadowObjects`, which is cleared since #4599.
 - **`perf-network.txt` P.8** — `cachedPackets` retains every sent packet for 120
   seconds: roughly 1 MB per session, so ~200 MB at 200 players, all promoted to Gen2 —
   when the NAK window (`MaxNumNakSeqIds`) is only 115 packets. Cap by count, not just
@@ -451,7 +447,8 @@ because they show *which* kinds of recommendation failed:
 - **`perf-physics.txt` O.5 — retracted fix.** It advised "honour the existing
   `CellArrayValid` flag and skip the cell rebuild." Verified: `CellArrayValid` is
   assigned in **eleven** places and **never read anywhere** — write-only dead state,
-  the same shape as the `NumCells` counter in the H.2 bug. Its set/clear discipline
+  the same shape as the `NumCells` counter (`bugs-physics.txt` Section H). Its
+  set/clear discipline
   has therefore never been exercised, so there is no evidence it is correct, and
   honouring it could silently skip a required rebuild. Now recommends deriving the
   skip condition directly instead. **An existing mechanism being present is not
@@ -461,7 +458,7 @@ because they show *which* kinds of recommendation failed:
   also reduces the *number of collision-resolution attempts*, so it can change
   movement outcomes in tight geometry. Valid and worthwhile, but it is a behaviour
   change to be validated against walking into corners and up stairs — not a free
-  refactor, and it should not share a commit with the H.1 fix.
+  refactor.
 - **Exception isolation — caveated**, see the note under fix #2 above.
 
 **What held up:** the "zero-risk" claims that were pure *local dataflow* — redundant
@@ -532,9 +529,8 @@ checked-transfer helper would close the whole class.
 and an adjacent branch doesn't, it's a copy-paste slip, not intent — confirmed
 repeatedly across `bugs-command.txt` and `bugs-managers.txt`.
 
-**Fixes that resolve a bug and a performance problem together.** The physics
-shadow-dictionary `Clear()` (H.2), DatLoader's `streamMutex` and block walk, and
-`UnpackableExtensions`. Sequence
+**Fixes that resolve a bug and a performance problem together.** DatLoader's
+`streamMutex` and block walk, and `UnpackableExtensions`. Sequence
 these together rather than fixing each twice.
 
 **One bug that looked like an accidental optimization is the client's behaviour.**

@@ -4,7 +4,10 @@ ACE.Server/Physics - PERFORMANCE REPORT
 Scope   : Source/ACE.Server/Physics  (164 files, ~27,800 lines)
 Date    : 2026-07-25. Checked against master fc77a7caf on 2026-12-12: a
           finding that is fixed there has left the report, so the IDs
-          have gaps.
+          have gaps. Line numbers are that master's. #4599 and #4601
+          (13 December) moved PhysicsObj.cs (+15 after line 56, +43 after
+          94, +44 after 3255); R.1 has the new lines of Landblock.cs and
+          WorldObject_Tick.cs. Grep for the code.
 Companion document: bugs-physics.txt (all three bug passes)
 
 SOURCE OF THIS DOCUMENT
@@ -21,14 +24,12 @@ SOURCE OF THIS DOCUMENT
   Trajectory.cs, PartArray.cs - so its findings are kept in their own section.
 
 *** THE MOST IMPORTANT ITEMS ***
-  CPU, by what the load tests still show (loadtest-plan.txt D.22, run 152):
-      R.1  Landblock.TickPhysics calls UpdateObjectPhysics on every object,
-           60 times a second: 11.3% of the managed samples have that loop
-           as their leaf. A build that walks the creatures and a list of
-           the other objects: physics tick 2.67 -> 1.23 ms, 0.33 cores
-           less (15%), one run of each (run 166; to be repeated).
+  CPU, by what the load tests still show (loadtest-plan.txt D.22, C.26):
       S.1  On a populated surface the landblock groups merge, and the
            tick runs on about one thread.
+      R.1  Landblock.TickPhysics still calls UpdateObjectPhysics on every
+           creature, 60 times a second, for an update that runs at 5 Hz:
+           21,150 creatures a tick in run 166. Not measured on its own.
       P.4  The shadow lists are torn down and rebuilt on every move. Built
            and load-tested twice: it does not shorten the tick.
   The two process-wide locks that earlier passes led with are not leads
@@ -40,7 +41,7 @@ SOURCE OF THIS DOCUMENT
   of the per-transition garbage that Sections B, F and M catalogued is
   gone. R.4 has what an update costs on master: 128 B on flat ground, a
   Sphere (F.11) and a ShadowObj (P.4) for each transition. M.12 separates
-  the Gen0 churn that is left from the PROMOTED allocations (M.1, M.9, H.2)
+  the Gen0 churn that is left from the PROMOTED allocations (M.1, M.9)
   that are worth fixing individually.
 
 Sections B-O are UNPROFILED: a static read of the code weighted by call
@@ -57,11 +58,7 @@ CALL-FREQUENCY MODEL
   that path is multiplied enormously.
   [Measured: these rates are wrong - see Q.0 for the verified call chains.]
 
-ALSO FILED AS CORRECTNESS DEFECTS (bugs-physics.txt H.2 and Section H)
-  ShadowObjects is never pruned: an object keeps one stale entry for every
-  cell it has been in, and walks them all on every update. Measured
-  2026-12-12: 256 stale entries cost 0.23 us an update, and a one-line
-  Clear removes it with an identical 200,000-update walk.
+ALSO IN bugs-physics.txt (Section H)
   CellArray.Cells is cleared only when a pooled transition is reset. The
   transition's array is bounded by one transition. An object's own array
   grows only for an object with a physics BSP; a walking creature's stays
@@ -95,10 +92,11 @@ P.4  Shadow-object teardown and rebuild every frame
      objects usually stay in the same cells between frames. Otherwise reuse
      ShadowObj instances and diff the sets.
 
-     NOTE: the CellArray bug in bugs-physics.txt (H.2) was expected to keep
-     the "unchanged" comparison from ever being true. In the build below
-     nearly every update took the skip on the dungeon load, so it did not
-     there.
+     NOTE: when this was built ShadowObjects still kept an entry for every
+     cell an object had been in (remove_shadows_from_cells clears it since
+     #4599), which was expected to keep the "unchanged" comparison from
+     ever being true. In the build below nearly every update took the skip
+     on the dungeon load, so it did not there.
 
      MEASURED under load (surface, 60 s CPU profile after the window, share
      of the landblock tick's samples): remove_shadows_from_cells is 5.7%
@@ -229,14 +227,11 @@ D.7  Enum.HasFlag is used pervasively; the JIT has intrinsified it since
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. Clear ShadowObjects in remove_shadows_from_cells (bugs-physics.txt
-     H.2). One line; 0.23 us less per update for a creature that has been
-     through 256 cells, and more with every further cell.
-  2. P.5, P.9 - the per-frame ObjectInfo, Position and MovementParameters
+  1. P.5, P.9 - the per-frame ObjectInfo, Position and MovementParameters
      allocations.
-  3. P.7  Lighter locking in FindObjCollisions.
-  4. P.8  Incremental visible-set maintenance.
-  5. P.10 as cleanup, folded into the CellArray rewrite.
+  2. P.7  Lighter locking in FindObjCollisions.
+  3. P.8  Incremental visible-set maintenance.
+  4. P.10 as cleanup, folded into the CellArray rewrite.
 
 P.4 is not on the list: it was built and load-tested, and it does not
 shorten the tick (see P.4).
@@ -810,11 +805,6 @@ M.12 WHERE TO SPEND EFFORT: Gen0 churn vs promoted allocations
      WORTH FIXING INDIVIDUALLY because they PROMOTE:
        M.1  visibility list copies
        M.9  LinkedList nodes on long-lived MotionState
-       H.2  ShadowObjects retention (bugs-physics.txt H.2) - one stale
-            ShadowObj and dictionary entry for every cell an object has
-            been in, for the object's life. A stale entry holds no cell
-            (its Cell is null), so this is the object's own gen2 growth,
-            not retained landblocks. Not sized.
 
 
 --- M: WHAT THE PROFILER SHOWED ---
@@ -1122,17 +1112,6 @@ O.1  [VERIFIED DIRECTLY] Insertion attempts are QUADRATIC in the attempt count
      So: valid finding, real win, but it must be validated against movement
      behaviour rather than treated as a free refactor. Change one level at a
      time and test walking into corners, up stairs, and against moving objects.
-     Do NOT bundle it with the H.1 fix in the same commit - H.1 also changes
-     how often Adjusted is returned, and the two would be impossible to
-     attribute separately if movement regresses.
-
-     *** COMPOUNDS WITH A CORRECTNESS BUG ***
-     bugs-physics.txt H.1 (the inverted early-out in Sphere.IntersectsSphere)
-     causes AddOffsetToCheckPos to return Adjusted FOR AN OBJECT THAT WAS NEVER
-     TOUCHED - which is precisely the state that drives the inner retry. So the
-     correctness bug inflates the retry rate feeding this quadratic loop.
-     Fixing H.1 is therefore also a throughput fix, and the two should be
-     measured together.
 
 O.2  Per-vertex edge geometry recomputed on EVERY sphere test
      Polygon.cs:151-153, 191-193, 268, 308-310, 349-351, 363-365
@@ -1205,7 +1184,8 @@ O.5  CheckOtherCells rebuilds the entire cell list on every attempt
      rebuild, and the object collides against a stale cell list. That is a
      correctness failure that would present as rare, unreproducible clipping.
 
-     This is the SAME SHAPE as bugs-physics.txt H.2, where CellArray.NumCells is
+     This is the SAME SHAPE as bugs-physics.txt Section H, where
+     CellArray.NumCells is
      written but never read and the stale-count idiom silently does nothing -
      and the same shape as the ObjDesc invalidation error in
      perf-worldobjects.txt P.2. An existing mechanism being PRESENT is not
@@ -1221,17 +1201,11 @@ O.5  CheckOtherCells rebuilds the entire cell list on every attempt
      Option (a) is preferable: it does not depend on untested invariant
      maintenance.
 
-O.6  Missing early-out sends non-colliding objects through the full sqrt solve
-     Sphere.cs:374-381
-     This is the PERFORMANCE face of bugs-physics.txt H.1. When NumSphere == 1
-     and CollidesWithSphere is false, nothing returns and control falls into the
-     interpolation block (384-412): GetBlockOffset, a Math.Sqrt, Plane
-     construction, and an AddOffsetToCheckPos that returns Adjusted for an
-     untouched object - which then forces another insertion attempt (O.1),
-     cascading.
-     CylSphere.cs:301 guards this correctly; Sphere does not.
-     Also note lines 384-412 use disp / GlobalCurrCenter[0] even when it was
-     sphere ONE that collided.
+O.6  [RETRACTED as a lead] The sweep in Sphere.IntersectsSphere uses sphere
+     zero's disp and GlobalCurrCenter[0] even when it was sphere ONE that
+     collided (Sphere.cs:381-409). The client does the same
+     (CSphere::intersects_sphere, cgeometry/CSphere.c:868-900, read
+     2026-12-13): not a porting slip.
 
 
 --- O: MEDIUM IMPACT ---
@@ -1305,17 +1279,15 @@ cell/polygon counts were NOT measured, so the multipliers in O.1, O.4 and O.5
 are STRUCTURAL UPPER BOUNDS, not measurements.
 
 --- O: SUGGESTED PRIORITY ---
-  1. O.1  Break the quadratic insertion nesting - and take bugs-physics.txt H.1
-          at the same time, since H.1 inflates the retry rate that feeds it.
+  1. O.1  Break the quadratic insertion nesting.
           Highest structural multiplier found in the subsystem.
   2. O.2  Precompute the per-vertex edge geometry, after PG.6 (see Q.C).
   3. O.5  Skip the cell-list rebuild when (CheckPos, CurCell) are unchanged.
           Do not read CellArrayValid.
   4. O.4  Skip the local-space sphere transform when its inputs are unchanged.
   5. O.3  Single-pass polygon_hits_sphere_precise.
-  6. O.6  Covered by the H.1 fix - verify the sqrt path is no longer entered.
-  7. O.9  Fold into the bugs-physics.txt M.1 correctness fix.
-  8. O.8, O.10, O.11 as cleanup.
+  6. O.9  Fold into the bugs-physics.txt M.1 correctness fix.
+  7. O.8, O.10, O.11 as cleanup.
 
 ================================================================================
 ================================================================================
@@ -1357,8 +1329,9 @@ state M.10 / D.7 ("HasFlag is intrinsified") holds.
   - The world loop runs WorldManager.UpdateGameWorld at most 60 times a second
     (RateLimiter(60, 1 s), WorldManager.cs:326, 414). The chain is
     LandblockManager.Tick -> TickPhysics -> Parallel.ForEach(landblockGroups)
-    -> Landblock.TickPhysics (Entity/Landblock.cs:398) -> virtual
-    wo.UpdateObjectPhysics() for each world object.
+    -> Landblock.TickPhysics (Entity/Landblock.cs:408) -> virtual
+    UpdateObjectPhysics() for each creature and for each other object
+    that can need an update (R.1).
   - PhysicsObj.update_object returns early when deltaTime < TickRate (1/30)
     (PhysicsObj.cs:4160, 4183). No object runs UpdateObjectInternal more than
     about 30 times a second.
@@ -1823,102 +1796,89 @@ docs/benchmarks/landblock-lock (the lock figures quoted in F.1) and
 docs/benchmarks/physics-e2e (R.4).
 
 
-R.1  [HIGH at scale] The per-object loop in Landblock.TickPhysics is NOT cold
-     (corrects Q.D; measures perf-entity-server.txt E.1)
-     Entity/Landblock.cs:398-420; WorldObjects/WorldObject_Tick.cs:230-296
+R.1  [MEDIUM, not measured on its own] Landblock.TickPhysics still calls
+     UpdateObjectPhysics on every creature, 60 times a second
+     (the per-object loop is NOT cold: corrects Q.D; perf-entity-server.txt
+     E.1)
+     Entity/Landblock.cs:423-430; WorldObjects/WorldObject_Tick.cs:253-282
 
-         foreach (WorldObject wo in worldObjects.Values)
+         foreach (var creature in physicsCreatures)
          {
-             var landblockUpdate = wo.UpdateObjectPhysics();
+             var landblockUpdate = creature.UpdateObjectPhysics();
              ...
 
-     Every game tick (60 Hz), every object in every non-dormant landblock gets
-     a virtual call that almost always returns at once. Section Q.D listed this
-     as not worth attention ("one virtual call and a flag test per object per
-     tick"). The method carries the maintainer's own note from 2019:
-         // TODO: Almost all of the CPU time is spent between this note
-         // and the first Try block.
-     WHAT ONE OBJECT COSTS: the virtual call, then reads of wo.PhysicsObj and
-     its TransientState; for a creature also LastPhysicsUpdate (the 5 Hz
-     throttle); for other objects State, IsAnimating and InitialUpdates. These
+     The tick walks two collections since #4601: every creature of the
+     landblock, players included, and the other objects that can need an
+     update (active, and a missile, animating or in their first two
+     updates: WorldObject.PhysicsCanNeedUpdate, WorldObject_Tick.cs:229).
+     An object that is not a creature is put back when its PhysicsObj
+     becomes active, starts animating or becomes a missile
+     (PhysicsObj.cs:136, WorldObject_Properties.cs:979, Landblock.cs:990).
+     Corpses, items, doors and the rest are no longer visited.
+     WHAT IS LEFT is the creatures. Each gets a virtual call 60 times a
+     second, and a creature's update runs at 5 Hz: 11 calls of 12 return
+     at the throttle (LastPhysicsUpdate), and most of the twelfth at the
+     test after it (animating and not an awake monster, dying, or in its
+     first two updates). Section Q.D listed the whole loop as not worth
+     attention ("one virtual call and a flag test per object per tick").
+     WHAT ONE OBJECT COSTS: the virtual call, then reads of wo.PhysicsObj
+     and its TransientState and, for a creature, LastPhysicsUpdate. These
      live in two or three different cache lines of two large objects.
 
-     Measured: the real WorldObject.UpdateObjectPhysics on real PhysicsObj
-     instances that take the early-outs, in dictionaries of 150 objects (as
-     Landblock.worldObjects is), with 2-6 KB of other live data per object so
-     they are spread over the heap as real objects are. Server GC, best of 5.
-     Nanoseconds per object per tick:
+     Measured on fc77a7caf: the real WorldObject.UpdateObjectPhysics on real
+     PhysicsObj instances that take the early-outs, in dictionaries of 150
+     objects (as Landblock.worldObjects is), with 2-6 KB of other live data
+     per object so they are spread over the heap as real objects are. Server
+     GC, best of 5. Nanoseconds per object per tick:
         objects    inactive item   active idle item   throttled creature   mixed
           1,000         2.8              5.0                 4.9             5.0
          20,000         7.8             10.3                 8.8             9.1
         100,000        13.7             25.7                24.8            25.1
         300,000        32.2             53.0                44.2            43.0
-     At 60 Hz, the mixed case is 11 ms of CPU per second at 20,000 objects,
-     151 ms at 100,000 and 775 ms at 300,000.
      The cost is cache misses, not instructions: the per-object figure rises
      tenfold as the set outgrows the cache. Between real ticks the server
      touches a lot of other memory, so at small counts the real cost is
      probably nearer the cold figures than the 3-5 ns measured here.
-     MEASURED IN THE SERVER (run 152, master with 500 clients;
-     loadtest-plan.txt D.22 4b): the loop walks 69,716 objects 60 times a
-     second, 30,996 of them corpses. 11.3% of the samples in managed code
-     have this loop as their leaf, and 10.2% are in the updates it reaches.
-     The physics tick takes 2.41 ms of wall time for 1.85 ms of thread time,
-     on 4 world threads.
-     NOT MEASURED: how many of the creatures walked get past the
-     early-outs, and how many world objects a production server holds. Of
-     the other objects, 440 of 62,451 a tick can need an update (run 166).
-
-     FIX: E.1's physics-active list - iterate only objects that can need an
-     update. The coupling surface is small, and was checked:
-       - PhysicsObj.IsAnimating is set TRUE at exactly one site
-         (Animation/MotionInterp.cs:391) and false at four
-         (MotionInterp.cs:172, 231; Player.cs:928, 953).
-       - InitialUpdates is only incremented inside UpdateObjectInternal
-         (PhysicsObj.cs:1677, 1728).
-       - Missiles are activated at Creature_Missile.cs:388 and
-         SpellProjectile.cs:892.
-       - Players always need the call (RequestedLocation, Player_Tick.cs:294).
-     So an object enters the active set when it is added to the landblock
-     (covers its first two updates), when MotionInterp sets IsAnimating, when a
-     missile is activated, and when a creature starts dying; players stay in
-     it. It leaves when UpdateObjectPhysics finds nothing to do and
-     InitialUpdates > 1.
-     SAFETY: this is a coupling change. A missed wake-up source would leave an
-     object that never animates on the server. Verify each source above, and
-     objects that move between landblocks mid-animation, before relying on it.
-     A cheaper first step is to measure: count worldObjects against the
-     objects that get past the early-outs, per tick, on a live server.
-     Confidence: cost VERIFIED (measured); fix PLAUSIBLE.
-     [Second review: the wake-up list above is incomplete, and the leave rule
-     needs to be state-based. See R.V.]
-     BUILT FOR THE OBJECTS THAT ARE NOT CREATURES (12 December; build q30r,
-     loadtest-plan.txt C.26): the list, with the wake-ups hooked at the
-     flags themselves (TransientState and IsAnimating as properties: also
-     MotionInterp.cs:231, which can set IsAnimating true and is not in the
-     list above) and a state-based leave rule. Every 600 ticks a landblock
-     walks all its objects and counts what the list lacked. Without the
-     load-test load: 407 such walks, nothing missing, and creatures are
-     70% of the objects walked.
-     UNDER LOAD (run 166 against run 165, master; 1,000 clients, 27% of the
-     dungeons, about 21,000 creatures; one run of each, to be repeated:
-     loadtest-plan.txt C.26): the landblocks that tick hold 83,601 objects
-     a tick;
-     the build walks 21,150 creatures and 440 others, 25.8%. 156,154 full
-     walks in the window found nothing missing from the list.
-                                  master    list
+     IN THE SERVER (loadtest-plan.txt C.26, run 166 against run 165; 1,000
+     clients, 27% of the dungeons; a build of 12 December that also
+     audited its list, on .NET 10.0.15; one run of each): the landblocks
+     that tick hold 83,601 objects a tick, and the build walked 21,150
+     creatures and 440 others, 25.8%.
+                                  before    list
         physics tick, ms            2.67    1.23    -53.8%
         world update, ms            9.07    7.70    -15.1%
         cores                      2.227   1.899    -14.7%
         allocation, MB/s           132.0   132.7
-     The other phases are equal (multi-threaded 4.41 and 4.50 ms, single-
-     threaded 1.98 and 1.96). 0.33 cores for 62,000 objects not visited 60
-     times a second is 88 ns an object: above the 25-53 ns of the table,
-     as expected of a server that touches other memory between ticks.
-     NOT BUILT: the creatures (R.V's cases). NOT CHECKED: what a player
-     sees of the changed order of updates (creatures first, then the
-     list; an object that wakes during the physics tick is updated in the
-     next one); nothing was run with a real game client.
+     0.33 cores for 62,000 objects not visited 60 times a second is 88 ns
+     an object: above the 25-53 ns of the table, as expected of a server
+     that touches other memory between ticks. The 1.23 ms that are left
+     are the creature walk and every update the tick reaches.
+     NOT MEASURED: what the walk of the creatures costs there, how many of
+     them get past the throttle and the test after it, and the merged
+     code at full size (run 170 was stopped; the small runs are in C.26).
+
+     FIX (not built): visit a creature only when it can need an update.
+     The other objects' list does not carry over as it is:
+       - The 5 Hz throttle returns false too. A throttled creature must
+         stay in the set, or the set is ordered by the time a creature is
+         next due.
+       - IsDead is computed (Monster_Combat.cs:74, Health.Current <= 0), so
+         "when a creature starts dying" has no single place to hook.
+       - A monster that falls asleep while animating starts passing the
+         test again (Monster_Awareness.cs:55 sets IsAwake = false).
+       - Players always need the call (RequestedLocation,
+         Player_Tick.cs:294).
+     SAFETY: this is a coupling change. A missed wake-up leaves a creature
+     that never animates or never finishes dying on the server. The build
+     of run 166 walked every object of a landblock every 600 ticks and
+     counted what its list lacked (156,154 walks, nothing missing): a
+     creature list needs the same audit before it is relied on.
+     NOT CHECKED in the merged code: what a player sees of the changed
+     order of updates (creatures first, then the list; an object that
+     wakes during the physics tick is updated in the next one). Nothing
+     was run with a real game client.
+     Confidence: cost per object VERIFIED (measured); the size of what is
+     left UNKNOWN; fix PLAUSIBLE.
 
 R.3  [LOW] add_outside_cell fetches the cell before it checks the array
      Common/LandCell.cs:208-222
@@ -1986,9 +1946,6 @@ R.4  Real physics updates, end to end, on master
      OTHER MEASURED EFFECTS:
        - A cell change with other server objects nearby adds 8 B and about
          8 ns per object (GetServerObjects(true), M.1).
-       - After walking through 256 cells an update takes 1.02 us instead of
-         0.77: ShadowObjects is never pruned (bugs-physics.txt H.2). With
-         the one-line Clear it takes 0.76-0.82 (2026-12-12).
        - A MoveToPosition in progress adds about 240 B per update (P.9).
        - A cyclic animation adds no allocation and about 60 ns.
        - Placing a creature into a dense crowd (1,500 creatures in 60 x 60 m)
@@ -2106,26 +2063,10 @@ REPRODUCED
       - The TickRate quirk: 1.0f / 30 rounds to slightly more than 2/60.
 
 CORRECTIONS
-R.1  THE WAKE-UP LIST IS INCOMPLETE. UpdateObjectPhysics
-     (WorldObject_Tick.cs:237-288) also gets past its early-outs in ways R.1
-     does not list:
-       - is_active(). TransientStateFlags.Active is set in eight places in
-         PhysicsObj.cs (867, 882, 2455, 2589, 3127, 3223, 3467, 4002). An
-         object that animates while inactive returns false and, under R.1's
-         leave rule, drops out of the set. Nothing brings it back when it is
-         activated.
-       - IsDead is computed (Monster_Combat.cs:74, Health.Current <= 0), so
-         "when a creature starts dying" has no single place to hook.
-       - A monster that falls asleep while animating starts passing the
-         creature test again (Monster_Awareness.cs:55 sets IsAwake = false).
-       - The 5 Hz throttle also returns false. A throttled creature must not
-         leave the set.
-     DESIGN FIX:
-       - Hook the Active flag change inside PhysicsObj (one file), creature
-         death (Creature_Death.cs) and falling asleep.
-       - Make the leave rule depend on state (not animating, not a missile,
-         not dying, InitialUpdates > 1), not on "returned false".
-     The cost figures are unaffected.
+R.1  The wake-up list R.1 first proposed was incomplete. This review's
+     cases that concern creatures (the throttle, the computed IsDead, a
+     monster that falls asleep while animating) are in R.1 now. The cost
+     figures are unaffected.
 
 FOUND WHILE THE LANDBLOCK LOCK WAS MEASURED (not a performance finding):
      IsLoaded, GetLoadedLandblocks and DoEnvironChange
@@ -2136,9 +2077,9 @@ FOUND WHILE THE LANDBLOCK LOCK WAS MEASURED (not a performance finding):
 
 --- R.E PRIORITY, REVISED ------------------------------------------------------
 
-  1. R.1. First count in the server how many of the objects walked get past
-     the early-outs (run 152 walked 69,716 a tick). The active list needs
-     R.V's wake-up additions.
+  1. R.1's creatures. First count in the server how many of the creatures
+     walked get past the throttle and the test after it (run 166 walked
+     21,150 a tick).
   2. PG.7 (38 KB and 5.6 us off every physics Landblock built), then PG.4,
      PC.12, PG.3 and the rest of Q.E in its order.
   3. R.3 as cleanup.

@@ -39,7 +39,7 @@ M.0a [HIGH] The main tick loop has no exception isolation
      CHECKED 2026-12-09 on master a3e62c01f: still open. Two entry points
      are guarded and are not part of it: a message or game-action handler
      that throws is caught and logged (InboundMessageManager.cs:104, :136),
-     and so is the UDP receive callback (ConnectionListener.cs:120).
+     and so is the UDP receive thread (ConnectionListener.cs:149).
      Not guarded: whatever a
      handler queues for later (action chains, WorldManager.ActionQueue,
      database callbacks), DelayManager, PlayerManager.Tick, the landblock

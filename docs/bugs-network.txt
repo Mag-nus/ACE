@@ -7,12 +7,13 @@ Scope   : Source/ACE.Server/Network  (426 files, 19,020 lines)
 Date    : 2026-07-25
 Companion document: perf-network.txt
 
-VERIFICATION (pass of 2026-12-12, master fc77a7caf; line numbers are master's)
-  Every finding's code was read again on master.
-  RUN : N.14 (a rig that calls the real ProcessPacket, on master and with
-        the fix of upstream PR #4599, which is written and not merged:
-        delete N.14 when it merges).
-        F.2 was observed on the real NetworkSession on 2026-11-25;
+VERIFICATION (pass of 2026-12-12, master fc77a7caf; line numbers are that
+master's)
+  Every finding's code was read again on that master.
+  LINES MOVED on 13 December: NetworkSession.cs +4 after line 417 (#4599).
+        ConnectionListener.cs is rewritten (#4600); its line numbers here
+        are the new ones. Grep for the code.
+  RUN : F.2 was observed on the real NetworkSession on 2026-11-25;
         perf-network.txt H.3 has master's figures.
   BY READING : everything else. Spot-check before fixing.
   RETRACTED this pass : N.10, now I.10 in Section D.
@@ -66,13 +67,14 @@ N.0f [WITHDRAWN] A suspected handshake-window race was later RESOLVED
      The initial sweep flagged the reorder-check-then-mutate sequence in
      NetworkSession.ProcessPacket, and MessageBuffer.TryGetMessage's unlocked
      Sort, as a possible TOCTOU. A later pass traced it and found it is NOT a
-     race: ConnectionListener keeps a single outstanding BeginReceiveFrom on
-     one shared buffer, so fragment processing is serial per session. Recorded
-     here so it is not re-raised. See Section D item I.3 below.
+     race: ConnectionListener receives on one thread for each port and
+     processes a packet before it receives the next, so fragment processing
+     is serial per session. Recorded here so it is not re-raised. See
+     Section D item I.3 below.
 
 THREAT NOTE: unlike most subsystems, this one processes UNAUTHENTICATED remote
 input. Several findings below are reachable before login. A throw on the
-receive thread is caught and the packet dropped (ConnectionListener.cs:120),
+receive thread is caught and the packet dropped (ConnectionListener.cs:149),
 and so is a throw in a message or game-action handler
 (InboundMessageManager.cs:104, :136). Work that a handler queues for later
 is not guarded: bugs-managers.txt M.0a.
@@ -82,58 +84,7 @@ is not guarded: bugs-managers.txt M.0a.
 SECTION A - HIGH SEVERITY
 ================================================================================
 
-N.14 Out-of-order packets are held without a cap between retransmit requests
-     NetworkSession.cs:411-421 (the reordering stage), :448-457
-     (DoRequestForRetransmission), on master fc77a7caf
-
-     A packet whose sequence is ahead of the next expected one is put into
-     outOfOrderPackets, however far ahead. The only range check (more than
-     CryptoSystem.MaximumEffortLevel = 256 ahead ends the session with
-     AbnormalSequenceReceived) is inside DoRequestForRetransmission. That
-     runs at most once a second, and it looks only at the packet that
-     triggered it.
-
-     FAILURE: after one retransmit request, every packet with a far
-     sequence that arrives within the next second is kept, with its
-     fragments' data. MEASURED 2026-12-12 on master fc77a7caf with a rig
-     that calls NetworkSession.ProcessPacket (/home/user/ace-fragcap/rig,
-     mode "packets"): 100,000 such packets were all kept, 83.6 MB, and
-     the session was not ended. (150 MB on 067a85e10 on 2026-12-09,
-     before #4591.) The rig's packets carry a plain checksum, which
-     ProcessPacket accepts for anything but a retransmit request. A held
-     packet owns a copy of its data (ClientPacketFragment.Unpack), so
-     the memory is the packets' own.
-     The session ends only if the packet that triggers the next request is
-     out of range itself. The client receives each request, so it can
-     know when the next one is due.
-     NOT DEMONSTRATED: growth past one second's burst, and any of it with
-     a client over a socket. It needs a session, so a login request the
-     server accepts.
-
-     The cap on held fragments (MaxHeldFragments = 16,384,
-     NetworkSession.cs:53, :643-659) does not cover these packets: it
-     counts a fragment when ProcessFragment holds it, and a held packet's
-     fragments have not been through ProcessFragment.
-
-     FIX WRITTEN (upstream PR #4599, not merged): the reordering stage
-     keeps a packet only when its sequence is at most MaximumEffortLevel
-     past the one after the next expected (desired+1 to desired+257), and
-     drops it otherwise. It adds no new way to end a session:
-     DoRequestForRetransmission ends it as before. At most 257 packets
-     are held.
-     MEASURED with the rig (its modes "packets" and "window"):
-         packets sent                         master held      fix held
-         1, then 100,000 from far ahead       100,001, 83.6 MB  1, 0.0 MB
-         1,000 with sequences 3 to 1,002      1,000             257
-     200 packets in range and then the missing one: all 201 are handled,
-     on both.
-     WHY THE RANGE IS SAFE, by reading: a packet with an encrypted
-     checksum that is further ahead already fails VerifyCRC, because
-     CryptoSystem.Search gives up after MaximumEffortLevel keys. Only
-     packets with a plain checksum reached the buffer from that far.
-     NOT RUN over a socket or with a client. Not measured: how far ahead
-     a retail client's packets arrive in the captures.
-     Confidence: the bursts VERIFIED with the rig; the rest by reading.
+None open.
 
 
 SECTION B - MEDIUM SEVERITY
@@ -285,12 +236,13 @@ I.2  SendBundle's `while (fragments.Count > 0 || writeOptionalHeaders)` - sizes
      MaxFragmentDataSize 448, header 16). Worst case wastes one header-only
      packet, but it always terminates.
 I.3  MessageBuffer.AddFragment locks while TryGetMessage does not - but
-     ConnectionListener keeps a single outstanding BeginReceiveFrom on one
-     shared buffer, so fragment processing is serial per session. No race.
+     ConnectionListener receives on one thread for each port, and that
+     thread processes a packet before it receives the next
+     (ConnectionListener.cs:89-95, since #4600), so fragment processing is
+     serial per session. No race.
      (This resolves the open question raised in Section 0 (N.0f).)
-     Checked again 2026-12-12: ConnectionListener.cs:79 and :152-155 start
-     the next receive only after the packet is processed, and the second
-     listener takes ConnectResponse packets only (NetworkManager.cs:51-91).
+     The second listener takes ConnectResponse packets only
+     (NetworkManager.cs:51-91).
 I.4  SequenceManager.GetSequence key packing `(type << 16) | property` - all
      property enums used are well under 0xFFFF; SetSequence is consistent with
      GetSequence(type, 0).
@@ -326,22 +278,20 @@ I.10 (was N.10, retracted 2026-12-12) AppraiseInfo.cs:126-129 does
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. N.14 Written: upstream PR #4599 (12 December, not merged). The range
-          of an out-of-order packet is checked before it is held.
-  2. N.8  Contract tracker null check - a stale contract id makes a character
+  1. N.8  Contract tracker null check - a stale contract id makes a character
           permanently unable to log in.
-  3. N.5  Re-validate SessionState at execution time - the delete-during-
+  2. N.5  Re-validate SessionState at execution time - the delete-during-
           enter-world window marks the sender's own character for
           deletion.
-  4. N.4, N.6, N.7 - the appraisal/character-handler null and bounds
+  3. N.4, N.6, N.7 - the appraisal/character-handler null and bounds
           cluster. All are "one bad object silently kills a client-visible
           response".
-  5. N.11, N.9, N.12, N.13 as follow-up.
+  4. N.11, N.9, N.12, N.13 as follow-up.
 
-NOTE: N.11 and N.14 are the same class - unvalidated client-supplied
-numbers used as loop bounds or to decide what is kept. This pattern
-dominates bugs-datloader.txt, but here the input is REMOTE rather than
-operator-supplied, which raises the severity considerably. A sweep for
+NOTE: N.11 is an unvalidated client-supplied number used as a loop bound.
+This pattern dominates bugs-datloader.txt, but here the input is REMOTE
+rather than operator-supplied, which raises the severity considerably. A
+sweep for
 `new T[clientValue]` and `for (i < clientValue)` across the Handlers/,
 GameAction/ and Structure/ directories would likely find more.
 

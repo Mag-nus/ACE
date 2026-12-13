@@ -24,21 +24,34 @@ same but for three changes in master, marked where they apply:
 The timings repeat within what a shared VM gives (up to ~30% either way)
 unless a line says otherwise.
 
+SINCE THEN (13 December): #4600 put each listener on a thread of its own,
+and #4602 took the PositionPack out of the position update. NT.2, P.11 and
+NM.3 are what the two leave, measured on that code. Every figure of
+Section H that includes a send on the listener's socket is from before
+#4600: a send there cost about 10 us then and costs 2.6-2.9 us now (NT.2).
+Line numbers are fc77a7caf's but for ConnectionListener.cs and
+GameMessageUpdatePosition.cs. NetworkSession.cs has 4 more lines after
+line 417 (#4599) and SequenceManager.cs 16 more after line 11.
+
 UNDER LOAD (loadtest-plan.txt: Mag-ACClient clients fighting in dungeons,
-4 world threads). Of this report's fixes only NM.4's slots were
-load-tested; they gained nothing.
+4 world threads). Two of this report's fixes were load-tested: NM.4's
+slots, which gained nothing, and the position update without its
+PositionPack (#4602; one pair of runs, NM.3).
   - 500 clients (C.19, run 107): DoSessionWork takes 0.2 ms a call.
     Session.TickOutbound is 8.8% of the samples in managed code, of it
     FlushPackets 2.7 and Socket.SendTo 2.5; receiving packets is 0.1%.
     NetworkSession.SendBundle is 2.45% and
     MessageFragment.CreateServerFragment 1.7% of the allocated bytes.
   - 500 clients, after four PRs (D.22, run 152): sending is 5.6% of the
-    allocated bytes and 7.1% of the managed samples. A monster's
-    position update is 8.0% of the bytes (NM.3). The Network namespace's
-    objects are 126 MB of the 4,799 MB in the heap dump, three quarters
-    of it state that every world object carries (L.1).
-  - 1,000 clients (C.25, runs 153-158): thread-pool workers that spin
-    between parallel loops are about 7% of the server's CPU (H.1, H.2).
+    allocated bytes and 7.1% of the managed samples. The Network
+    namespace's objects are 126 MB of the 4,799 MB in the heap dump,
+    three quarters of it state that every world object carries (L.1).
+  - 1,000 clients (C.25, runs 153-158, before #4600): thread-pool
+    workers that spin between parallel loops and after sends are about
+    7% of the server's CPU (H.2).
+  - 1,000 clients, 27% of the dungeons (C.26, runs 168 and 169): sending
+    is 7.6-8.1% of the allocated bytes, and a monster's position update
+    3.7% with #4602 (NM.3).
 
 CALL-FREQUENCY MODEL
   NetworkManager.DoSessionWork   ~1000Hz (WorldManager outer loop)
@@ -124,7 +137,7 @@ P.0e  Serialisation allocations
         into reqPacket.Data so it cannot be stack-allocated, but the loop
         should write via BinaryPrimitives.WriteUInt32LittleEndian directly into
         it.
-      ConnectionListener.cs:107 - the debug-only `new byte[dataSize]` copy is
+      ConnectionListener.cs:132 - the debug-only `new byte[dataSize]` copy is
         redundant; BuildPacketString already accepts (startPosition,
         bytesToOutput) and is called that way at NetworkSession.cs:900.
       SessionConnectionData.cs:63-65 - a purely local `byte[8]` that never
@@ -240,9 +253,11 @@ P.6  Every property-update message allocates a byte[] under a global lock
      freshly allocated 1/2/4-byte array via BitConverter.GetBytes or
      `new byte[]{...}`.
 
-     PositionPack (Structure/PositionPack.cs:46-54) allocates FOUR of these per
-     UpdatePosition. GameMessageUpdateMotion, GameMessageVectorUpdate and all
-     GameMessagePublicUpdateProperty* allocate 1-2 each.
+     GameMessageUpdateMotion, GameMessageVectorUpdate and all
+     GameMessagePublicUpdateProperty* allocate 1-2 each. The position update
+     reads its four as ushort values since #4602 (GetCurrentSequenceValue
+     and GetNextSequenceValue(SequenceType), which still take the lock);
+     the property sequences have no such method.
 
      FIX: add WriteCurrentSequence(BinaryWriter, ...) overloads that write the
      scalar directly; retain the byte[] API only for legacy callers.
@@ -296,21 +311,19 @@ P.10 O(n*m) fragment removal and LINQ in SendBundle
 SECTION D - INBOUND PATH
 ================================================================================
 
-P.11 Inbound datagram processing is fully serialized per port
-     ConnectionListener.cs:74-156
+P.11 Inbound datagram processing is serialized per port
+     ConnectionListener.cs:85-124 (Listen), 126-158 (OnDataReceive)
 
-     One shared buffer per listener means BeginReceiveFrom is only re-armed
-     AFTER NetworkManager.ProcessPacket - including CRC search and fragment
-     reassembly - returns. Inbound throughput is therefore single-threaded per
-     port.
+     Each listener has one thread (#4600). It receives a datagram into the
+     listener's one buffer and runs NetworkManager.ProcessPacket -
+     including CRC search and fragment reassembly - before it receives the
+     next. Inbound throughput is therefore single-threaded per port.
 
-     Per datagram it allocates two IPEndPoints (lines 78, 98), a ClientPacket
-     and one ClientPacketFragment plus byte[] per fragment.
+     Per datagram it allocates an IPEndPoint (NT.2), a ClientPacket and one
+     ClientPacketFragment plus byte[] per fragment.
 
-     FIX: multiple in-flight receive buffers (a SocketAsyncEventArgs pool) so
-     unpacking overlaps receiving; pool ClientPacket and fragment objects.
-     [Measured: overstated as a throughput problem, and concurrent receives
-     would race CryptoSystem - see G.C and NT.2.]
+     [Measured: not a throughput problem, and it has to stay serial:
+     concurrent receives on a port would race CryptoSystem - see G.C.]
 
 P.12 CryptoSystem.Search can walk 256 ISAAC iterations per inbound packet
      ACE.Common/Cryptography/CryptoSystem.cs:30-49
@@ -362,9 +375,8 @@ SECTION F - SUGGESTED PRIORITY
           millions of UtcNow reads and lock operations per second.
   4. P.5  Right-size the ArrayPool rent.
   5. P.3, P.6, P.8, P.10 - remaining per-recipient and per-packet allocation.
-  6. P.11 Overlapped receive. Larger change; do it after measuring whether the
-          serialized receive path is actually a bottleneck at your player
-          count.
+  6. P.11 Nothing to do: the serialized receive path is not a bottleneck
+          (G.C).
   8. P.12 Instrument first; optimise only if the loss path proves hot.
 
 CROSS-CUTTING NOTE: P.1, P.2 and P.3 are all the same underlying problem -
@@ -459,38 +471,61 @@ NT.1 [HIGH] Idle session tick: 182 ns per session per tick; a dirty-group mask
      Confidence: VERIFIED (prototype measured; concurrency argument reasoned).
      [Review: real figures and the loop rate are in H.B; see also H.2.]
 
-NT.2 [HIGH] The receive loop allocates 527 B per datagram; a dedicated blocking
-     receive thread allocates 0 B and used the least CPU
-     ConnectionListener.cs:74-156 (new IPEndPoint at 78 and 98, EndReceiveFrom,
-     Task.Run at 153)
+NT.2 [LOW] The receive thread makes an IPEndPoint for every datagram: 72 B
+     ConnectionListener.cs:95 (ListenerEndpoint.Create);
+     NetworkManager.ProcessPacket
 
-     Loopback, 64 client sockets, 200k datagrams, two repetitions. Process CPU
-     per datagram includes a ~2.5 us sender:
-         R1 current APM BeginReceiveFrom                      527 B   7.4-11.3 us
-         R2 await ReceiveFromAsync(Memory, SocketAddress)       0 B    7.5-9.2 us
-         R3 dedicated thread, blocking
-            ReceiveFrom(Span, SocketFlags, SocketAddress)       0 B    4.4-4.8 us
-         R4 = R2 plus materialising an IPEndPoint              72 B
-     SocketAddress.Equals costs 2.0 ns and 0 B (IPEndPoint.Equals 0.6 ns).
-     On 2026-12-12, with the VM at 8 vCPUs, the bytes are the same and the
-     two async forms cost more CPU: R1 15.1-19.0 us, R2 12.1-13.5 us,
-     R3 4.3-4.5 us.
-
-     FIX: one background thread per listener running
-         while (!stop) { n = socket.ReceiveFrom(buffer, SocketFlags.None, addr);
-                         try { process } catch (Exception) { log and drop } }
-     Cache each client's SocketAddress on Session (EndPointC2S.Serialize()
-     once), validate with SocketAddress.Equals, and build an IPEndPoint only on
-     the LoginRequest / ConnectResponse paths. This also removes the recursion
-     and the Task.Run hop, and keeps the catch that #4571 put around
-     ProcessPacket. Shutdown: Close() makes the blocking call throw
-     ObjectDisposedException or SocketException; exit the loop on those.
-     COMPATIBILITY: NetworkManager.ProcessPacket(ConnectionListener,
-     ClientPacket, IPEndPoint) is public; add a SocketAddress overload and keep
-     the old one.
-     Confidence: allocation VERIFIED; the CPU ordering VERIFIED on Linux only.
-     [Review: validation verified; on Linux this also removes ~7 us of CPU per
-     packet SENT - see H.1. Use the blocking form, not ReceiveFromAsync.]
+     Since #4600 each listener has a background thread blocked in
+     Socket.ReceiveFrom(Span, SocketFlags, SocketAddress), which allocates
+     nothing. NetworkManager.ProcessPacket(ConnectionListener,
+     ClientPacket, IPEndPoint) is public and takes an IPEndPoint, so the
+     thread makes one from the SocketAddress for each datagram.
+     MEASURED 2026-12-13 through the real ConnectionListener,
+     NetworkManager and NetworkSession, with real packets over loopback
+     (.NET 10.0.16, 8 vCPUs; both builds from one session, alternated, two
+     runs each; the harness is net-e2e with a `paced` mode that is on the
+     test VM in /home/user/ace-listener and not yet in docs/benchmarks):
+                                          fc77a7caf       with #4600
+         allocated, ack only                1,023 B          568 B
+         allocated, one 64-byte action      1,302 B          848 B
+         allocated, ack and action          1,535 B        1,080 B
+         receive-side CPU a datagram
+           2,000 a second                 104-119 us     11.2-13.3 us
+           10,000 a second                  80-87 us       6.1-7.0 us
+           sender flat out               11.4-14.9 us      1.5-1.7 us
+     About half of the old cost at a fixed rate was thread-pool workers
+     spinning after each packet. NOT MEASURED: any of it in a server under
+     load, where the workers are often awake already; Windows.
+     FIX for the 72 B: cache each client's SocketAddress on Session
+     (EndPointC2S.Serialize() once), validate with SocketAddress.Equals,
+     and build an IPEndPoint only on the LoginRequest / ConnectResponse
+     paths. SocketAddress.Equals costs 2.0 ns and 0 B (IPEndPoint.Equals
+     0.6 ns). H.A checked that an address filled in by ReceiveFrom compares
+     equal to the sender's IPEndPoint.Serialize() (IPv4 socket, Linux).
+     Not checked on Windows, which is why #4600 left it out.
+     COMPATIBILITY: add a SocketAddress overload of ProcessPacket and keep
+     the old one. A mod that patches the IPEndPoint overload would stop
+     seeing packets.
+     DO NOT GO BACK TO AN ASYNCHRONOUS RECEIVE. While a BeginReceiveFrom or
+     a ReceiveFromAsync is pending on a socket, every SendTo on that socket
+     wakes the runtime's epoll thread and thread-pool workers (strace:
+     epoll_wait returns EPOLLOUT for the socket on these sends, 2,386
+     events for about 3,000 sends). The server sends on the listeners' own
+     sockets (NetworkSession.cs:910). Process CPU per SendTo of a 24 B
+     datagram in a tight loop, by how the same socket is received on (a
+     37-line program without ACE code, 2026-12-13):
+         not at all                                    2.7 us
+         a thread blocked in ReceiveFrom               2.7 us
+         BeginReceiveFrom pending                     11.4-12.3 us
+         ReceiveFromAsync pending                     10.6-11.7 us
+     On the listener's own S2C socket a send takes 2.6-2.9 us with #4600
+     and took 11.4-12.3 on fc77a7caf. In a loop of 4 sends and Sleep(1),
+     about 2,700 sends a second, the process uses 32.5 ms of CPU a second
+     where it used 146-157. ReceiveFromAsync(Memory, SocketAddress)
+     allocates nothing either, which is why design-socket-listener-
+     modernisation.txt first proposed it. Linux only: Windows uses
+     completion ports and was not measured.
+     Confidence: VERIFIED on Linux.
 
 NT.3 [HIGH for allocation and retention, MEDIUM for CPU] Serialise each
      outbound packet once into an exact-size wire byte[], and cache that
@@ -536,9 +571,10 @@ NT.3 [HIGH for allocation and retention, MEDIUM for CPU] Serialise each
      At ~30k flushes/s that is roughly 40 MB/s -> 11 MB/s of gen0 allocation.
      "Current" is the copy of the code as it was. On master the real
      flush allocates 8 B more (H.A).
-     UNDER LOAD (500 clients): SendBundle and CreateServerFragment are
-     about 4% of the allocated bytes, all sending 5.6% (loadtest-plan.txt
-     D.21, D.22). That bounds what this saves there.
+     UNDER LOAD: with 500 clients SendBundle and CreateServerFragment are
+     about 4% of the allocated bytes and all sending 5.6% (loadtest-plan.txt
+     D.21, D.22). With 1,000 clients the two are 7.6% and 8.0% (C.26, runs
+     168 and 169). That bounds what this saves there.
 
      Design points:
        - Convert the public EnqueueSend(params ServerPacket[]) packets
@@ -633,8 +669,8 @@ NT.9 [MEDIUM, world-thread time] The sendto syscall dominates outbound CPU and
      the handoff cost was not measured. On a send error, Terminate would run on
      the sender thread, and Terminate's cross-thread safety was not audited.
      Confidence: cost VERIFIED; benefit PLAUSIBLE.
-     [Review: on Linux the real cost is ~10 us of process CPU per send - see
-     H.1.]
+     [On the listener's own socket a send takes 2.6-2.9 us of process CPU
+     since #4600, as on a plain socket (NT.2).]
 
 NT.10 [LOW] Hash32 is scalar
      ACE.Common/Cryptography/Hash32.cs
@@ -741,32 +777,32 @@ NM.2 [MEDIUM, zero risk] 46 GameEvent types declare a capacity that excludes
      for minimal arguments. The capacity is only a hint, so output is
      unchanged (verified). Confidence: VERIFIED.
 
-NM.3 [MEDIUM] GameMessageUpdatePosition: 512 B and 4 locked sequence lookups
-     per message; a lean version is 240 B and ~2.4x faster
-     GameMessages/Messages/GameMessageUpdatePosition.cs:17;
-     Structure/PositionPack.cs:36-54
+NM.3 [LOW] GameMessageUpdatePosition: 248 B a message is left, and 4 locked
+     sequence lookups
+     GameMessages/Messages/GameMessageUpdatePosition.cs:17-85;
+     GameMessages/GameMessage.cs:15-27
 
-     PositionPack allocates itself, an Origin and four sequence byte[2]s, and
-     reads wo.Location three times. UpdatePosition is the most frequently built
-     broadcast: moving monsters send it at 5 Hz (Monster_Navigation.cs:263),
-     and players send one per client position report.
-     Measured, same run:
-         current                                          512 B   511-656 ns
-         sequence fix only (NM.4 writers)                 320 B
-         lean: no PositionPack/Origin, scalar sequences   240 B   ~395 ns
-         lean + array-slot sequence lookup (NM.4)         240 B   147-221 ns
-     FIX: write the fields directly in the constructor. No struct or record is
-     needed, because the intermediate disappears.
-     COMPATIBILITY: `public PositionPack PositionPack;` is a public field that
-     nothing in the server reads but mods may. Either keep the field and fill
-     it lazily, or apply only the sequence fix (320 B, no API change).
-     Confidence: VERIFIED.
-     [Review: small next to the per-recipient transport cost - see H.B.]
-     UNDER LOAD (loadtest-plan.txt D.22, run 152, 500 clients and 18,100
-     creatures): a monster's position update is 8.0% of the allocated
-     bytes - byte arrays 3.43, PositionPack 1.49, MemoryStream 0.85, the
-     message 0.67, BinaryWriter 0.57, Origin 0.54, GameMessage[] 0.45 -
-     against 5.6% for all sending. Not built.
+     Since #4602 the message writes its fields itself: no PositionPack, no
+     Origin and no sequence byte[2]s. What a message still allocates is
+     itself, its MemoryStream with the buffer and its BinaryWriter: 248 B
+     where it was 512 (a rig on the real class: 200,000 random states,
+     every one the same bytes as before; 121-123 ns a message against
+     139-152). 8 B of the 248 are the public PositionPack field, kept for
+     mods, marked [Obsolete] and never set. The four sequence reads still
+     take GetSequence's lock (NM.4).
+     UpdatePosition is the most frequently built broadcast: moving monsters
+     send it at 5 Hz (Monster_Navigation.cs:263), and players send one per
+     client position report.
+     UNDER LOAD (loadtest-plan.txt C.26, runs 168 and 169 of 13 December:
+     1,000 clients, about 21,000 creatures, one run of each build): the
+     allocation of a creature fell by 3.0% and its CPU did not change. In
+     the allocation traces a monster's position update is 3.7% of the
+     bytes with #4602 (byte arrays 1.40, MemoryStream 1.03, the message
+     0.66, BinaryWriter 0.61) and was 7.25% without it. SendBundle and
+     what it calls are 8.1%.
+     NOT DESIGNED: a message without a stream and a writer of its own.
+     Every GameMessage makes them (GameMessage.cs:21-23), so that is a
+     change to the base class and not to this message.
 
 NM.4 [LOW] The sequence lookup (lock + Dictionary) costs more than the
      byte[] it returns; without the lock nothing was gained under load
@@ -798,8 +834,11 @@ NM.4 [LOW] The sequence lookup (lock + Dictionary) costs more than the
      trace's Monitor.Enter under GetSequence (3% to 24% of the landblock
      tick's samples; 14.2% in run 152) is where the sampler stops running
      threads, not a wait (C.12). The slots are dropped.
-     What is left is the 32 B of each *Bytes accessor: the writers above,
-     which were not in those builds and which NM.3 needs.
+     What is left is the 32 B of each *Bytes accessor. #4602 added
+     GetCurrentSequenceValue and GetNextSequenceValue(SequenceType), which
+     return an Object* sequence's ushort, and the position update uses
+     them. UpdateMotion (3 a message) and CreateObject (9) still take the
+     byte[]s, and so does each property update.
 
 NM.5 = NT.5 (EnqueueSend params array). Found independently by both passes.
 
@@ -1019,6 +1058,8 @@ P.11 OVERSTATED as a throughput problem. A single receive thread spends about
      at 1000 clients. It matters for latency only if something blocks inline.
      Multiple concurrent receives per port would also race CryptoSystem (see
      the correction in design-socket-listener-modernisation.txt).
+     [2026-12-13, the real listener with #4600: 1.5-1.7 us of receive-side
+     CPU a datagram with the sender flat out (NT.2).]
 
 perf-worldobjects.txt P.2 ("cache the serialised CreateObject buffer and reuse
      it for all non-adminvision recipients") is INVALID ACROSS TIME. The buffer
@@ -1089,7 +1130,9 @@ POOLING GameMessage BUFFERS (ArrayPool / RecyclableMemoryStream) IS UNSAFE as
       - GameMessage must stay a shared, mutable class.
       - `readonly record struct` only adds value equality and ToString. The
         one good fit found is the NM.1 snapshot.
-      - PositionPack and Origin are better eliminated (NM.3) than converted.
+      - PositionPack: nothing in ACE builds one since #4602. Origin is
+        still built by MoveToObject and MoveToPosition (Motion/): better
+        eliminated there (as NM.3 did) than converted.
 
 
 --- G.E SUGGESTED PRIORITY FOR SECTION G ---------------------------------------
@@ -1107,9 +1150,9 @@ By expected impact per unit of risk:
   5. NT.4  SendTo(span, SocketAddress). About 10 lines.
   6. NT.1  Dirty mask and a single clock read in the session tick. One class,
            about 60 lines; the largest world-thread CPU win in this section.
-  7. NM.3  The lean UpdatePosition, with NM.4's scalar writers. (NM.4's
+  7. NM.4  #4602's value methods in UpdateMotion and CreateObject. (NM.4's
            sequence slots gained nothing under load.)
-  8. NT.2  A dedicated receive thread with SocketAddress validation.
+  8. NT.2  SocketAddress validation, for the IPEndPoint of each datagram.
   9. NT.3 (+ the NT.7 ring and bundle reuse)  Serialise-once outbound. The
            largest allocation and retention win, and the biggest change; do it
            after 1-8.
@@ -1202,9 +1245,12 @@ NT.3 SCENARIO "ack + echo + 3 small" CANNOT HAPPEN. No message type uses group
      least 5 ms apart: 1800 B on master and ~9 us, retaining 1008 B in two
      cached packets. See H.3.
 
-NT.9 IS UNDERSTATED ON LINUX. "~2.5 us per packet" is the cost on a plain
-     socket. On the real listener socket a send costs about 10 us of process
-     CPU. See H.1.
+NT.9 ON THE LISTENER'S SOCKET. "~2.5 us per packet" is the cost on a plain
+     socket, and since #4600 on the listener's socket too (2.6-2.9 us,
+     NT.2). When this section was measured a send there cost about 10 us
+     of process CPU, most of it on other threads: every total here that
+     includes a send (NT.3's last column, H.3, H.6, NM.3 IN CONTEXT) has
+     that in it and was not measured again.
 
 NT.1 RATE AND SIZE.
      - The main loop does not reach ~1000 iterations/s. With Thread.Sleep(1)
@@ -1213,7 +1259,9 @@ NT.1 RATE AND SIZE.
        In the loop shape that is about 13% of a core on the world thread when
        purely idle.
      - With the real 2 s ack and 20 s time-sync timers running, it is 17.4% of
-       a core on the world thread plus about 9.6% on other threads (H.1).
+       a core on the world thread plus about 9.6% on other threads. That
+       9.6% was the thread pool woken by the sends, before #4600; not
+       measured again.
      NT.1's fix is unaffected.
 
 P.0a / G.C. G.C called P.0a overstated. That holds only at DOP 1. At DOP > 1
@@ -1224,12 +1272,13 @@ THE REAL INBOUND PATH (ClientPacket + Unpack + NetworkManager.ProcessPacket
      #4591, which parses a packet from the receive buffer:
          ack-only, encrypted                          496 B
          ack + action                               1,008 B
-         ack-only, through the listener's socket    1,022 B
+         ack-only, through the listener's socket      568 B   (NT.2)
      Of the 496 B, the new ClientPacket and its Unpack are 232 B. Over
      the 44,763,264 client packets of the retail captures they are
      340.5 B a packet. With 40 packets cached, an ack adds 152 B
      (AcknowledgeSequence). Receive-side CPU through the socket is
-     11-15 us per datagram. All three sizes measured the same on master.
+     1.5-1.7 us per datagram with the sender flat out (NT.2). The first
+     two sizes measured the same on fc77a7caf.
      BY TYPE (2026-12-12; one 64 B action fragment, 776 B):
        - the packet, 440 B: ClientPacket 88, the fragment's payload copy
          88, the fragment list and its array 88, PacketHeaderOptional 72,
@@ -1271,74 +1320,20 @@ NM.1 SEVERITY. HIGH rests on the assumed vital-change rate and on
      fix is still cheap and local.
 
 NM.3 IN CONTEXT. A broadcast's cost is dominated by the per-recipient
-     transport path, not by building the message. Measured on the real path:
-     848-928 B and ~5.1 us per recipient (about 4 us of it sendto), against
-     512 B and ~0.3 us once per broadcast for UpdatePosition. (On master
-     856-936 B and ~4.6 us.) At 100 recipients construction is under 1%
-     of the bytes. NM.3's 272 B saving is per broadcast, so NT.3 matters
-     far more for crowded areas.
-     In the load tests it is the other way round: the position update is
-     8.0% of the allocated bytes and all sending 5.6% (run 152, NM.3).
-     How many recipients a broadcast has there was not counted.
+     transport path, not by building the message. Measured on the real path
+     before #4600 and #4602: 848-928 B and ~5.1 us per recipient (about
+     4 us of it sendto; 856-936 B and ~4.6 us on fc77a7caf), against 512 B
+     and ~0.3 us once per broadcast for UpdatePosition. The message is
+     248 B now and a send 2.6-2.9 us (NM.3, NT.2); the per-recipient total
+     was not measured again. At 100 recipients construction is under 1% of
+     the bytes, so NT.3 matters far more for crowded areas.
+     In the load tests the two are nearer each other: with #4602 the
+     position update is 3.7% of the allocated bytes and SendBundle 8.1%
+     (run 169, NM.3). How many recipients a broadcast has there was not
+     counted.
 
 
---- H.1-H.6 NEW TRANSPORT FINDINGS ---------------------------------------------
-
-H.1  [HIGH on Linux] Every send on a socket with a pending async receive wakes
-     the runtime's epoll thread and the thread pool: about 4x the CPU per send
-     NetworkSession.cs:906 (SendTo on the listener socket);
-     ConnectionListener.cs:79 (BeginReceiveFrom keeps that socket registered
-     with the async engine)
-
-     Measured, process CPU per Socket.SendTo of a 24 B datagram, by how the
-     SAME socket is being received on:
-                                                   tight loop     loop with Sleep(1),
-                                                   per send       ~2,700 sends/s
-         plain socket, nothing receiving            2.6 us         28 ms CPU/s
-         dedicated thread blocked in the
-           synchronous ReceiveFrom (NT.2)           2.7 us         29 ms CPU/s
-         BeginReceiveFrom pending (today)          10.1 us        154 ms CPU/s
-         ReceiveFromAsync pending                  12.5 us        181 ms CPU/s
-     The real S2C ConnectionListener socket measured the same as the third row
-     in a second harness (10.3-10.6 us per send; 150-187 ms CPU/s). On
-     master, at 8 vCPUs: 12.1 us and 158-164 ms CPU/s, against 2.9 us and
-     26-32 ms CPU/s on a plain socket. The four-row table was not run
-     again.
-     MECHANISM: strace shows epoll_wait returning EPOLLOUT for the listener
-     socket on these sends (2,386 events for about 3,000 sends). The epoll
-     thread then wakes thread-pool workers, which ran tens of thousands of
-     times per second and spin before sleeping.
-     CONSEQUENCES:
-       - NT.9's send cost on Linux is ~10 us of process CPU per packet, not
-         2.5 us. At an assumed 35k packets/s that is about a third of a core,
-         most of it on threads other than the sender.
-       - 1000 idle in-world sessions send 572 ack / time-sync datagrams per
-         second (H.3). In the idle loop shape that alone adds 120 ms of CPU
-         per second.
-     FIX: NT.2's dedicated blocking receive thread. A socket that never starts
-     an async operation is never registered with epoll, and its sends cost the
-     same as on a plain socket (second row). This is a larger saving than
-     NT.2's own 527 B per datagram.
-     DO NOT use ReceiveFromAsync, which design-socket-listener-modernisation.txt
-     proposes as M3: it measured worse than today's APM receive.
-     [Second review: no better rather than worse - within noise of APM. See
-     H.V.]
-     DIAGNOSTICS, not recommendations: DOTNET_SYSTEM_NET_SOCKETS_INLINE_COMPLETIONS=1
-     took the loop-shape cost from 186.7 to 30.1 ms/s, and
-     DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0 to 85.5 ms/s.
-     Linux only. Windows uses a different mechanism (IOCP) and was not
-     measured; the size of the effect will also vary by machine.
-     Confidence: VERIFIED on Linux (two independent harnesses, plus strace).
-     IN THE SERVER (loadtest-plan.txt C.25, run 158; 1,000 clients, 4 world
-     threads, one run): with DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0
-     the server used 0.13-0.15 cores less, about 7% of its CPU, and the
-     world update was no slower. LowLevelLifoSemaphore.Wait was 10.26% of
-     the managed samples before and none after. That is all of the
-     workers' spinning: what the sends wake (this finding) is not
-     separated from the three Parallel.ForEach of a tick (H.2). The
-     user's branch thread-pool sets it in ACE.Server.csproj. The receive
-     thread of the FIX was not load-tested. By the mechanism above it
-     removes the wake-ups too, which the setting does not (reasoned).
+--- H.2-H.6 NEW TRANSPORT FINDINGS ---------------------------------------------
 
 H.2  [MEDIUM] Ticking sessions with Parallel.ForEach at DOP > 1 doubles the idle
      CPU
@@ -1351,6 +1346,10 @@ H.2  [MEDIUM] Ticking sessions with Parallel.ForEach at DOP > 1 doubles the idle
          per DoSessionWork call (tight)   199.9 us              55.3 us
      DOP 4 shortens the call, but it wakes pool workers ~630 times a second and
      they spin: 172 ms/s of extra CPU to save 18 ms/s on the world thread.
+     (Measured before #4600. With the real timers the sessions send, and
+     each send then woke the thread pool at DOP 1 too. The rows with the
+     timers pushed out have no sends in them and still describe master;
+     the real-timer rows were not measured again.)
      On master, at 8 vCPUs: 173.5 and 324.5 ms/s with the timers pushed
      out, 261.2 and 351.6 ms/s with the real timers, 200.9 and 55.3 us a
      call.
@@ -1362,10 +1361,19 @@ H.2  [MEDIUM] Ticking sessions with Parallel.ForEach at DOP > 1 doubles the idle
      serial loop"). Not measured: the break-even point under real flush load.
      Confidence: VERIFIED (measured on the real DoSessionWork).
      UNDER LOAD: 0.2 ms a call with 500 clients on 4 world threads (run
-     107). The serial loop was not load-tested. The spin limit of run 158
-     (H.1) stops the workers' spinning without it.
+     107). The serial loop was not load-tested.
+     THE SPIN LIMIT (loadtest-plan.txt C.25, run 158; 1,000 clients, 4
+     world threads, one run, before #4600): with
+     DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0 the server used 0.13-0.15
+     cores less, about 7% of its CPU, and the world update was no slower.
+     LowLevelLifoSemaphore.Wait was 10.26% of the managed samples before
+     and none after. That was all of the workers' spinning: after this
+     loop, after the two other Parallel.ForEach of a tick, and after every
+     send on a listener's socket, which woke them then (NT.2). #4600 took
+     the last of the three away, so what the setting saves on master is
+     not known. The user's branch thread-pool sets it in ACE.Server.csproj.
      [Second review: applies to hosts with 6 or more vCPU, and with real
-     timers the increase is ~30%, not 2x. See H.V.]
+     timers the increase was ~30%, not 2x. See H.V.]
 
 H.3  [LOW-MEDIUM, behaviour] One bundle per ~6 ms per session, lowest group
      first: observed on the wire
@@ -1674,7 +1682,8 @@ build (Source/ACE.Server/bin/Release/net10.0), and the claims re-read against
 the code.
 
 REPRODUCED
-  - H.1 (socket-checks/send-by-receive-mode). Run in the original order, and
+  - The send cost by receive mode (NT.2; socket-checks/send-by-receive-mode).
+    Run in the original order, and
     again one process per mode in reverse order, process CPU per send was:
       - plain socket: 2.7 us;
       - blocking ReceiveFrom thread: 2.8 us;
@@ -1696,10 +1705,10 @@ REPRODUCED
       - IN.1, IN.7 and IN.8.
 
 CORRECTIONS
-H.1  ReceiveFromAsync is NO BETTER than today's APM receive, rather than
-     worse: 10.5-10.7 us against 9.6-10.8 us per send in these runs, which is
-     within the noise. The advice stands: it does not fix the send cost, and
-     the blocking receive thread does.
+NT.2 A pending ReceiveFromAsync costs a send NO MORE than a pending
+     BeginReceiveFrom, where Section H first had it worse: 10.5-10.7 us
+     against 9.6-10.8 us per send in these runs, which is within the noise.
+     Neither fixes the send cost, and the blocking receive thread does.
 
 H.2  WHO IT AFFECTS. At the shipped WorldThreadCountMultiplier of 0.34, the
      session tick runs at DOP max(vCPU x 0.34, 1):
@@ -1711,9 +1720,10 @@ H.2  WHO IT AFFECTS. At the shipped WorldThreadCountMultiplier of 0.34, the
      Config.js without the multiplier key, where the DOP is unlimited
      (bugs-common.txt C.2).
      SIZE. "Doubles" is the case with the ack and time-sync timers pushed out.
-     With the real timers running the increase is about 30% (259 -> 332
-     ms/s), because at DOP 1 the sends already wake the thread pool (H.1).
-     H.1 and H.2 act on the same worker wake-ups, so do not add their savings.
+     With the real timers running the increase was about 30% (259 -> 332
+     ms/s), because at DOP 1 the sends then woke the thread pool too. They
+     do not since #4600 (NT.2), so on master the first case should be the
+     nearer one. Reasoned, not measured again.
 
 NT.3 (H.B) THE RATIO IS 2-5x, NOT 3-7x. H.B subtracts a bare sendto from the
      real total. Counting user CPU only, from the same run
@@ -1730,9 +1740,6 @@ NT.3 (H.B) THE RATIO IS 2-5x, NOT 3-7x. H.B subtracts a bare sendto from the
 --- H.E PRIORITY, REVISED ------------------------------------------------------
 
 G.E's order mostly stands. Changes:
-  - NT.2 moves up, to directly after the trivial items: on Linux it removes
-    ~7 us of CPU per packet SENT (H.1), not just 527 B per datagram received.
-    Use the blocking-thread form, not ReceiveFromAsync.
   - Add H.2 (serial session tick) with NT.1; together they take idle session
     ticking from ~0.15-0.30 of a core at 1000 sessions to about 1%.
   - Add IN.1, IN.2, IN.3 (local, parity-checked, signatures unchanged) next
@@ -1744,16 +1751,15 @@ G.E's order mostly stands. Changes:
     transfer); its allocation and retention case is confirmed.
   - NT.7 stays last, and needs the clamp to CurrentValue.
 From the load tests (2026-12-12):
-  - NM.3 moves up, next to the trivial items: the position update is the
-    largest network allocation under load (8.0% of the bytes, against
-    5.6% for all sending). NM.4's slots are out; its writers go with NM.3.
-  - The spin limit of run 158 takes the thread-pool spinning that H.1 and
-    H.2 measure: about 7% of the server's CPU at 1,000 clients. How much
-    NT.2's receive thread and H.2's serial loop save on top of it was not
-    measured.
+  - With #4602 the position update is 3.7% of the bytes under load and
+    SendBundle 8.1% (run 169): NT.3 is the larger of the two now. NM.4's
+    slots are out.
+  - The spin limit of run 158 took the thread-pool spinning of H.2 and of
+    the sends: about 7% of the server's CPU at 1,000 clients, before
+    #4600. What it and H.2's serial loop save on master was not measured.
   - NT.3's allocation case has a ceiling of about 4% of the allocated
-    bytes at 500 clients. Its retention case is small with clients that
-    acknowledge (L.2).
+    bytes at 500 clients and 8% at 1,000. Its retention case is small
+    with clients that acknowledge (L.2).
   - L.1 is new: 2% of the heap is network state that most world objects
     never use.
 

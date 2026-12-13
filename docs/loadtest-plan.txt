@@ -561,22 +561,22 @@ measured window.
                       169 counts: allocation 125.2 MB/s against
                       168's 133.3, with 3.1% fewer creatures; no
                       difference in CPU a creature (C.26, RUN 169)
-  170  13th 13:09     q33-r1-1                  q33r     dungeons  running
-  171  13th ~14:28    q33-lsn-1                 q33l     dungeons  waits
-  172  13th ~15:46    q33-hb-1                  q33h     dungeons  waits
-  173  13th ~17:05    q33-base-2                abm3     dungeons  waits
-  174  13th ~18:27    q33-pos-2                 q33p     dungeons  waits
-  175  13th ~19:45    q33-r1-2                  q33r     dungeons  waits
-  176  13th ~21:04    q33-lsn-2                 q33l     dungeons  waits
-  177  13th ~22:22    q33-hb-2                  q33h     dungeons  waits
-  178  13th ~23:41    q33-r1audit-1             q33ra    dungeons  waits
-                      168-178: queue33h (C.26), started 10:32 on
-                      the user's word. The whole test again at
-                      27%, on the branches' code of the 13th,
-                      with the listener and high-bugs builds.
-                      173 ends with a heap dump. 178 is the
-                      audit build and does not count for timing.
-                      It ends about 01:00 on the 14th.
+  170  13th 13:09     q33-r1-1                  q33r     dungeons  stopped
+                      170 DOES NOT COUNT: stopped on the user's
+                      word 5 minutes into its window
+  171  -              q33-lsn-1                 q33l     dungeons  not run
+  172  -              q33-hb-1                  q33h     dungeons  not run
+  173  -              q33-base-2                abm3     dungeons  not run
+  174  -              q33-pos-2                 q33p     dungeons  not run
+  175  -              q33-r1-2                  q33r     dungeons  not run
+  176  -              q33-lsn-2                 q33l     dungeons  not run
+  177  -              q33-hb-2                  q33h     dungeons  not run
+  178  -              q33-r1audit-1             q33ra    dungeons  not run
+                      168-178: queue33h (C.26), started 10:32 and
+                      STOPPED 13:45 on the user's word ("stop the
+                      queue"). Two runs count, 168 and 169. No
+                      heap dump was taken. Nothing is running or
+                      waiting.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -6846,8 +6846,9 @@ C.26 queue30 and queue31: the physics tick's walk and the position
        peak RSS, MiB             10,438    10,366
        least MemAvailable, MiB    2,285     2,339
        heap in use after full GCs 6.2-6.3   6.2-6.4 GB
-     One run of each, and the second runs did not happen (RUN 167):
-     queue33 repeats both. The other two phases
+     One run of each, and the second runs did not happen (RUN 167;
+     queue33h was to repeat both and was stopped before the list
+     build's run was done). The other two phases
      and the monster tick are the same in both, so the loads were
      alike and the difference is the physics tick: 1.43 ms of the
      world thread's time a tick and 0.33 cores, 15% of the server's
@@ -6973,8 +6974,10 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      endings aside): q33p is position-update-allocations 3c5685bae
      (upstream PR #4602), q33r physics-tick-list 70bcc717f (#4601),
      q33l background-thread-per-listener 3841ce1b8, q33h high-bugs
-     64eac3c8a. All four are on origin. The message's PositionPack
-     field went in as it was built: kept, [Obsolete], null.
+     64eac3c8a. All four are on origin, and upstream merged them on
+     the 13th as #4602, #4601, #4600 and #4599. The message's
+     PositionPack field went in as it was built: kept, [Obsolete],
+     null.
      queue33.sh and queue33l.sh (seven and nine runs with the same
      labels) were not started and must not be.
      SMALL RUNS OF THE 13TH, before the queue (20 clients, 10% of
@@ -7107,8 +7110,28 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      165 was 5.9 with the Origin. Collections fell by 11%, more
      than the bytes: 168 collected after 405 MB at first and 342 at
      the end, 169 after 388-407 throughout. Why 168's budget fell
-     is not known. The second pair (173, 174) decides.
+     is not known. The second pair (173, 174) was not run.
      DISK: deleted 169's two .etlx files; 16 GB free.
+     QUEUE33H STOPPED, 13 December 13:45:24, on the user's word
+     ("stop the queue"), during run 170 (q33-r1-1, q33r: begun
+     13:09:40, /loadtest on at 13:18:54, window from 13:39:59). The
+     queue script and matrixc were killed first, then runc.sh got a
+     TERM and stopped the run itself: 1,000 clients logged out by
+     13:45:51, the server down at 13:46:08. Run 170 has 5 minutes
+     of window and no figures (folder ...-q33-r1-1-stopped, no done
+     marker). Runs 171-178 did not start: no full-size run of the
+     listener, of high-bugs or of the audit build, no second run of
+     anything, no heap dump. hostload.py and probe.py still run.
+     AT THE STOP UPSTREAM HAD MERGED ALL FOUR (seen 13:46 in
+     upstream/master): #4599 high-bugs, #4600 the listener, #4601
+     the physics tick list, #4602 the position update. So the
+     queue's A/Bs are of merged code, abm3 is no longer master, and
+     the next queue needs a master build of its own.
+     WHAT THE DAY'S FULL-SIZE RUNS GIVE: one pair for #4602 (168,
+     169): allocation -3.0% a creature, CPU the same. Nothing for
+     #4600 and #4599. For #4601 only run 166 of the 12th, on the
+     older build and the older runtime (7.70 ms a world update
+     against 9.07).
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -8219,10 +8242,14 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            Origin 0.54, GameMessage[] 0.45.
            GameMessageUpdatePosition builds a PositionPack ("todo:
            avoid create intermediate object" in the code) with an
-           Origin and four 2-byte sequence arrays. BUILT as q30p
-           (C.26): 248 B a message for 512, the same bytes; in
-           queue30. PositionPack is a public field of the message
-           (mods), null in that build.
+           Origin and four 2-byte sequence arrays. They are gone
+           since #4602 (C.26, runs 168 and 169): 248 B a message
+           for 512, the same bytes, and 3.7% of the allocated bytes
+           at 1,000 clients where the same types were 7.25%.
+           PositionPack is still a public field of the message
+           (mods), [Obsolete] and null. What is left is the
+           message's stream, writer and buffer, which every
+           GameMessage makes (perf-network.txt NM.3).
         c. Saves, 8.6 (SaveBiota, inclusive; DoSaveBiota 5.5 as a
            first frame, LoadPopulatedCollections 1.9). The user's
            branch spell-rows (D.20 c, C.25) takes the tracked spell
@@ -8286,9 +8313,9 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            has more than 0.6 (enter_cell_server). Monitor.Enter
            under GetSequence is 14.2: where threads are stopped, not
            a wait (NM.4, C.12).
-        b. THE PHYSICS TICK WALKS EVERY OBJECT (perf-physics.txt R.1,
-           open, never run under load; the TODO of 2019 in
-           WorldObject.UpdateObjectPhysics says the same).
+        b. THE PHYSICS TICK WALKED EVERY OBJECT (perf-physics.txt
+           R.1; the TODO of 2019 in WorldObject.UpdateObjectPhysics
+           says the same). In this run
            Landblock.TickPhysics calls UpdateObjectPhysics on all
            69,716 objects on landblocks 60 times a second; 30,996
            of them are corpses. Of the process's samples in managed
@@ -8298,13 +8325,12 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            1.85 ms of thread time in the updates, on 4 world
            threads (C.16 noted its narrow width). R.1's benchmark
            has 25 ns an object at 100,000 objects, which would be
-           1.7 ms of thread time a tick here. BUILT as q30r (C.26)
-           for the objects that are not creatures: a list of the
-           objects that can need an update, with the count (objects
-           in ticking landblocks against objects walked) and a
-           check of the wake-ups in the build. In queue30. It is a
-           coupling change, and R.V found R.1's wake-up list
-           incomplete: q30r hooks the flags themselves.
+           1.7 ms of thread time a tick here. SINCE #4601 the tick
+           walks the creatures and a list of the other objects that
+           can need an update (C.26, run 166, an older build: 21,150
+           creatures and 440 others of 83,601 objects a tick; the
+           physics tick 2.67 -> 1.23 ms). What is left is the walk
+           of the creatures, not measured on its own (R.1).
         c. THREAD-POOL WORKERS WAITING FOR THE NEXT PARALLEL LOOP:
            12.8% of the managed samples have
            LowLevelLifoSemaphore.Wait or WaitForSignal as their leaf
@@ -8313,7 +8339,10 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0: 0.13 to 0.15
            cores less, about 7% of the server's CPU, and the world
            update no slower. The user's branch thread-pool sets it
-           in ACE.Server.csproj. Not a PR yet.
+           in ACE.Server.csproj. Not a PR yet. Both figures are
+           from before #4600: every send on a listener's socket
+           woke these workers too, and does not any more
+           (perf-network.txt NT.2). Not measured again.
         d. Outside the tick: sending 7.1% of the managed samples,
            saves 4.3 (with the database driver's reads).
      WHAT TO DO NEXT, by what is known (as of 12 December, 22:00):
@@ -8322,10 +8351,10 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
        players) and thread-pool (4c: 7% of the CPU). Each has a PR
        doc from one run of each build (C.25) and would need a fresh
        A/B on master before a PR.
-     - IN QUEUE33H (C.26, runs 168-178), each with a branch and a
-       PR doc: the physics tick's walk (4b, build q33r, the objects
-       that are not creatures; one earlier run, 166) and the
-       position update's intermediate objects (2a, build q33p).
+     - MERGED UPSTREAM on 13 December: the physics tick's walk (4b,
+       #4601; one full-size run of an older build, 166) and the
+       position update's intermediate objects (2a, #4602; one pair,
+       168 and 169). Not measured on master since the merge.
      - Built, one run, no branch for a PR: q28-small (the heartbeat
        list's node and SelectTargetingTactic, run 157).
      - To measure before building: the spell projectile (1), target

@@ -260,7 +260,7 @@ F.6  Container.SortWorldObjectsIntoInventory (Container.cs:156-197) - inventory
      load path, once per container load.
 F.7  Player_Skills.cs XP-table walks and Player_Character.cs save paths - per
      level-up and per periodic save.
-F.8  WorldObject.UpdateObjectPhysics (WorldObject_Tick.cs:230-404) - its
+F.8  WorldObject.UpdateObjectPhysics (WorldObject_Tick.cs:253-427) - its
      stopwatch instrumentation sits AFTER the early-outs, and
      ServerPerformanceMonitor.AddToCumulativeEvent is guarded by IsRunning.
      Only Player.UpdateObjectPhysics (Player_Tick.cs:294) pays it
@@ -302,10 +302,11 @@ SECTION P - PASS 2: THE PATHS PASS 1 DID NOT REACH
 ================================================================================
 
 FREQUENCIES VERIFIED BY THIS PASS (from Landblock.cs dispatch)
-    Landblock.cs:594      Player_Tick - per player per 60Hz landblock tick
-    Landblock.cs:455-463  Monster_Tick - 5Hz
-    Landblock.cs:598-606  heartbeats
-    Landblock.cs:412      UpdateObjectPhysics - per object per tick
+    Landblock.cs:636      Player_Tick - per player per 60Hz landblock tick
+    Landblock.cs:489-498  Monster_Tick - 5Hz
+    Landblock.cs:640-648  heartbeats
+    Landblock.cs:426, 435 UpdateObjectPhysics - per creature per tick, and
+                          per other object that can need an update
 
 
 --- P: HIGH IMPACT ---

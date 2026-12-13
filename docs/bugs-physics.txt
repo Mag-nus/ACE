@@ -24,46 +24,41 @@ SOURCE OF THIS DOCUMENT
 
   Each pass found MORE than the last. See Section F.
 
-  SECTION H is the full treatment of H.2: the shadow dictionary and the cell
-  arrays.
+  SECTION H is the cell arrays: what they keep, and a replacement class.
 
   A FOURTH PASS (2026-12-12) read every finding again on master fc77a7caf,
   ran what could be run, and compared the ports with the decompiled client.
   Seven findings turned out to be the client's own behaviour and moved to
   Section D. Section F has the lesson.
 
-VERIFICATION (2026-12-12, master fc77a7caf; line numbers are master's)
+VERIFICATION (2026-12-12, master fc77a7caf; line numbers are that master's)
+  LINES MOVED on 13 December (#4599, #4601). PhysicsObj.cs: +15 after line
+      56, +43 after 94, +44 after 3255. Sphere.cs: -3 after 380.
+      Trajectory.cs: +4 after 324, +5 after 429. Managers/TargetManager.cs:
+      -6 after 67. Grep for the code.
   RUN ON MASTER'S RELEASE BUILD:
-      H.2   docs/benchmarks/physics-e2e; and the one-line fix, built and
-            compared with master
-      H.1, G.1, G.2, G.20   the real methods on master and with the fix
-            of PR #4599, from a test program (on the test VM:
+      G.20  the real method, from a test program (on the test VM:
             /home/user/ace-lt/handoff/high-bugs-2026-12-12/Program.cs)
       M.1, G.9, G.13   the real methods, called from a test program
       Q.3   the real WorldObject.IsDirectVisible, in the harness's world
   COMPARED WITH THE CLIENT (acclient-AI-RE, 2013-09 11.4186: decompiled
   source, not checked against the binary):
       the client differs, so a porting slip:
-            H.1, H.2, M.1, M.2, M.3, G.5, G.7, G.9, G.11, G.12, G.16, G.17,
-            Q.1, Q.2, Q.3
+            M.1, M.2, M.3, G.5, G.9, G.11, G.12, G.16, G.17, Q.1, Q.2, Q.3
       the client does the same, so not a porting bug (Section D):
             D.7-D.13 (were M.4, M.5, M.6, G.8, G.10, G.15, G.18), and the
             caller in G.13
-  FIXES WRITTEN, NOT MERGED: H.1, H.2, G.1, G.2, G.7 and bugs-network.txt
-      N.14 are upstream PR #4599 (branch high-bugs, 12 December), with a
-      unit test for H.1, G.1, G.2 and G.7. Delete the six findings when it
-      merges. Writing the fixes corrected H.1, G.1 and G.2 (see each) and
-      found G.20.
   BY READING ONLY: everything else. Spot-check before fixing.
 
 WHY THIS CODE IS UNUSUAL
   This is a hand-port of the original Asheron's Call client's C++ physics
   engine. The dominant bug class is therefore not ordinary logic error but
   PORTING ARTIFACT: a C idiom mechanically translated into C# where the
-  translation silently changed the semantics. Three findings below (H.2, L.1,
-  G.4) are the same artifact - a fixed C array plus a separate count variable
-  became a .NET collection, but code still manipulates the now-meaningless
-  count. Expect more of this class in the areas not yet audited.
+  translation silently changed the semantics. Three places below (L.1, G.4
+  and Section H's cell arrays) are the same artifact - a fixed C array plus
+  a separate count variable became a .NET collection, but code still
+  manipulates the now-meaningless count. Expect more of this class in the
+  areas not yet audited.
   THE REVERSE ALSO HAPPENS: code that looks wrong can be the client's own
   (Section D, D.7-D.13). Compare with the client before calling anything
   here a bug.
@@ -73,131 +68,7 @@ WHY THIS CODE IS UNUSUAL
 SECTION A - HIGH SEVERITY
 ================================================================================
 
-H.1  Inverted early-out runs the collision sweep when NO collision occurred
-     Sphere.cs:374-381   [RUN on master, 2026-12-12; the client differs]
-
-         if (!CollidesWithSphere(disp, radsum))
-         {
-             if (transition.SpherePath.NumSphere > 1)
-             {
-                 if (!CollidesWithSphere(disp_, radsum))
-                     return TransitionState.OK;
-             }
-         }
-         // falls through into the sweep math at line 384
-
-     When NumSphere == 1 and the endpoint does not collide, the inner condition
-     is false, nothing returns, and control falls through into the sweep solve
-     regardless. The sibling implementation at CylSphere.cs:301 shows the
-     intended shape - run the sweep only when at least one sphere actually
-     collides:
-
-         if (CollidesWithSphere(globSphere, disp, radsum)
-             || path.NumSphere > 1
-                && CollidesWithSphere(globSphere_, disp_, radsum))
-         { ... sweep ... }
-         return TransitionState.OK;
-
-     WHERE IT IS REACHED: a mover with ONE sphere, on a Collide pass (the
-     pass after a collision: SpherePath.SetCollide, from Sphere.cs:447,
-     CylSphere.cs:380 and BSPTree.cs:217), against an obstacle that is
-     tested by its spheres (no physics BSP and no cylinder spheres) and is
-     neither a missile nor a creature (isCreature, PhysicsObj.cs:410, is
-     about the obstacle). Line 392 then computes
-         Math.Sqrt(diff*diff - (disp.LengthSquared() - radsum*radsum) * lenSq)
-     for a mover that touches nothing.
-
-     RUN (the real method on master's Release build and with the fix: a
-     one-sphere mover and an obstacle sphere, both of radius 5, Collide
-     set, WalkInterp 1):
-         the mover                               master        with the fix
-         stands still, clear of the sphere       Collided      OK
-         moves at the sphere, stops 10 short     Collided      OK
-         moves past it, 10 clear                 OK (a NaN)    OK
-         moves into the sphere                   Collided      Collided
-     So master reports a collision for an object that touches nothing, and
-     reaches its one right answer through a NaN (every comparison with it
-     is false). NOT TRACED: what the wrong Collided looks like in game.
-
-     THE CLIENT has the combined guard (CSphere::intersects_sphere,
-     cgeometry/CSphere.c:868-871):
-         if (collides_with_sphere(&disp, radsum)
-             || num_sphere > 1 && collides_with_sphere(&disp2, radsum))
-     so this is a porting slip, and the fix is the client's code.
-
-     FIX WRITTEN (upstream PR #4599, not merged): the client's guard,
-         if (!CollidesWithSphere(disp, radsum))
-         {
-             if (transition.SpherePath.NumSphere <= 1
-                 || !CollidesWithSphere(disp_, radsum))
-                 return TransitionState.OK;
-         }
-
-     THE EXISTING TEST DOES NOT REACH THIS BRANCH. [Corrects passes 2 and
-     3, which said that Sphere_IntersectsSphere_Inner
-     (ACE.Server.Tests/Physics/SphereTests.cs:145-154) "exercises EXACTLY
-     this defect path" and gets its OK through the sweep. Found when the
-     fix was written.] The test never sets SpherePath.Collide, so the
-     method returns from the `if (!transition.SpherePath.Collide)` block
-     above and line 374 never runs. That is why it passes, on master and
-     with the fix. PR #4599 adds
-     Sphere_IntersectsSphere_NotTouching_OnCollidePass, which sets Collide:
-     it fails on master and passes with the fix.
-
-H.2  An object's shadow entries are never pruned: one stale entry for every
-     cell it has ever been in
-     PhysicsObj.cs:3245-3266 (remove_shadows_from_cells), 1976-2018
-     [MEASURED on master fc77a7caf, 2026-12-12; the fix built and compared;
-     the client differs]
-
-     remove_shadows_from_cells takes each ShadowObj out of its cell (which
-     sets its Cell to null) and sets NumShadowObjects = 0, with the comment
-     "should be ShadowObjects.Count". It never clears the ShadowObjects
-     dictionary, which is keyed by cell ID. The client keeps an array and a
-     count there (CPhysicsObj::remove_shadows_from_cells, cphysobj/
-     CPhysicsObj.c:2860-2896), so its `num_shadow_objects = 0` empties the
-     list.
-
-     MEASURED (docs/benchmarks/physics-e2e, scenario a-roamed: a creature
-     that toured 256 cells and then stands in one): ShadowObjects holds 256
-     entries, 1 of them live. Every later update walks them all.
-         per update_object     master           with the Clear
-         a (never moved)       0.74-0.81 us     0.76-0.84 us
-         a-roamed              1.00-1.04 us     0.76-0.82 us
-     (Best of 9 repetitions; the range over 5 processes for each.) So 256
-     stale entries cost about 0.23 us an update, the Clear removes all of
-     it, and the cost grows with every new cell. Not measured past 256
-     cells.
-     Allocation is 128 B or 176 B an update, changing from one process to
-     the next on both builds and in both scenarios: not an effect of the
-     entries. Not traced.
-
-     WHAT THE STALE ENTRIES DO NOT DO: a stale ShadowObj has Cell == null.
-     It keeps no cell or landblock alive, and the object is not left
-     registered in cells it has left. The retention is one ShadowObj and
-     one dictionary entry per distinct cell visited, per object (not sized).
-
-     FIX: `ShadowObjects.Clear();` beside `NumShadowObjects = 0;`. One line,
-     and what the client's count reset does. Built on master and compared,
-     2026-12-12:
-       - a 200,000-update random walk (385 cells, 836 landblock changes,
-         1,499 obstacles) has the same position, cell, orientation and
-         state on every update, and the same shadow cells;
-       - ACE.Server.Tests: 59 pass and 2 fail, as on master.
-     FIX WRITTEN (upstream PR #4599, not merged). Measured again on that
-     branch, with its five other fixes (five alternating rounds, best of 9
-     repetitions): a 0.76-0.78 us on master and 0.76-0.82 with the fixes,
-     a-roamed 0.99-1.06 and 0.76-0.80. The 200,000-update walk is the same
-     again, and all 32 scenarios of the harness give master's hash.
-     Section H lists every reader of the dictionary, and what the walk does
-     not exercise. The outputs are in
-     docs/benchmarks/physics-e2e/results/bugs-2026-12-12.txt, the fix in
-     variants/h2clear/source.diff there.
-
-     THE CELL ARRAYS were this finding's headline (pass 1 and pass 2:
-     "CellArray.Cells is never cleared"). They are a smaller matter than
-     the report said. A walking creature's own array stays empty, and the
-     transition's array is cleared at every reset since #4561. Section H.
+No finding of passes 1 and 2 that is still open is rated high.
 
 
 SECTION B - MEDIUM SEVERITY
@@ -316,7 +187,8 @@ L.1  C-array index used as a dictionary key (latent crash)
      throws KeyNotFoundException. Its counterpart AddObjectToSingleCell never
      registers its ShadowObj in ShadowObjects at all (the original stored it at
      shadow_object_list[0]). Currently dormant - no external callers - but a
-     latent crash if ever wired up. Same porting artifact as H.2.
+     latent crash if ever wired up. The same porting artifact as Section
+     H's: a C array and its count.
 
 L.2  build_visible_cells dedupe checks the wrong key
      Common/EnvCell.cs:120-125
@@ -432,8 +304,6 @@ D.13 (was G.18) MotionTable.re_modify copies the state and then reads
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  IN UPSTREAM PR #4599 (12 December, not merged): H.1, H.2, G.1, G.2, G.7,
-  with bugs-network.txt N.14. Delete them here when it merges.
   1. M.1  CollisionInfo - a two-line fix affecting all slope and slide
           handling. The client normalises the field.
   2. Q.3  Line of sight through ID-0 objects: compare references, as the
@@ -449,7 +319,7 @@ SECTION E - SUGGESTED PRIORITY
           risk note under M.2.
 
   None of 1-4 was built and run against master. They change what collides
-  with what. Each needs a run like H.2's before it is called safe
+  with what. Each needs a run before it is called safe
   (docs/benchmarks/physics-e2e, `walk` with --dump and --compare, shows
   what changes) and a test in game.
 
@@ -471,14 +341,14 @@ decompiled client. Of the findings then open:
     15 are porting slips, and the client shows the right code
      7 are the client's own behaviour                       -> D.7-D.13
      3 of pass 3's highs have no caller on the server       -> G DORMANT
-     H.2 was a different defect from the one described      -> Sections A, H
+     the unbounded cell array was a different defect        -> Section H
      Q.2 is never reached, and part of G.9 was wrong
-NOT COMPARED WITH THE CLIENT: G.1, G.2, G.4, G.6, G.14, G.20, L.1, L.2, L.4,
-L.6, Q.4, Q.5 and the Command/ block.
-WRITING THE FIXES (12 December, PR #4599) corrected three findings that
-every pass had carried: G.1 and G.2 do not leak a projectile, and H.1's
-"test for this path" never reaches the path. A failure a pass describes but
-did not trace to its end is not yet a finding.
+NOT COMPARED WITH THE CLIENT: G.4, G.6, G.14, G.20, L.1, L.2, L.4, L.6, Q.4,
+Q.5 and the Command/ block.
+WRITING FIXES (12 December) corrected three findings that every pass had
+carried: two "projectile leaks" that Creature.LaunchProjectile's validity
+test prevents, and a "test for this path" that never reached the path. A
+failure a pass describes but did not trace to its end is not yet a finding.
 
 PASS 3 IS IN SECTION G BELOW. It is kept in its own section rather than
 interleaved, because it covers a disjoint region - Animation/, Managers/,
@@ -506,14 +376,14 @@ client function it was compared with.
 THE MOST PRODUCTIVE LENS is the PORTING ARTIFACT - a C idiom mechanically
 translated to C# where the semantics silently changed. Every high-severity
 finding in pass 3 is one, and so are the two headline findings from passes 1-2
-(H.2 shadow list, M.1 CollisionInfo). The next pass should lead with that
+(the shadow list, M.1 CollisionInfo). The next pass should lead with that
 lens rather than with generic bug patterns:
 
     C value semantics    -> C# reference semantics   (G.14, G.6a)
-    C array + count      -> .NET collection          (G.4, H.2)
+    C array + count      -> .NET collection          (G.4, L.1, Section H)
     C pointer splice     -> assignment to a local    (Section G, CommandList)
     decompiled goto      -> commented-out branches   (Section G, Command/)
-    unset out-params     -> NaN rather than garbage  (G.1)
+    unset out-params     -> NaN rather than garbage  (SolveQuartic, G.20)
     ref on a struct      -> operates on a copy       (M.1)
     pointer identity     -> ID equality              (Q.3)
     += on a field        -> plain assignment         (G.16)
@@ -526,42 +396,7 @@ SECTION G - PASS 3 FINDINGS (Animation/, Managers/, Command/, Trajectory,
 
 --- G HIGH SEVERITY ---
 
-G.7  Target-timeout transition is unreachable, producing a stuck MoveTo
-     Managers/TargetManager.cs:62-72   [the client differs]
-     A guard added to dodge an NRE -
-     `if (TargetInfo != null && TargetInfo.TargetPosition == null) return;` -
-     returns BEFORE the timeout check below it. But Status == Undefined holds
-     ONLY while TargetPosition is null.
-     THE CLIENT has no such guard (TargetManager::HandleTargetting,
-     cphysobj/CTargetting.c:471-498): after 10 s it sets the status to
-     TimedOut and calls HandleUpdateTarget, and it always runs the voyeur
-     loop.
-     FAILURE: SetTarget on an object GetObjectA cannot resolve never times out,
-     so MoveToManager.HandleUpdateTarget never sees a non-OK status and never
-     calls CancelMoveTo. The same early return also skips
-     LastUpdateTime and the voyeur loop, so objects that target this one
-     stop getting its position. [By reading. How often a target fails to
-     resolve was not measured.]
-     WHEN: TargetPosition is null exactly until the first update
-     (ReceiveUpdate replaces TargetInfo with a copy of the update). A
-     target does not answer when ServerObjectManager.GetObjectA returns
-     null, or when the target cannot resolve the voyeur. The guard came
-     with #991 (0318370c9).
-     A commented-out Console.WriteLine at line 64 marks prior debugging here.
-     FIX WRITTEN (upstream PR #4599, not merged): the NRE the guard dodged
-     is the TargetInfo copy (TargetInfo.cs:44-56) taking a null
-     TargetPosition; the client's is a value and never null. The copy now
-     takes a null, and the guard is gone. WHAT A TIMEOUT THEN REACHES, by
-     reading: MoveToManager.HandleUpdateTarget (623-666) and
-     StickyManager.HandleUpdateTarget (54-66) read positions only when the
-     status is OK; a timeout gives CancelMoveTo(WeenieError.NoObject) and
-     WeenieObj.OnMoveComplete: a monster returns at once for a status that
-     is not None (Monster_Navigation), a player gets a failed move
-     (Player_Move: the weenie error and HandleActionCancelAttack, or the
-     MoveTo2 path).
-     VERIFIED by the PR's unit test only
-     (TargetManager_TargetWithoutUpdate_TimesOut, which fails on master);
-     not run with a client.
+None open.
 
 --- G DORMANT: NO CALLER ON THE SERVER (pass 3 rated these HIGH) ---
 Each would fail at once if it were called, and none is. A Harmony mod could
@@ -621,83 +456,10 @@ G.6  Four defects in InterpolationManager
 
 --- G MEDIUM SEVERITY ---
 
-G.1  [RUN on master, 2026-12-12] NaN accepted as a projectile impact time:
-     a shot at a moving target that could be made is refused
-     Trajectory.cs:425-450
-     [Pass 3 rated this HIGH for a projectile leak. There is none: below.]
-
-     SolveQuartic initialises s0..s3 to double.NaN and leaves NaN in the
-     slots it does not fill. Line 429 sorts all four REGARDLESS of numTimes,
-     and .NET's Array.Sort(double[]) moves NaNs to INDEX 0. The
-     `if (t <= 0) continue` filter at line 440 does not reject NaN, because
-     every comparison against NaN is false.
-
-     TRIGGER: every quartic with exactly two real roots. The two NaNs sort
-     to the front and the loop reads them as the two times. [Corrects pass
-     3's "19 of 104,581 solves" and its "close, fast target with vertical
-     velocity".]
-     RUN (the real method on master's Release build, 200,000 random shots
-     of each kind, gravity 9.8):
-         distance, projectile, target             solved    NaN velocity
-         1-60 m, 20-50 m/s, to 8 m/s              182,514          0
-         1-10 m, 10-40 m/s, to 10 m/s             176,960      4,926
-         0.5-6 m, 5-20 m/s, to 12 m/s              99,030     23,085
-     One case: origin (0,0,0), target (5,0,0) moving at (-10,-4,4), speed
-     10. The roots are 0.2665 and 1.9208 s; master returns 2 solutions
-     with s0 = NaN.
-
-     FAILURE: Creature_Missile.cs:329 checks only `numSolutions > 0` and
-     returns the NaN vector. NO PROJECTILE LEAKS [corrects pass 3, which
-     had it live with a NaN position for the rest of the uptime]:
-     Creature.LaunchProjectile (Creature_Missile.cs:82-92) starts with
-     `if (!velocity.IsValid())`, which tests for NaN. A player gets
-     WeenieError.YourAttackMisfired and no projectile is made; a monster's
-     shot is not launched. The cost is the shot: 2.8% of the close shots
-     above and 23% of the close and slow ones.
-
-     FIX WRITTEN (upstream PR #4599, not merged):
-     `Array.Sort(times, 0, numTimes)` and
-     `if (t <= 0 || double.IsNaN(t)) continue;`. With it the same shots
-     give no NaN: of the 4,926, 2,439 are solved and the rest have no
-     positive root. Test: Trajectory_MovingTarget_TwoRoots.
-     ALSO SEEN in SolveQuartic and SolveCubic, not filed and not run on
-     their own: the sequential `if (num == 0) ... if (num == 1) ...` runs
-     the second quadric again (duplicate roots), and Math.Pow of a negative
-     number to 1/3 gives NaN (SolveQuartic then returns 0).
-
-G.2  [RUN on master, 2026-12-12] Stationary ballistic solver lacks a
-     zero-ground-distance guard its two siblings both have
-     Trajectory.cs:321-349
-     [Pass 3 rated this HIGH for the same leak. There is none.]
-
-     `proj_pos == target` (line 302) catches only exact 3D equality. When X
-     and Y match bit for bit and Z differs (a target straight above or
-     below), groundDist is 0, Vector3.Normalize(diffXY) yields NaN, and gx
-     is 0. RUN on master's build (the real method, a target 5 m straight
-     above the shooter): returns 1 with s0 = <NaN,NaN,NaN>, t0 = 0.
-
-     SolveBallisticArc:482 and solve_ballistic_arc_lateral:533 both have
-     `if (lateralDist == 0) return false;`.
-
-     FAILURE: the caller ignores the return value (Creature_Missile.cs:342)
-     and hands the NaN on. It stops at LaunchProjectile's IsValid test, as
-     in G.1: a player gets YourAttackMisfired, a monster's shot is not
-     launched.
-
-     FIX WRITTEN (upstream PR #4599, not merged):
-     `if (groundDist == 0) return 0;`, as the siblings. The velocity is
-     then zero: a player gets MissileOutOfRange and the attack ends
-     (Player_Missile.cs:218); a monster has no such test
-     (Monster_Missile.cs:100-124) and launches the projectile with no
-     velocity. A shot straight up or down is still not solved. Test:
-     Trajectory_StationaryTarget_StraightAbove.
-
-     Also `numSolutions = lowAng != highAng ? 2 : 1` (line 341) is a float
-     equality test that should be an epsilon compare on root.
-
-G.20 [RUN on master, 2026-12-12] The moving-target solver's quartic has two
-     wrong signs: the shot meets the target, at another speed than asked
-     Trajectory.cs:419-420, 446   [found while G.1 was fixed; not fixed]
+G.20 [RUN 2026-12-12 on the solver as #4599 left it] The moving-target
+     solver's quartic has two wrong signs: the shot meets the target, at
+     another speed than asked
+     Trajectory.cs:423-424, 453   [not fixed]
 
          double L = -.5f * G;
          double c1 = 2 * Q * L;
@@ -706,22 +468,23 @@ G.20 [RUN on master, 2026-12-12] The moving-target solver's quartic has two
          solutions[numSolutions].Z = (float)((K + Q * t - L * t * t) / t);
 
      (K is the height difference, Q the target's vertical velocity, S the
-     projectile's speed.) The velocity at line 446 is right for a flight
+     projectile's speed.) The velocity at line 453 is right for a flight
      under gravity. Asking that its length be S gives
          L^2 t^4 - 2QL t^3 + (Q^2 - 2KL - S^2 + P^2 + R^2) t^2 + ...
      so both terms with L in c1 and c2 have the wrong sign. The roots are
      then times at which a shot of ANOTHER speed meets the target.
 
-     RUN (the real method, the 200,000 random shots of G.1's first two
-     kinds): the returned velocity meets the target at the returned time
-     in every solved shot (none misses by 1 cm), and its length is off the
-     speed asked for by more than 1% in 117,812 of the 182,514 solved far
-     shots and 114,502 of the close ones with four roots. Three of them:
-     asked 24.98 m/s, got 25.76; 13.1, got 11.7; 7.49, got 17.7. With the
-     two signs changed (in the test program, not in ACE): 0 of 182,323
-     and 0 of 174,306. No error when K and Q are both 0 (level ground, a
-     target that does not rise or fall). The same on master and with PR
-     #4599.
+     RUN (the real method, gravity 9.8, 200,000 random shots of each of two
+     kinds: 1-60 m with a projectile of 20-50 m/s and a target moving at up
+     to 8 m/s, and 1-10 m, 10-40 m/s, up to 10 m/s): the returned velocity
+     meets the target at the returned time in every solved shot (none
+     misses by 1 cm), and its length is off the speed asked for by more
+     than 1% in 117,812 of the 182,514 solved far shots and 114,502 of the
+     close ones with four roots. Three of them: asked 24.98 m/s, got 25.76;
+     13.1, got 11.7; 7.49, got 17.7. With the two signs changed (in the
+     test program, not in ACE): 0 of 182,323 and 0 of 174,306. No error
+     when K and Q are both 0 (level ground, a target that does not rise or
+     fall).
      WHAT IT MEANS IN GAME is not traced: a missile that flies faster or
      slower than its weapon's speed and still arrives where the target
      will be.
@@ -729,6 +492,22 @@ G.20 [RUN on master, 2026-12-12] The moving-target solver's quartic has two
      It changes every arc at a moving target that is higher, lower, or
      moving up or down. NOT COMPARED WITH THE CLIENT: its decompiled
      source has no ballistic or quartic solver by name.
+
+     ALSO SEEN IN Trajectory.cs, by reading, not filed and not run on their
+     own:
+       - SolveQuartic and SolveCubic: the sequential `if (num == 0) ...
+         if (num == 1) ...` runs the second quadric again (duplicate
+         roots), and Math.Pow of a negative number to 1/3 gives NaN
+         (SolveQuartic then returns 0). The slots a solver does not fill
+         stay NaN; the moving-target solver reads only the filled ones.
+       - The stationary solver returns 0 and a zero velocity for a target
+         straight above or below (line 326), and its caller ignores the
+         count (Creature_Missile.cs:342). A player then gets
+         MissileOutOfRange (Player_Missile.cs:218). A monster has no such
+         test (Monster_Missile.cs:100-124) and launches the projectile
+         with no velocity. What that projectile does was not traced.
+       - `numSolutions = lowAng != highAng ? 2 : 1` (line 345) is a float
+         equality test that should be an epsilon compare on root.
 
 G.9  set_vector_heading swaps two quaternion components: a pitched heading
      gets the wrong orientation   [RUN on master; the client differs]
@@ -928,58 +707,30 @@ stubs). Two prior-fix markers noted: MoveToManager.cs:552 and Sequence.cs:316.
 
 
 ================================================================================
-SECTION H - H.2 IN FULL: THE SHADOW DICTIONARY AND THE CELL ARRAYS
+SECTION H - THE CELL ARRAYS
 ================================================================================
-H.2 is summarised in Section A. Rewritten 2026-12-12 from a run on master
-fc77a7caf: pass 1 and pass 2 put the growth in CellArray.Cells, and the
-measurement puts it in ShadowObjects.
+Passes 1 and 2 had "CellArray.Cells is never cleared" as a high finding: a
+cell list that grows for an object's whole life. Measured on 2026-12-12,
+the growth was in PhysicsObj.ShadowObjects, which remove_shadows_from_cells
+clears since #4599. The cell arrays are a smaller matter: a walking
+creature's own array stays empty, and the transition's array is cleared at
+every reset since #4561.
 
 THE PORTING ARTIFACT
-  The client keeps a fixed array and a count in two places, and empties
-  each by setting the count to 0:
-      shadow_objects / num_shadow_objects   (CPhysicsObj.c:2875-2896)
+  The client keeps a fixed array and a count, and empties the array by
+  setting the count to 0:
       CELLARRAY cells / num_cells           (add_cell searches and appends
                                              below num_cells, cphysics/
                                              CCellArray.c:153-182)
-  The port made each a Dictionary and kept the count reset, which empties
-  nothing:
-      PhysicsObj.ShadowObjects   never cleared             -> part 1
-      CellArray.Cells            cleared at 1 reset of 5   -> parts 2, 3
-  Both counts are dead. CellArray.NumCells is never read. PhysicsObj.
+  The port made it a Dictionary and kept the count reset, which empties
+  nothing: CellArray.Cells is cleared at 1 reset of 5 (parts 1 and 2).
+  The counts are dead. CellArray.NumCells is never read. PhysicsObj.
   NumShadowObjects is 0 for every object that is not a particle emitter
   (only add_particle_shadow_to_cell, PhysicsObj.cs:1967, and the dead
   AddObjectToSingleCell set it), so is_completely_visible (:2857-2868)
   always answers false for them.
 
-1. THE SHADOW DICTIONARY (measured; Section A has the numbers)
-  ShadowObjects is keyed by cell ID. add_shadows_to_cell (PhysicsObj.cs:
-  1976-2018) adds or overwrites the entry for each cell, and
-  remove_shadows_from_cells (:3245-3266) takes each ShadowObj out of its
-  cell and leaves the entry behind with Cell == null. One entry stays for
-  every distinct cell the object has been in.
-
-  FIX: `ShadowObjects.Clear();` beside `NumShadowObjects = 0;` (:3255).
-
-  EVERY READER OF THE DICTIONARY, and what the Clear changes for it (read
-  on master, 2026-12-12):
-      add_shadows_to_cell (:1976, :2006)        adds by key: nothing
-      remove_shadows_from_cells (:3245)         skips null cells: walks fewer
-      RemovePartFromShadowCells (:1020)         skips null cells: walks fewer
-      ethereal_check_for_collisions (:2468)     skips null cells: walks fewer
-      AddPartToShadowCells (:219-231)           passes Count to PartCell.
-                                                AddPart, whose body is
-                                                `return;`: nothing
-      is_completely_visible (:2857)             false before and after (see
-                                                above): nothing
-      ObjCell.release_shadow_objs               removes a live entry by key
-        (ObjCell.cs:513-517, landblock unload)  when its cell unloads:
-                                                nothing
-      RemoveObjectFromSingleCell (:1008)        no caller (L.1)
-  RUN: a 200,000-update walk is identical with and without the Clear
-  (Section A). The walk does not unload landblocks and has no children and
-  no particle emitters: for those the table above is by reading.
-
-2. THE OBJECT'S OWN CELL ARRAY (PhysicsObj.CellArray, PhysicsObj.cs:114, :145)
+1. THE OBJECT'S OWN CELL ARRAY (PhysicsObj.CellArray, PhysicsObj.cs:114, :145)
   Only calc_cross_cells (:2093-2112) and calc_cross_cells_static
   (:2114-2125) use it. They reset it with SetDynamic / SetStatic
   (Common/CellArray.cs:18-30) and find_bbox_cell_list (:2495-2510), which
@@ -1003,7 +754,7 @@ THE PORTING ARTIFACT
   the other callers above. Which live objects those are, and how far they
   move, was not traced or measured. By reading.
 
-3. THE TRANSITION'S CELL ARRAY
+2. THE TRANSITION'S CELL ARRAY
   Cleared when a pooled transition is reset (Transition.cs:761-765, since
   #4561). Within one transition it still accumulates: find_cell_list
   (Common/ObjCell.cs:336-338, the overload all the others call) sets
@@ -1017,7 +768,7 @@ THE INDEX WALK
   (PhysicsObj.cs:2503-2506, ObjCell.cs:355-357, Transition.cs:161-163).
   CellArray.GetCellAt (Common/CellArray.cs:41-49, since #4561) walks the
   dictionary's values from the start for each index: O(n^2) in the cells
-  of one list. With part 3 bounded and part 2 rare, n is the cells of one
+  of one list. With part 2 bounded and part 1 rare, n is the cells of one
   transition, not of an object's lifetime: this is not what makes a server
   slow down with uptime. perf-physics.txt has the cost.
 
@@ -1034,7 +785,7 @@ WHY A SNAPSHOT DOES NOT WORK
   A replacement must therefore support APPEND-DURING-ITERATION WITH O(1)
   INDEX ACCESS.
 
-THE REPLACEMENT CLASS (parts 2 and 3 and the index walk; not built)
+THE REPLACEMENT CLASS (parts 1 and 2 and the index walk; not built)
   Swap the dictionary for a list (ordered, index-addressable, growable) plus a
   set (O(1) dedupe), and make the reset actually reset:
 
@@ -1094,11 +845,9 @@ THE REPLACEMENT CLASS (parts 2 and 3 and the index walk; not built)
   left as they are, removes the index walk and changes nothing else.
 
 HOW TO VERIFY
-  docs/benchmarks/physics-e2e: `measure a-roamed` prints the dictionary's
-  entries and how many are live (256 and 1 on master, 1 and 1 with the
-  Clear), and `walk` compares a build with a recorded trajectory. On a live
-  server, log ShadowObjects.Count for a player periodically: before, it
-  climbs and never falls; after, it stays at the cells the player overlaps.
+  docs/benchmarks/physics-e2e: `walk` compares a build with a recorded
+  trajectory, and `walk --dump` / `--compare` reports the updates whose
+  shadow cells differ.
 
   This is core physics - work on a branch and run
   Source/ACE.Server.Tests/Physics after each change.

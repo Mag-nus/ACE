@@ -25,24 +25,18 @@ concerns the MAINTENANCE cost of those lists, not their traversal.
 SECTION A - PER-FRAME ITERATION AND LIST MAINTENANCE
 ================================================================================
 
-E.1  TickPhysics walks EVERY object in the landblock, every frame
-     Landblock.cs:409-416 -> WorldObjects/WorldObject_Tick.cs:230
+E.1  TickPhysics calls every creature in the landblock, every frame
+     Landblock.cs:423-430 -> WorldObjects/WorldObject_Tick.cs:253
 
-     30-60Hz per landblock. It fully iterates worldObjects - thousands of
-     static items in a town block - just to early-out on
-     `PhysicsObj == null || !is_active()`. The dictionary enumerator is a
-     struct so there is no allocation; the cost is pure pointer-chasing and
-     cache misses over cold objects.
+     60Hz per landblock. Since #4601 the tick visits the creatures and the
+     other objects that can need an update, not all of worldObjects. Each
+     creature still gets the call, and 11 calls of 12 return at its 5 Hz
+     throttle.
 
-     The code carries the author's own TODO admitting this.
-
-     FIX: maintain a `LinkedList<WorldObject> physicsActive`, mirroring the
-     existing sortedCreaturesByNextTick design, driven by
-     PhysicsObj.set_active() and IsAnimating transitions.
-     [MEASURED 2026-11-25, perf-physics.txt R.1: 3-5 ns per object per tick
-     when few are loaded, 25 ns at 100,000 objects and 43-53 ns at 300,000 -
-     about 0.15 and 0.8 CPU-seconds per second at 60 Hz. R.1 also lists the
-     wake-up sources an active list has to cover.]
+     FIX: visit a creature only when its update is due. perf-physics.txt
+     R.1 has what that has to cover, the cost of a call (3-5 ns per object
+     when few are loaded, 25 ns at 100,000 objects and 43-53 ns at
+     300,000) and the load test.
 
 E.2  Object add/remove on the landblock is O(n) five times over
      Landblock.cs:633-684, and InsertWorldObjectIntoSorted* at :686-786
@@ -231,7 +225,7 @@ SECTION F - SUGGESTED PRIORITY
           landblock) per projectile created and destroyed.
   3. E.3  Stop allocating a recipient list per broadcast - coordinate with
           perf-network.txt P.9.
-  4. E.1  Maintain a physics-active list instead of walking every object.
+  4. E.1  Visit a creature only when its physics update is due.
   5. E.4  DamageEvent struct conversion and the armor LINQ.
   6. E.8, E.10, E.9 - repeated lookups and re-evaluated properties.
   7. E.6, E.5, E.7 - per-death and per-attack LINQ.
@@ -240,7 +234,7 @@ SECTION F - SUGGESTED PRIORITY
 CROSS-CUTTING NOTE: E.1, E.2 and E.3 are all the same shape - the per-frame
 path pays a cost proportional to TOTAL objects rather than ACTIVE objects. The
 codebase already solved this correctly once, with the sorted next-tick lists.
-Applying the same principle to physics-active objects, list removal and
+Applying the same principle to the creatures' physics walk, list removal and
 broadcast recipients would make the landblock tick scale with activity instead
 of with content.
 

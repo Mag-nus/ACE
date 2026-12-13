@@ -5,7 +5,7 @@ Modernising the UDP socket listener
 Question asked : "Is there room for improvement in the socket listener? Perhaps
                   using .NET's new pipelines stack?"
 Date           : 2026-07-27
-Primary file   : Source/ACE.Server/Network/ConnectionListener.cs (146 lines)
+Primary file   : Source/ACE.Server/Network/ConnectionListener.cs (160 lines)
 Related        : Network/Managers/SocketManager.cs, Network/ClientPacket.cs,
                  Network/NetworkSession.cs (send path)
 Target         : net10.0 (verified in ACE.Server.csproj:5)
@@ -34,166 +34,79 @@ It is not appropriate for the game protocol.
 THE CODE IS STILL WORTH MODERNISING - just with a different set of APIs. The
 rest of this document is that plan.
 
-[STATUS 2026-12-09 - READ THIS BEFORE SECTIONS 3, 4 AND 6. The measured
- design is ONE DEDICATED THREAD PER LISTENER in a blocking
- ReceiveFrom(Span, SocketFlags, SocketAddress): perf-network.txt NT.2 and
- H.1. M2 (several receives in flight) and M3 (ReceiveFromAsync) below are
- superseded, and the sketch in section 4 implements them: do not build it.
- Re-measured on vm8 (8 vCPU, .NET 10.0.15, a master build of 2026-12-07):
-   process CPU per SendTo, by how the SAME socket is received on
-     plain socket, nothing receiving          2.6 us
+[STATUS 2026-12-13 - READ THIS FIRST. #4600 rewrote the listener as ONE
+ BACKGROUND THREAD PER LISTENER, blocked in
+ ReceiveFrom(Span, SocketFlags, SocketAddress). Sections 1 and 2 describe
+ that code. Of section 3: M1's receive half is done, and what is left of
+ it (an IPEndPoint for each datagram, 72 B) is section 5b and
+ perf-network.txt NT.2. M5 is open. M2 (several receives in flight) and M3
+ (ReceiveFromAsync) are retracted, and the sketch in section 4 implements
+ them: do not build it.
+ WHY NOT AN ASYNCHRONOUS RECEIVE. Measured on vm8 (8 vCPU, Linux, .NET
+ 10.0.16, 2026-12-13), process CPU per SendTo, by how the SAME socket is
+ received on:
+     plain socket, nothing receiving          2.7 us
      thread blocked in ReceiveFrom            2.7 us
-     BeginReceiveFrom pending (today)        10.4 us  (real listener 10.8)
-     ReceiveFromAsync pending                10.7 us
-   the real receive loop, per datagram: 1,527-2,039 B and 11.3-13.1 us of
-   receive-side CPU (net-e2e e2e, log=none)
- Checked in the source: BeginReceiveFrom at ConnectionListener.cs:79 is the
- only async or APM socket call in ACE.Server, every send is the SendTo at
- NetworkSession.cs:855 on a listener socket, and nothing calls
- ConnectionListener.Shutdown.
- NOT DONE: the change is not written and not load tested. Windows is not
- measured (FrostfACE runs on Windows), and neither is what Close() does to
- a thread blocked in ReceiveFrom. The saving in a real server is unknown:
- in the 1,000-client run 20261207-2143-q28-base-1 the receive path's types
- are not in the allocation report (141.7 MB/s in all), and its CPU trace
- does not count kernel time.
- net-e2e does not build against ACE from #4558 on: Env.cs wires log4net
- for log=bridge. Remove those three lines and run with log=none.]
+     BeginReceiveFrom pending                11.4-12.3 us
+     ReceiveFromAsync pending                10.6-11.7 us
+ Every send of the server is the SendTo at NetworkSession.cs:910, on a
+ listener's socket.
+ The real receive path, a datagram: 568-1,080 B, and 1.5-1.7 us of
+ receive-side CPU with the sender flat out (perf-network.txt NT.2).
+ Shutdown() sets a flag and closes the socket, which ends the blocked
+ ReceiveFrom (3 ms, no error logged; Linux). Nothing in ACE calls it.
+ NOT MEASURED: a server under load, and Windows (FrostfACE runs on
+ Windows).]
 
 
 --------------------------------------------------------------------------------
 1. WHAT THE CURRENT IMPLEMENTATION DOES
 --------------------------------------------------------------------------------
-ConnectionListener uses the APM pattern (BeginReceiveFrom / EndReceiveFrom),
-which predates async/await. SocketManager creates TWO listeners per configured
-host - port and port+1 (SocketManager.cs:38-49).
+ConnectionListener starts one background thread (Listen, line 85). It blocks
+in Socket.ReceiveFrom(buffer, SocketFlags.None, clientAddress), with the
+listener's one buffer and one reused SocketAddress, and handles a datagram
+before it receives the next. SocketManager creates TWO listeners per
+configured host - port and port+1 (SocketManager.cs:38-49).
 
 Per datagram, the current path allocates:
 
-    2 x IPEndPoint      Listen() line 78, OnDataReceive() line 98
-    1 x IAsyncResult    + a callback delegate, from the APM machinery
+    1 x IPEndPoint      Listen() line 95
     1 x ClientPacket
-    1 x MemoryStream    ClientPacket.cs:35
-    1 x BinaryReader    ClientPacket.cs:36
+    1 x MemoryStream    ClientPacket.cs:71
+    1 x BinaryReader    ClientPacket.cs:72
     N x ClientPacketFragment + a byte[] per fragment
-    (+ 1 x byte[dataSize] when packet logging is enabled, ConnectionListener.cs:107)
+    (+ 1 x byte[dataSize] when packet logging is enabled,
+       ConnectionListener.cs:132)
 
 
 --------------------------------------------------------------------------------
 2. DEFECTS IN THE CURRENT IMPLEMENTATION
 --------------------------------------------------------------------------------
-These are not stylistic. Each is fixed as a side effect of the rewrite, which is
-most of the argument for doing it.
+What #4600 left.
 
-D1. INBOUND PROCESSING IS SERIALISED PER PORT   [the structural problem]
-    ConnectionListener.cs:27 - a SINGLE shared buffer per listener:
-
-        private readonly byte[] buffer = new byte[ClientPacket.MaxPacketSize];
-
-    Because every receive reads into that one array, Listen() can only be
-    re-armed AFTER OnDataReceive has fully returned - i.e. after CRC
-    verification, the ISAAC keystream search, fragment reassembly and handler
-    dispatch. Inbound throughput is therefore single-threaded per port,
-    regardless of core count.
-
-    NO API CHANGE FIXES THIS. It needs multiple in-flight receives with
-    independent buffers. (Also filed as perf-network.txt P.11.)
-
-D3. Listen() RECURSES INTO ITSELF FROM ITS OWN CATCH   [VERIFIED]
-    ConnectionListener.cs:81-85:
-
-        catch (SocketException socketException)
-        {
-            log.LogDebug(...);
-            Listen();          // <-- unbounded recursion
-        }
-
-    If BeginReceiveFrom throws repeatedly - a socket in a persistently bad
-    state - this recurses until StackOverflowException, which is UNCATCHABLE in
-    .NET and kills the process. An await loop removes the recursion entirely.
-
-D4. THE CompletedSynchronously DANCE EXISTS ONLY TO AVOID D3
-    ConnectionListener.cs:141-144:
-
-        if (result.CompletedSynchronously)
-            Task.Run(() => Listen());
-        else
-            Listen();
-
-    This is a hand-rolled stack-overflow guard for synchronous completion
-    chaining - a known APM hazard. An async/await loop makes it unnecessary,
-    and removes a Task.Run allocation on the synchronous-completion path.
-
-    *** CORROBORATION OF D3/D4 - FOUND 2026-07-27 ***
-    D3 is not a speculative finding. It was independently identified by ACE's
-    own maintainer four years ago, and the fix was never merged.
-
-      branch  : ConnectionListener-Update
-      commit  : 2883541b3e3be8adc7d5ad979b53c06e51b1869e
-      author  : Mag-nus
-      date    : 2022-12-20
-      subject : "Improve ConnectionListener.Listen() to avoid stack overflow"
-
-    From the commit message, verbatim:
-
-        "In rare cases, when Listen() continues to throw a SocketException and
-         call back on itself, and throw and call itself and throw... eventual
-         result is stack overflow."
-
-    That is exactly D3. The commit's fix is minimal - Listen() returns bool
-    instead of self-recursing, and callers drive it with `while (Listen());`:
-
-        -        private void Listen()
-        +        /// <summary>
-        +        /// Will return true if the function is to be refired
-        +        /// </summary>
-        +        private bool Listen()
-                 ...
-                 catch (SocketException socketException)
-                 {
-                     log.LogDebug(...);
-        -            Listen();
-        +            return true;
-                 }
-
-    TWO IMPORTANT CONSEQUENCES:
-
-    (a) The SAME commit message also documents why the success path is NOT a
-        stack-overflow risk, which correctly narrows D3's scope:
-            "even currently, the stack is completely reset on a successful
-             Listen()/OnDataReceive(), as each OnDataReceive() is called as a
-             callback, and thus, not tacked onto the calling stack."
-        So D3 is a FAILURE-PATH defect only - it needs BeginReceiveFrom to
-        throw SocketException repeatedly. That makes it low-probability but
-        still unrecoverable, since StackOverflowException cannot be caught.
-
-    (b) Upstream shipped a DIFFERENT and NARROWER mitigation. The branch fix
-        above was abandoned; what landed instead is the CompletedSynchronously
-        /Task.Run guard now at lines 141-144. That guard addresses only the
-        SUCCESS path. THE FAILURE-PATH RECURSION AT LINE 83 IS STILL THERE,
-        on both master and combined (re-verified 2026-07-27).
-
-    PRACTICAL UPSHOT: if the full rewrite in section 4 is not wanted, cherry-
-    picking 2883541b is a ~10-line, maintainer-authored fix for D3 that can
-    ship on its own. It will need rebasing - the branch predates the
-    CompletedSynchronously guard, the two-listener SocketManager change, and
-    the per-listener host/port log arguments.
+D1. INBOUND PROCESSING IS SERIALISED PER PORT   [by design, not a defect]
+    One thread and one buffer for each listener (ConnectionListener.cs:29,
+    85): a datagram goes through CRC verification, the ISAAC keystream
+    search, fragment reassembly and handler dispatch before the next is
+    received. It has to stay that way. Two datagrams of one client handled
+    at once would race CryptoSystem (M2 below), and one thread takes over
+    100,000 datagrams a second. (perf-network.txt P.11 and G.C.)
 
 D5. REDUNDANT DEBUG COPY
-    ConnectionListener.cs:107 allocates `new byte[dataSize]` purely to hex-dump,
+    ConnectionListener.cs:132 allocates `new byte[dataSize]` purely to hex-dump,
     although BuildPacketString already accepts (startPosition, bytesToOutput)
-    and is called that way at NetworkSession.cs:900.
+    and is called that way at NetworkSession.cs:904.
     Filed as perf-network.txt P.0e.
 
 D6. SIO_UDP_CONNRESET IS COMMENTED OUT
-    ConnectionListener.cs:49-55. On Windows a UDP socket receives spurious
+    ConnectionListener.cs:53-59. On Windows a UDP socket receives spurious
     ConnectionReset errors after an ICMP port-unreachable from a previous send.
-    The current code swallows the SYMPTOM in the catch at 128-130; the ioctl
+    The current code swallows the SYMPTOM in the catch at 101-111; the ioctl
     disables the behaviour at source. Re-enable it (guarded by the existing
     OSPlatform check).
 
 D7. THE SEND PATH IS SYNCHRONOUS
-    NetworkSession.cs:805 - Socket.SendTo on the calling thread, which during
+    NetworkSession.cs:910 - Socket.SendTo on the calling thread, which during
     NetworkManager.DoSessionWork is a world-loop Parallel.ForEach worker.
     For UDP this normally just copies into the kernel buffer and returns, so it
     is a syscall rather than a stall - but it is a syscall per packet on the
@@ -215,6 +128,9 @@ M1. SocketAddress overloads (.NET 8+)   [largest allocation win]
     An IPEndPoint is then materialised only when actually needed. Note that
     NetworkManager.ProcessPacket routes primarily by packet.Header.Id and uses
     the endpoint only for validation and for the login path - see section 5.
+    [#4600 did the receive half, with the synchronous overload: one reused
+     SocketAddress. One IPEndPoint is still made for each datagram, because
+     ProcessPacket takes one: section 5b.]
 
 M2. Multiple concurrent receives   [the structural fix for D1]
     Post N independent receive loops, each with its own buffer, so unpacking
@@ -229,29 +145,35 @@ M2. Multiple concurrent receives   [the structural fix for D1]
      (2) N > 1 is not needed: one receive thread spends 2-7 us per datagram
          all-in, i.e. over 100k datagrams/s, against roughly 10-30k at 1000
          clients.
-     Also measured: ReceiveFromAsync (M3) did NOT use less CPU than today's
-     APM path on Linux. A dedicated thread with a blocking
+     Also measured: ReceiveFromAsync (M3) did NOT use less CPU than the APM
+     path of the time on Linux. A dedicated thread with a blocking
      ReceiveFrom(Span, SocketFlags, SocketAddress) - not considered here - was
-     allocation-free AND the cheapest. In 5b, prefer option 2 (compare
-     SocketAddress, 0 B / 2 ns) over option 1 (72 B per datagram).]
+     allocation-free AND the cheapest. It is what #4600 built. In 5b, prefer
+     option 2 (compare SocketAddress, 0 B / 2 ns) over option 1 (72 B per
+     datagram).]
     [REVIEWED 2026-11-25 - the receive mode also decides what every SEND costs
-     on Linux. A socket with a pending async receive (APM today, or
-     ReceiveFromAsync as proposed in M3) is registered with epoll, and each
-     send on it wakes the epoll thread and the thread pool: ~10-12.5 us of
-     process CPU per send, against ~2.7 us when the receive side is a thread
-     blocked in the synchronous ReceiveFrom. M3 as written would not reduce
-     the send cost: it measured the same as today's APM receive. See
-     perf-network.txt H.1 and H.V. Linux only; Windows not measured.]
+     on Linux. A socket with a pending async receive (the APM receive of the
+     time, or ReceiveFromAsync as proposed in M3) is registered with epoll,
+     and each send on it wakes the epoll thread and the thread pool:
+     ~10-12.5 us of process CPU per send, against ~2.7 us when the receive
+     side is a thread blocked in the synchronous ReceiveFrom. M3 as written
+     would not reduce the send cost: it measured the same as the APM
+     receive. See perf-network.txt NT.2 and H.V. Linux only; Windows not
+     measured.]
 
-M3. ReceiveFromAsync returning ValueTask instead of APM
+M3. ReceiveFromAsync returning ValueTask instead of APM   [RETRACTED]
     Removes the IAsyncResult and delegate allocation per operation. Modern
     socket async is SocketAsyncEventArgs-backed internally and is allocation
-    free in the steady state. Also removes D3 and D4.
+    free in the steady state.
+    [Do not build: see the two notes under M2. The blocking thread of #4600
+     has no IAsyncResult either, and took the recursion in Listen() and its
+     CompletedSynchronously guard with it.]
 
 M4. Pooled buffers
     ArrayPool<byte>.Shared, or simply one pre-allocated buffer per receive loop
     since N is small and fixed. The send path already uses ArrayPool
-    (NetworkSession.cs:781), so the pattern is in-tree.
+    (NetworkSession.cs:886), so the pattern is in-tree.
+    [Nothing to do: the listener has one buffer and one receive loop.]
 
 M5. Span-based packet parsing
     Replace MemoryStream + BinaryReader in ClientPacket.Unpack with
@@ -262,7 +184,7 @@ M5. Span-based packet parsing
 
 
 --------------------------------------------------------------------------------
-4. IMPLEMENTATION SKETCH
+4. IMPLEMENTATION SKETCH   [SUPERSEDED - DO NOT BUILD; see the status note]
 --------------------------------------------------------------------------------
 Illustrative, not compile-tested. Preserves the existing public surface
 (Socket, ListenerEndpoint, Start, Shutdown) so SocketManager and
@@ -347,7 +269,7 @@ NetworkSession need no changes.
 
                 try
                 {
-                    // M3: no IAsyncResult, no delegate, no recursion (D3/D4).
+                    // M3: no IAsyncResult, no delegate, no recursion.
                     dataSize = await Socket.ReceiveFromAsync(
                         buffer, SocketFlags.None, receivedAddress, ct)
                         .ConfigureAwait(false);
@@ -373,7 +295,7 @@ NetworkSession need no changes.
                 {
                     log.LogError(se, "ReceiveFromAsync failed on {ListeningHost}:{ListeningPort}: {SocketErrorCode}",
                                  listeningHost, listeningPort, se.SocketErrorCode);
-                    continue;                    // do NOT recurse (D3)
+                    continue;                    // do NOT recurse
                 }
 
                 // *** The containment boundary. Nothing below may escape. ***
@@ -436,69 +358,58 @@ The sketch above is deliberately self-contained, but two things limit how much
 of M1 and M5 it can actually realise:
 
 a) ClientPacket.Unpack currently takes (byte[] buffer, int bufferSize) and
-   builds a MemoryStream over it (ClientPacket.cs:23-53). To pass a Span you
+   builds a MemoryStream over it (ClientPacket.cs:23-72). To pass a Span you
    need a Span-based overload. That is M5 and it cascades into
    PacketHeaderOptional.Unpack and ClientPacketFragment.Unpack, both of which
    take a BinaryReader today.
-   INTERIM: keep the byte[] overload and pass (buffer, dataSize). The listener
-   rewrite still delivers D1-D4 without M5.
+   #4600 kept the byte[] overload and passes (buffer, dataSize).
 
 b) NetworkManager.ProcessPacket(ConnectionListener, ClientPacket, IPEndPoint)
    forces an IPEndPoint to be materialised per datagram, which partially
    defeats M1. Two options:
      - Change the signature to take SocketAddress and only convert on the paths
        that need an IPEndPoint (the LoginRequest path and the endpoint-match
-       validation at NetworkManager.cs:155).
+       validation at NetworkManager.cs:158).
      - Or cache the IPEndPoint on the Session and compare SocketAddress bytes
        directly for the validation check.
    The second is less invasive and keeps the allocation off the steady-state
    path, since routing is by packet.Header.Id.
+   #4600 did neither. That an address filled in by ReceiveFrom compares
+   equal to the sender's IPEndPoint.Serialize() was checked on Linux only,
+   and ProcessPacket is public: add an overload and keep the old one, or a
+   mod that patches it stops seeing packets (perf-network.txt NT.2).
 
 
 --------------------------------------------------------------------------------
-6. SEQUENCING
+6. SEQUENCING (what is left)
 --------------------------------------------------------------------------------
-0. OPTIONAL CHEAP WIN, independent of everything else: cherry-pick 2883541b
-   (see D4 corroboration) to close D3 in ~10 lines. Needs a rebase. Worth doing
-   even if the rewrite is deferred indefinitely.
-1. Keep the try/catch around ProcessPacket (ConnectionListener.cs:120) as
-   the containment boundary of the rewrite.
-2. Then the listener rewrite (M1 partial, M2, M3, M4) with the byte[] Unpack
-   overload retained. This is the bulk of the win.
-3. Then decide on the ProcessPacket signature (section 5b) to complete M1.
-4. Then M5 (Span parsing) as a separate change, since it touches ClientPacket,
+1. Section 5b: compare SocketAddress, to take the IPEndPoint off each
+   datagram (72 B; perf-network.txt NT.2). Check it on Windows first.
+2. M5 (Span parsing) as a separate change, since it touches ClientPacket,
    PacketHeaderOptional and ClientPacketFragment.
-5. D6 (SIO_UDP_CONNRESET) and D5 (debug copy) can ride along with step 2.
-6. D7 (synchronous SendTo) separately, and only if measurement justifies it.
+3. D6 (SIO_UDP_CONNRESET) and D5 (debug copy), each on its own.
+4. D7 (synchronous SendTo) separately, and only if measurement justifies it.
 
 
 --------------------------------------------------------------------------------
 7. RISK AND MEASUREMENT
 --------------------------------------------------------------------------------
-BE HONEST ABOUT THIS ONE. This is a plausible-sounding rewrite of the most
-latency-sensitive code in the server, and there is NO BENCHMARK HARNESS to
-prove it helps - seven test files across ~330,000 lines, no BenchmarkDotNet.
+#4600 was measured with a benchmark through the real listener, on Linux
+(docs/benchmarks/net-e2e; the figures are in perf-network.txt NT.2). It was
+not load-tested at full size and not measured on Windows.
 
-Before starting step 2, capture a baseline:
-  - inbound packets/sec and mean time in OnDataReceive under a populated load
-  - the existing ServerPerformanceMonitor counters, particularly
-    DoSessionWork_TickOutbound
-  - allocation rate via dotnet-counters, to confirm the per-datagram
-    allocations actually matter at your player count
+CONCURRENCY CAUTION, should several receives in flight come up again: it
+genuinely changes threading. Inbound processing is serialised per port, and
+downstream code relies on that without documenting it -
+NetworkSession.ProcessPacket has a class comment (NetworkSession.cs:61-65)
+acknowledging it can be entered from multiple threads, and a later audit
+pass concluded fragment processing is serial BECAUSE one thread receives
+for a port (bugs-network.txt I.3). CryptoSystem is not safe for it either
+(M2).
 
-CONCURRENCY CAUTION: raising ConcurrentReceives above 1 genuinely changes
-threading. Today inbound processing is serialised per port, and downstream code
-may be relying on that without documenting it - NetworkSession.ProcessPacket has
-a class comment (NetworkSession.cs:61-65) acknowledging it can be entered from
-multiple threads, and a later audit pass concluded fragment processing is
-currently serial BECAUSE of the single outstanding receive
-(bugs-network.txt I.3). That conclusion DEPENDS ON THE CURRENT DESIGN and this
-change invalidates it.
-
-    => Before raising N above 1, re-examine MessageBuffer.AddFragment /
+    => Before any such change, re-examine MessageBuffer.AddFragment /
        TryGetMessage (MessageBuffer.cs:22-53) and the reorder-then-mutate
-       sequence in NetworkSession.ProcessPacket. Shipping M2 with N=1 first,
-       then raising it after that review, is the safe ordering.
+       sequence in NetworkSession.ProcessPacket.
 
 That caveat is the single most important line in this document.
 

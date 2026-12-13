@@ -191,14 +191,9 @@ Measure before and after - several are large enough to regress if done wrong.
     the paired writes out of the lock.
         -> perf-physics.txt F.1 (the retraction and what is left)
 
-21. Clear the shadow dictionary (bugs-physics.txt H.2), then the CellArray
-    class (Section H).
-    H.2 is one line. An object's ShadowObjects keeps a stale entry for
-    every cell it has been in and walks them all on every update. Measured
-    2026-12-12: 0.23 us an update at 256 entries, gone with the Clear, with
-    an identical 200,000-update walk. The CellArray list-plus-set class
-    removes the O(n^2) index walk; its real resets change which cells an
-    object registers in and are not verified.
+21. The CellArray class (bugs-physics.txt Section H).
+    The list-plus-set class removes the O(n^2) index walk; its real resets
+    change which cells an object registers in and are not verified.
 
 22. Skip shadow teardown/rebuild when the cell set is unchanged.
     BUILT AND LOAD-TESTED TWICE: 1.6-1.7% less allocation, no gain in tick
@@ -226,8 +221,7 @@ Measure before and after - several are large enough to regress if done wrong.
 27. Quadratic insertion nesting (O.1).
     Real 3-5x structural multiplier - but it also changes HOW MANY
     collision-resolution attempts occur, so it can change movement outcomes in
-    tight geometry. Do not bundle with the H.1 fix; both change how often
-    Adjusted is returned.
+    tight geometry.
 
 
 ================================================================================
@@ -239,13 +233,9 @@ harness). That is now the binding constraint, not the accuracy of the analysis.
 
 [UPDATE 2026-11-25. Physics and networking now have measurements and harnesses:
  docs/benchmarks/, perf-physics.txt Sections Q-R and perf-network.txt Sections
- G-H. They change this plan's order in three places:
-   - The per-object physics tick loop (perf-entity-server.txt E.1) is
-     measured at up to ~0.8 CPU-seconds per second at 300,000 loaded objects
-     (perf-physics.txt R.1). Count objects on a live server to place it.
-   - On Linux, the receive mode of the UDP socket decides what every SEND
-     costs: ~10 us of process CPU with today's async receive, ~2.7 us with a
-     blocking receive thread (perf-network.txt H.1).
+ G-H. They change this plan's order in these places:
+   - The physics tick still calls every creature 60 times a second for a
+     5 Hz update (perf-physics.txt R.1). Not measured on its own.
    - Appraisal requests are not cold: 5-17 KB and 3-13 us each on the world
      thread, with no rate limit (perf-network.txt H.I).
  Still unmeasured: everything outside physics and networking, and all
