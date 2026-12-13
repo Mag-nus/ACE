@@ -14,7 +14,9 @@ master's)
         ConnectionListener.cs is rewritten (#4600); its line numbers here
         are the new ones. Grep for the code.
   RUN : F.2 was observed on the real NetworkSession on 2026-11-25;
-        perf-network.txt H.3 has master's figures.
+        perf-network.txt H.3 has master's figures. F.7 and I.11-I.13
+        were observed on c19a46bc6's on 2026-12-13 (benchmarks/net-wire);
+        their line numbers are that master's.
   BY READING : everything else. Spot-check before fixing.
   RETRACTED this pass : N.10, now I.10 in Section D.
 
@@ -44,6 +46,10 @@ N.0c [MEDIUM] TailSize miscalculated for exact multiples of 448 bytes
      FIX: when the remainder is 0 and DataLength > 0, the tail is a full
      448-byte chunk, so TailSize is 464. Upstream PR #4506 (open as of
      2026-12-12) contains this exact change, with a test at 448 and 896 bytes.
+     OBSERVED 2026-12-13 (benchmarks/net-wire): the server sends datagrams
+     of up to 932 bytes this way, a 20-byte header and 912 where 464 is the
+     limit. The send-path change (upstream PR #4603, open) keeps that byte
+     for byte and sizes its buffer for it, so this fix stays separate.
 
 N.0d [MEDIUM, SECURITY] Anti-speedhack check is fully bypassable by the client
      NetworkSession.cs:717-722
@@ -275,6 +281,25 @@ I.10 (was N.10, retracted 2026-12-12) AppraiseInfo.cs:126-129 does
      whenever HasValue is true. It breaks only if someone takes the
      attribute off one of the two properties.
 
+I.11 A packet with the BlobFragments flag and no fragment (2026-12-13).
+     SendBundle sets the flag when the bundle has messages
+     (NetworkSession.cs:967), before it knows that one fits. When the
+     first message is under 464 bytes and does not fit beside the optional
+     headers, the packet leaves with the headers and the flag alone. Only
+     group 0's bundle has optional headers, and no ACE message uses group
+     0 (InvalidQueue), so the server does not send one. Observed with a
+     group-0 test message. PR #4603 keeps it.
+I.12 PruneCachedPackets adds ushort.MaxValue, 65,535, where the 16-bit
+     time has wrapped (NetworkSession.cs:314), and the wrap is 65,536.
+     Across it, once in 18.2 hours, a packet is kept 121 seconds and not
+     120. Observed. Harmless. PR #4603 keeps it.
+I.13 A message of no bytes makes SendBundle throw
+     (ArgumentOutOfRangeException, "Passed index is greater then computed
+     count", MessageFragment.cs:72: its fragment count is 0 and the tail's
+     index is 65,535). The exception leaves Update, and the bundle's other
+     messages are lost with it. Observed. No ACE message is empty: none
+     is made with GameMessageOpcode.None, so each has its 4-byte opcode.
+     PR #4603 throws the same exception.
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
@@ -351,6 +376,9 @@ F.4  The NT.7 acknowledgement walk depends on I.9's client-supplied ack
      pure-ack packet (which reuses CurrentValue without incrementing it) is
      then cached BELOW where a walk-from-lowest pointer would be. Alternatively
      do not cache pure acks. See perf-network.txt H.B.
+     Observed again on 2026-12-13 (benchmarks/net-wire): a request for
+     that sequence is then answered with the ack packet, marked as a
+     retransmission.
 
 F.5  GetServerVersion runs a database query on the world thread for any
      logged-in client, with no access check, cache or limit
@@ -382,6 +410,35 @@ F.6  A Console.WriteLine per BookPageData request   [VERIFIED by reading]
      Console output is synchronised and slow, so this is a cheap way to flood
      the console and slow the world thread. FIX: delete the line, or log at
      Debug.
+
+F.7  [LOW] In the UI queue a small message overtakes a large one queued
+     before it   [OBSERVED on the real NetworkSession, 2026-12-13]
+     NetworkSession.cs:1008, 1032-1033
+     SendBundle stops filling a UI-queue packet at a message that does not
+     fit ("UIQueue messages must go out in order"). A message of more
+     than one fragment is not such a message: its tail goes into the
+     packet (line 1008) and the loop goes on. The messages behind it that
+     fit are sent whole in that packet, ahead of the large one's other
+     fragments.
+     Observed with messages of 449, 20, 460, 600 and 8 bytes enqueued in
+     that order to queue 9, in one Update:
+         packet 1   the tails of the 449, the 460 and the 600, and the
+                    whole 20 and 8
+         packet 2   the rest of the 449
+         packet 3   the rest of the 460
+         packet 4   the rest of the 600
+     The 8-byte message is complete three packets before the 600-byte one
+     that was queued ahead of it. Small messages keep their order among
+     themselves.
+     NOT VERIFIED: whether the client hands a queue's messages on as they
+     complete or in the order of their fragment sequences. Only in the
+     first case does a tell or an event show before a UI message of more
+     than 448 bytes that was queued earlier.
+     FIX (not built): in the UI queue, end the packet at the first message
+     that is not complete after its turn. It changes how packets are
+     filled, so check it with benchmarks/net-wire, whose dumps will differ
+     in the UI-queue scenarios and nowhere else. PR #4603 keeps today's
+     behaviour.
 
 ================================================================================
 END OF REPORT

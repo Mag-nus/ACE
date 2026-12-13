@@ -6998,6 +6998,32 @@ C.26 queue30 and queue31: the physics tick's walk and the position
        Origin 0.46 and 0.51 against 0.03, Byte[] 5.74 and 5.65
        against 3.81 and 3.84. The three together fell by about
        1.4 MB/s, 4% of abm3's bytes. No difference in CPU.
+     SMALL RUNS OF THE 13TH, afternoon (15:11-15:40, after the
+     queue was stopped; 100 clients, 10% of the dungeons, 2 minutes
+     of warm-up, a 2-minute window, a 60 s allocation trace;
+     /home/user/ace-wire, results/wp-*.txt). For the send-path
+     change, perf-network.txt NT.3, upstream PR #4603 (open):
+     abm4 (ab-master4: c19a46bc6 + the three harness commits)
+     against q34w (abm4 + the branch's files), alternated twice.
+                                abm4    q34w    abm4    q34w
+       send path, kB/s          1,060    353     963     301
+       of the allocated bytes   2.26%   0.76%   2.08%   0.64%
+       all allocation, MB/s      46.9    46.4    46.3    47.0
+       server CPU, ms/s           654     637     590     654
+       creatures               13,045  12,146  12,123  13,235
+     Send path: the allocations whose first ACE frame is
+     NetworkSession.Update, SendBundle, FlushPackets or
+     SendPacketRaw, or a method of MessageFragment, ServerPacket or
+     NetworkBundle. All 100 clients entered the world and logged
+     out in each run, none timed out. Six errors in each run's log,
+     the same kinds, none from the network code. q34w's second run
+     has one physics warning 6,266 times for one corpse
+     (UpdateObjectInternal). The whole allocation and the CPU do
+     not show the change at this size.
+     A FIRST FRAME MOVED AGAIN (C.22): the params GameMessage[]
+     arrays are under NetworkSession.EnqueueSend on abm4 (0.15%)
+     and under the callers on q34w, in code the change does not
+     touch. By type they are 0.88 and 0.69%.
      THE .NET ON THE VM CHANGED ON THE 13TH AT 06:53: the system's
      unattended upgrade took the runtime from 10.0.15 to 10.0.16
      and the SDK from 10.0.115 to 10.0.116 (/var/log/apt/

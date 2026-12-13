@@ -76,6 +76,7 @@ folder yet.
 | `net-e2e/` | H.A-H.6 | The real `Session`, `NetworkSession`, `NetworkManager` and `ConnectionListener` over loopback. Modes: `behave`, `tick`, `systemic`, `sendcost`, `flush`, `retained`, `broadcast`, `inbound`, `e2e`, `ack`, `types`; `./run-all.sh` runs them all. |
 | `inbound-actions/` | IN.1-IN.11 | Real inbound handlers with a Player built by reflection over synthetic biotas. Modes: `appraise`, `find`, `move`, `proto`, `extra`, `count`. |
 | `socket-checks/` | NT.2, H.A | Two small standalone programs: send cost by receive mode on the same socket, and whether a received `SocketAddress` equals a serialised endpoint. They need no ACE build. |
+| `net-wire/` (wirerig) | NT.3, `bugs-network.txt` F.7, I.11-I.13 | The real `NetworkSession` of any ACE build over loopback, to compare what two builds send. Modes: parity (a dump of every datagram), `stress`, `alloc`. See below. |
 
 `net-e2e/results/`, `inbound-actions/results/` and `physics-e2e/results/` hold the
 outputs of the runs the reports quote. The `*-master.txt` files there, and in
@@ -117,6 +118,37 @@ dotnet out/pg1/PhysE2E.dll measure a
 - Count calls with `DOTNET_JitNoInline=1`. A Harmony prefix is bypassed wherever
   the JIT inlined its target.
 - Set `ACE_SRC` to use a source tree other than `../../../Source`.
+
+### net-wire
+
+Made on 2026-12-13 for the send-path change (upstream PR #4603). It is compiled against
+one build (`AceBin`) and loads the ACE assemblies of the folder given on the command
+line, so one binary runs against master's build and a branch's:
+
+```
+dotnet bin/Release/net10.0/wirerig.dll <ACE build dir> <dump file> [sessions = 60] [steps = 400] [seed = 1] [full]
+dotnet bin/Release/net10.0/wirerig.dll <ACE build dir> stress [seconds = 15] [sessions = 4] [seed = 1]
+dotnet bin/Release/net10.0/wirerig.dll <ACE build dir> alloc [updates = 200000]
+```
+
+- **Parity.** 28 scripted scenarios and random sessions, with the key seeds and the
+  server's time pinned. Every datagram is checked by the rig's own parser (`Wire.cs`,
+  no ACE code) and written to the dump. Two builds send the same bytes when their dumps
+  are the same file (`cmp`). A dump is the same from run to run; a line `TIMING` means
+  an `Update` took over 5 ms and let a second bundle out, and that dump does not compare.
+- **`stress`.** On each session one thread in `Update`, three enqueueing, a client
+  thread that acknowledges, asks for retransmissions and puts every message back
+  together, and one thread that enqueues the same message object to every session.
+- **`alloc`.** Bytes allocated and time for `EnqueueSend` + `Update`, and the bytes a
+  packet holds in the retransmission cache, for eight kinds of send.
+  `results/alloc-master.txt` (c19a46bc6) and `results/alloc-pr4603.txt` are the three
+  runs of each build that `perf-network.txt` NT.3 quotes.
+- The rig sets private members of `NetworkSession` by name: `nextSend`, `nextAck`,
+  `nextResync`, `lastCachedPacketPruneTime`, `LastRequestForRetransmitTime`, the setter
+  of `Timers.PortalYearTicks` and `SocketManager.listeners`.
+- `mutate.py` plants 22 one-line faults in a copy of master's send path, one at a time,
+  and runs the rig on each: `results/mutate.txt` (all 22 caught, 3 of them only by the
+  dump). Its paths are the test VM's.
 
 ### net-transport
 

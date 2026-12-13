@@ -78,6 +78,11 @@ R.V and H.V list what it changed:
 It also corrects the fix for `bugs-worldobjects.txt` W.17. Findings it touched carry a
 `[Second review ...]` pointer.
 
+On 2026-12-13 NT.3 was built on the real session (upstream PR #4603, open). Its entry
+has the measurements; [benchmarks/net-wire](benchmarks/README.md) is the rig that
+compares what two builds send. What the rig showed of master's send path is in
+`bugs-network.txt` F.7 and I.11-I.13.
+
 **Measured on a live shard (2026-11-26).** Heap snapshots, counters and traces from
 FrostfACE (~300 players online) are in `perf-managers.txt` Section G (P.14) and
 `perf-database.txt` Section F (Q.13).
@@ -291,7 +296,8 @@ ordering.
   the audit: `CreateServerFragment` does a full `byte[]` payload copy **per
   recipient** — estimated ~600k `byte[68]`/sec at 100 mutually-visible players, order
   40 MB/sec. It is pure Gen0, so cheap per byte. The measured pass found that rate
-  ~12-60x too high for players, and `NT.3` (serialise each packet once) is the fix.
+  ~12-60x too high for players, and `NT.3` (serialise each packet once) is the fix:
+  built, upstream PR #4603, open since 2026-12-13.
 - **`perf-physics.txt` R.4** — what is left of the physics per-update churn, measured on
   master: 128 B per update on flat ground, a `Sphere` copy in `LandCell.FindEnvCollisions`
   (F.11) and a `ShadowObj` (P.4) for each transition.

@@ -1,0 +1,43 @@
+fault                                                            own checks       dump
+fragment queue written as 0                                           25067    differs
+    line 8: [one small message] fragments of queues [0], queue 1 was due
+fragment data copied from one byte early                              92027    differs
+    line 79: [1,500 bytes and three small ones after it] packet 3: fragment 1 of message 0 does not carry bytes 448 to 896 of the message
+fragment count wrong for a multiple of 448                             7569    differs
+    line 121: [the sizes around a fragment, each alone] packet 8: fragment 1 of 2, the message of 448 bytes has 1
+checksum leaves out the optional headers beside fragments               746    differs
+    line 216: [a multiple of 448 bytes behind another message (N.0c)] packet 9: the checksum is not the one the client's next key gives
+retransmission without the flag                                      272003    differs
+    line 419: [retransmissions] packet 3: a first transmission outside Update
+retransmission summed without its key                                  4732    differs
+    line 419: [retransmissions] packet 3: the retransmission is not a packet first sent with that sequence, flagged and summed again with its key
+an ack on its own takes a new sequence                               134245    differs
+    line 256: [an ack on its own] packet sequence 1, expected 0
+header time one second on                                            136325    differs
+    line 4: [one small message] packet 0: time 40617, the clock says 40616
+header iteration 2                                                   141029    differs
+    line 4: [one small message] packet 0: iteration 2
+packets kept for retransmission from sequence 3                          14    differs
+    line 424: [retransmissions] 2 retransmissions, expected 3
+queue 9 packed like the other queues                                      1    differs
+    line 229: [queue 9 keeps its order where queue 1 fills the gaps] queue 9: 2 datagrams, expected 3
+holding time always 0                                                  2138    differs
+    line 281: [an echo response] packet 2: holding time 0 s, the request was held between 0.0305254 and 0.0319018 s
+packets kept 60 seconds, not 120                                          6    differs
+    line 549: [packets older than 120 seconds are no longer kept] 2 retransmissions, expected 5
+ack value one too high                                                 3559    differs
+    line 216: [a multiple of 448 bytes behind another message (N.0c)] packet 9: acks 2, the last client packet in order is 1
+time sync without its fraction                                         1928    differs
+    line 269: [a time sync, alone and with an ack] packet 2: time sync 211011000, the clock says 211011000.25
+optional headers not taken off the room for fragments                     1    differs
+    line 308: [optional headers in a packet with messages of queue 0] the headers leave no room for either message: a packet of headers, then one each: 2 datagrams, expected 
+fragments flag only on a packet with fragments                         pass    differs
+N.0c fixed: the tail of a multiple of 448 has its real size            pass    differs
+always sent from the first socket                                    140913    differs
+    line 7: a datagram for endpoint 2 came from port 55207, not from the server's socket 2
+repeated connect request goes through the queue                          15    differs
+    line 377: [the handshake packets on their own: connect request three times] a repeated connect request was never sent
+an ack on its own gets an encrypted checksum                           pass    differs
+ack removes the acknowledged sequence too                                 1    differs
+    line 512: [the client's ack ends retransmission of what is below it] 1 retransmissions, expected 2
+not caught: 0

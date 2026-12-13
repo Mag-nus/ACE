@@ -26,7 +26,9 @@ unless a line says otherwise.
 
 SINCE THEN (13 December): #4600 put each listener on a thread of its own,
 and #4602 took the PositionPack out of the position update. NT.2, P.11 and
-NM.3 are what the two leave, measured on that code. Every figure of
+NM.3 are what the two leave, measured on that code. NT.3 is built and is
+upstream PR #4603, open: its entry has what the real change measured.
+Every figure of
 Section H that includes a send on the listener's socket is from before
 #4600: a send there cost about 10 us then and costs 2.6-2.9 us now (NT.2).
 Line numbers are fc77a7caf's but for ConnectionListener.cs and
@@ -574,23 +576,77 @@ NT.3 [HIGH for allocation and retention, MEDIUM for CPU] Serialise each
      UNDER LOAD: with 500 clients SendBundle and CreateServerFragment are
      about 4% of the allocated bytes and all sending 5.6% (loadtest-plan.txt
      D.21, D.22). With 1,000 clients the two are 7.6% and 8.0% (C.26, runs
-     168 and 169). That bounds what this saves there.
+     168 and 169). That bounds what this saves there. In run 169's trace
+     the whole send path (with Update, FlushPackets, SendPacketRaw and the
+     bundle) is 12.4 MB/s of 134.8, 9.2%.
 
      Design points:
        - Convert the public EnqueueSend(params ServerPacket[]) packets
          (ConnectRequest, Referral, RejectRetransmit, NAK) to OutPacket at
          enqueue, so there is one queue type.
-       - Add a packet to the retransmit cache AFTER its first send.
        - Reuse bundles through a double buffer whose spare is handed over UNDER
          the group lock, which survives the concurrent-Update path above
          (measured 136 B / 23 ns -> 0 B / 13 ns per swap).
        - Do NOT ArrayPool the wire arrays. Their lifetime spans the tick-thread
          send, receive-thread retransmit, ack/prune removal and
          ReleaseResources.
+     RETRACTED design point: "add a packet to the retransmit cache AFTER
+     its first send". The client can ask for the packet between the send
+     and the add, and is then refused: 7 refusals in a 20 s stress run of
+     a build that did it, none with the add first, as master has it. The
+     built change finishes the packet's bytes, adds it, then sends.
      Subsumes P.2, P.5 and P.10.
-     COMPATIBILITY: SendBundle/FlushPackets/SendPacketRaw are private but
-     Harmony-patchable by name; ServerPacket and Packet.Fragments stay public.
-     Not verified: mods reflecting on cachedPackets.
+
+     BUILT: branch send-path-wire-packets, upstream PR #4603, open since
+     2026-12-13. Not in master, so the finding stays.
+       - WirePacket (internal): the datagram's bytes at their exact size,
+         the flags and the payload checksum. The first send writes the
+         header. FragmentCursor (internal struct) replaces MessageFragment
+         in SendBundle, step for step.
+       - A bundle is reset and handed back under the group's lock; one
+         that held more than 32 messages is dropped. The working buffer
+         (948 B: bugs-network.txt N.0c makes datagrams of up to 932) and
+         the cursor list are [ThreadStatic].
+       - A retransmission sends a stack copy with the flag set. Nothing
+         writes to cached bytes after the first send. On master the
+         receive thread writes the flag and the checksum into the cached
+         ServerPacket's header.
+     MEASURED on the real NetworkSession, c19a46bc6 against the branch,
+     both built and run in one session (benchmarks/net-wire, mode alloc:
+     EnqueueSend with a ready array, then Update, loopback; 200,000 sends
+     a line, the medians of three runs of each build, alternated):
+                               allocated, B     kept a cached   time, ns
+                                                packet, B
+       1 x 60 B                  965 ->    266    409 -> 233   3,873 -> 3,685
+       1 x 200 B               1,040 ->    392    545 -> 377   3,210 -> 3,048
+       6 of 20-60 B            2,096 ->    512  1,081 -> 497   3,625 -> 3,227
+       30 x 40 B (4 packets)   8,936 ->  2,384  1,249 -> 581  14,323 -> 12,484
+       100 x 40 B (13)        29,592 -> 10,136  1,269 -> 589  50,108 -> 42,743
+       1,500 B + 3 small (4)   4,032 ->  2,432    819 -> 593  12,291 -> 11,742
+       20,000 B (45)          38,088 -> 28,640    784 -> 616 137,491 -> 133,195
+       ack + echo, no message    528 ->    184    361 -> 169   3,139 -> 3,016
+     The time has the send to a loopback socket in it and falls by 3% to
+     15%: H.B's doubt about the prototype's ratios holds, the real gain in
+     time is small. "Kept" is heap growth over 4,096 unacknowledged
+     packets and has the cache's entry in it. The enqueue is in the
+     measure because master grows each new bundle's queue there.
+     WITH 100 CLIENTS (loadtest-plan.txt C.26, the afternoon's small
+     runs): the send path is 1,060 and 963 kB/s on master and 353 and 301
+     on the branch, of 46-47 MB/s. NOT RUN at 1,000 clients.
+     THE SAME BYTES: 28 scripted scenarios and 510 random sessions on four
+     seeds, 1,768,267 datagrams with 57,425 retransmissions, the same in
+     both builds (benchmarks/net-wire). The rig's checks caught 22 of 22
+     planted faults in master's path first. A stress mode (threads in
+     Update, enqueueing and a client, 30 s) passes on both builds.
+     COMPATIBILITY: nothing public is removed. ServerPacket,
+     Packet.Fragments, MessageFragment and CreateReadyToSendPacket stay;
+     the server no longer uses MessageFragment. SendBundle, FlushPackets
+     and Retransmit keep their signatures. SendPacket takes a WirePacket,
+     SendPacketRaw a ReadOnlySpan<byte>, WriteOptionalHeaders writes into
+     a span, and cachedPackets, packetQueue and connectRequest hold
+     WirePacket: a Harmony mod on those needs a change.
+     NOT VERIFIED: two threads in one session's Update (read only; the
+     stress mode has one); public mods; the retail client; Windows.
      Confidence: VERIFIED (byte parity and measurement).
      [Review: bytes confirmed on the real path; times understated 3-7x, and
      the "ack + echo + 3 small" scenario cannot occur - see H.B.]
@@ -602,6 +658,10 @@ NT.4 [MEDIUM, trivial] SendTo with an EndPoint allocates 40 B per packet
      SocketAddress allocates 0 B. Cache the SocketAddress for EndPointC2S /
      EndPointS2C on Session and refresh it in SetS2CEndpoint. ~1.4 MB/s at
      ~35k packets/s. Confidence: VERIFIED.
+     NOT RECONCILED (2026-12-13, .NET 10.0.16, a 20-line program, 100,000
+     sends to a loopback socket): 62 B a call with an EndPoint, for the
+     byte[] overload and for the span one alike. #4603 moves to the span
+     overload with an EndPoint, so it changes nothing here.
 
 NT.5 [MEDIUM, trivial] EnqueueSend(params GameMessage[]) allocates a
      GameMessage[1] on every call, and per RECIPIENT in ranged broadcasts
@@ -1155,7 +1215,8 @@ By expected impact per unit of risk:
   8. NT.2  SocketAddress validation, for the IPEndPoint of each datagram.
   9. NT.3 (+ the NT.7 ring and bundle reuse)  Serialise-once outbound. The
            largest allocation and retention win, and the biggest change; do it
-           after 1-8.
+           after 1-8. [Built with bundle reuse and without the ring:
+           PR #4603, open.]
  10. NM.8, NT.8 and NT.11, then NM.9 (which needs in-game verification
            of the delayed and teleport branches).
 

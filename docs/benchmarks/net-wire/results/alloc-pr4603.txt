@@ -1,0 +1,42 @@
+--- run 1
+build      /home/user/ace-wire/src-new/Source/ACE.Server/bin/Release/net10.0/ACE.Server.dll  (2026-12-13 15:09:28)
+each line  200000 times EnqueueSend + Update on one session after 20,000 to warm up; the client acks everything every 32 updates
+
+one EnqueueSend + Update sends                 datagrams  B allocated       ns   B kept a cached packet
+1 message of 60 B                                   1.00        267.2     3685                      233
+1 message of 200 B                                  1.00        392.0     3059                      377
+6 messages of 20 to 60 B                            1.00        512.0     3229                      497
+30 messages of 40 B                                 4.00       2384.0    12450                      581
+100 messages of 40 B                               13.00      10136.0    42243                      589
+1 message of 1,500 B and 3 of 30 to 50 B            4.00       2432.0    11742                      593
+1 message of 20,000 B                              45.00      28640.0   133500                      616
+an ack and an echo response, no message             1.00        184.0     3016                      169
+
+--- run 2
+build      /home/user/ace-wire/src-new/Source/ACE.Server/bin/Release/net10.0/ACE.Server.dll  (2026-12-13 15:09:28)
+each line  200000 times EnqueueSend + Update on one session after 20,000 to warm up; the client acks everything every 32 updates
+
+one EnqueueSend + Update sends                 datagrams  B allocated       ns   B kept a cached packet
+1 message of 60 B                                   1.00        265.9     3685                      233
+1 message of 200 B                                  1.00        392.0     3043                      377
+6 messages of 20 to 60 B                            1.00        512.0     3200                      497
+30 messages of 40 B                                 4.00       2384.0    12484                      581
+100 messages of 40 B                               13.00      10136.0    42743                      589
+1 message of 1,500 B and 3 of 30 to 50 B            4.00       2432.0    11697                      593
+1 message of 20,000 B                              45.00      28640.0   132892                      616
+an ack and an echo response, no message             1.00        184.0     3017                      169
+
+--- run 3
+build      /home/user/ace-wire/src-new/Source/ACE.Server/bin/Release/net10.0/ACE.Server.dll  (2026-12-13 15:09:28)
+each line  200000 times EnqueueSend + Update on one session after 20,000 to warm up; the client acks everything every 32 updates
+
+one EnqueueSend + Update sends                 datagrams  B allocated       ns   B kept a cached packet
+1 message of 60 B                                   1.00        264.7     3633                      233
+1 message of 200 B                                  1.00        392.0     3048                      377
+6 messages of 20 to 60 B                            1.00        512.0     3227                      497
+30 messages of 40 B                                 4.00       2384.0    12497                      581
+100 messages of 40 B                               13.00      10136.0    42846                      589
+1 message of 1,500 B and 3 of 30 to 50 B            4.00       2432.0    11820                      593
+1 message of 20,000 B                              45.00      28640.0   133195                      616
+an ack and an echo response, no message             1.00        184.0     3000                      169
+

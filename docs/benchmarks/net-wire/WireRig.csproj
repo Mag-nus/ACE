@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>wirerig</AssemblyName>
+    <RootNamespace>WireRig</RootNamespace>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <!-- Only compiled against this build. At run time the ACE assemblies come from the folder given on the command line. -->
+    <AceBin Condition="'$(AceBin)' == ''">$(MSBuildThisFileDirectory)../../../Source/ACE.Server/bin/Release/net10.0</AceBin>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="ACE.Server"><HintPath>$(AceBin)/ACE.Server.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ACE.Common"><HintPath>$(AceBin)/ACE.Common.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+</Project>
