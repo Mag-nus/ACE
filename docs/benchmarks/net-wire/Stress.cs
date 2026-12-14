@@ -70,7 +70,8 @@ static class Stress
         BinaryPrimitives.WriteUInt64LittleEndian(body, id);
         BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(8), size);
         new Rng(id).Fill(body.AsSpan(12));
-        return RigMessage.Make(group, body, (int)(id & 1), size);
+        // a stream, a stream with a capacity, and two in four built before the constructor (where the build has that)
+        return RigMessage.Make(group, body, (id & 3) switch { 0 => 0, 1 => 1, _ => 3 }, size);
     }
 
     static ulong Id(int thread, int group, ulong counter) => ((ulong)thread << 48) | ((ulong)group << 40) | counter;
@@ -158,6 +159,7 @@ static class Stress
         Console.WriteLine($"messages   {clients.Sum(c => c.Messages)} in {clients.Sum(c => c.Fragments)} fragments");
         Console.WriteLine($"client     {clients.Sum(c => c.NaksSent)} requests for retransmission, {clients.Sum(c => c.AcksSent)} acks, {clients.Sum(c => c.EchoesSent)} echo requests");
         Console.WriteLine($"retransmit {clients.Sum(c => c.Retransmits)} sent, {clients.Sum(c => c.Refusals)} refusals");
+        Console.WriteLine($"kind 3     {(RigMessage.HasBuilt ? "messages built before their constructor" : "stream messages (the rig was not compiled with -p:Built=true)")}");
         Console.WriteLine(failCount == 0 ? "RESULT     every datagram passed, every message arrived" : $"RESULT     {failCount} FAILURES");
         foreach (var kind in failKinds.OrderByDescending(kv => kv.Value))
             Console.WriteLine($"  {kind.Value,8} x {kind.Key}");
@@ -224,11 +226,15 @@ static class Stress
             var size = Size(rng);
             var id = Id(0, group, ++counter);
             var message = Make(id, group, size);
+            // One in four has its Data read while sessions may be sending it: a built message gets its stream then
+            var readData = rng.Chance(25);
             foreach (var c in clients)
             {
                 c.Outstanding[id] = size;
                 Interlocked.Add(ref c.OutstandingBytes, size);
                 c.Net.EnqueueSend(message);
+                if (readData && c == clients[0])
+                    GC.KeepAlive(message.Data);
             }
         }
     }

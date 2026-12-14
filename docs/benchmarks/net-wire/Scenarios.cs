@@ -319,6 +319,20 @@ static class Scenarios
             p.Nak(2, 2, 3);
         });
 
+        Run("messages built before their constructor", p =>
+        {
+            p.Enqueue(new[] { p.Message(1, 1, 3), p.Message(1, 16, 3), p.Message(1, 60, 3), p.Message(2, 447, 3), p.Message(2, 448, 3), p.Message(2, 449, 3) });
+            p.Update();
+            p.Update();
+            p.Enqueue(new[] { p.Message(1, 2000, 3), p.Message(1, 30, 0), p.Message(1, 896, 3), p.Message(9, 500, 3), p.Message(9, 20, 3) }, asEnumerable: true);
+            p.Update();
+            p.Update();
+            p.Nak(3, 2, 3, 5);
+            var twice = p.Message(1, 700, 3);
+            p.Enqueue(new[] { twice, p.Message(1, 40, 1), twice });
+            p.Update();
+        });
+
         SharedMessages();
     }
 
@@ -336,6 +350,13 @@ static class Scenarios
         a.Enqueue(new[] { small, large, small });
         b.Enqueue(new[] { large, small });
         a.Enqueue(new[] { large });
+        a.Update();
+        b.Update();
+
+        var builtSmall = a.Message(1, 52, 3);
+        var builtLarge = a.Message(1, 448 * 2 + 5, 3);
+        a.Enqueue(new[] { builtSmall, builtLarge, builtSmall });
+        b.Enqueue(new[] { builtLarge, builtSmall });
         a.Update();
         b.Update();
         b.Enqueue(new[] { small, large, large });
@@ -414,7 +435,7 @@ static class Scenarios
                 if (list.Count > 0 && r.Chance(3))
                     list.Add(list[r.Below(list.Count)]);     // the same object a second time
                 else
-                    list.Add(p.Message(group, size, r.Below(3)));
+                    list.Add(p.Message(group, size, r.Below(4)));
             }
             p.Enqueue(list, asEnumerable: r.Chance(20));
         }

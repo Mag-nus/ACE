@@ -28,6 +28,8 @@ SINCE THEN (13 December): #4600 put each listener on a thread of its own,
 and #4602 took the PositionPack out of the position update. NT.2, P.11 and
 NM.3 are what the two leave, measured on that code. NT.3 is built and is
 upstream PR #4603, open: its entry has what the real change measured.
+NM.3's stream and writer are built away for the four frequent messages:
+upstream PR #4604, open, measured in its entry.
 Every figure of
 Section H that includes a send on the listener's socket is from before
 #4600: a send there cost about 10 us then and costs 2.6-2.9 us now (NT.2).
@@ -860,9 +862,68 @@ NM.3 [LOW] GameMessageUpdatePosition: 248 B a message is left, and 4 locked
      bytes with #4602 (byte arrays 1.40, MemoryStream 1.03, the message
      0.66, BinaryWriter 0.61) and was 7.25% without it. SendBundle and
      what it calls are 8.1%.
-     NOT DESIGNED: a message without a stream and a writer of its own.
-     Every GameMessage makes them (GameMessage.cs:21-23), so that is a
-     change to the base class and not to this message.
+     Every GameMessage makes the stream and the writer
+     (GameMessage.cs:21-23), so taking them away is a change to the base
+     class and not to this message.
+
+     BUILT: a message without a stream and a writer of its own. Branch
+     game-message-allocations, upstream PR #4604, open since 2026-12-13.
+     Not in master, so the finding stays.
+       - GameMessage gets a constructor that takes the finished message
+         as a byte[]. StartBuild(opcode) hands out a writer that the
+         thread keeps ([ThreadStatic]; out of its slot while a build has
+         it), and FinishBuild copies what was written into an array of
+         its length.
+       - Data and Writer still work on such a message: the first read
+         makes a stream with the message in it, and from then on the
+         stream is the message. The send path reads the new internal
+         DataLength and DataBuffer (MessageFragment, NetworkBundle).
+       - Built this way, with their statements unchanged: the position
+         update, the motion update (NM.11), the script and the sound.
+         They are about nine in ten of the messages (by the bytes of
+         the message objects in run 169's trace and in the traces
+         below). Every other message is built as before.
+     MEASURED on the real classes, c19a46bc6 against the branch, both
+     built and run in one session (benchmarks/net-msg, mode alloc:
+     2,000,000 messages a line on one thread, three runs of each build,
+     alternated; the bytes are exact, the time is the median):
+                                    length  allocated, B     time, ns
+       position update, moving        56     248 -> 136     155 -> 150
+       position update, standing      44     248 -> 128     138 -> 137
+       sound                          16     184 ->  88    34.5 -> 32.7
+       script                         16     184 ->  88    34.6 -> 32.1
+       motion, a forward command      32     592 -> 440     100 -> 100
+       motion, move to an object      72     544 -> 432     145 -> 145
+       motion, from a MovementData    32     408 -> 256    83.5 -> 82.4
+     The time does not change but for the sound and the script (5% and
+     7% faster; their runs do not overlap). A GameMessage object is 8 B
+     larger, the other messages included.
+     WITH 100 CLIENTS (loadtest-plan.txt C.26, the evening's small runs,
+     master and the branch alternated twice): MemoryStream and
+     BinaryWriter are 1,146 and 1,028 kB/s on master and 81 and 89 on
+     the branch. With all byte arrays and the four messages' objects the
+     fall is about 1.1 MB/s of 46, 2.5%. In the branch's traces nothing
+     makes a stream or a writer for a built message. NOT RUN at 1,000
+     clients.
+     THE SAME BYTES: 2,400,000 random messages on three seeds, the
+     object's sequences set before and read after, the same in both
+     builds (benchmarks/net-msg). 1,224,673 datagrams on three seeds, the
+     same in both, with a quarter of the rig's messages built
+     (benchmarks/net-wire, kind 3). 13 of 14 planted faults caught; the
+     14th changes NetworkBundle.CurrentSize, which nothing reads.
+     COMPATIBILITY: nothing public or protected is removed. Data and
+     Writer are no longer auto-properties: their backing fields are
+     `data` and `writer`. Reading Data of one of the four messages makes
+     its stream after all.
+     WITH #4603: its FragmentCursor reads message.Data.Length and
+     message.Data.GetBuffer(). Once both are merged, those two lines and
+     NetworkBundle's must read DataLength and DataBuffer, or every built
+     message gets a stream at its first send. A tree with both and those
+     lines gives master's dumps (one seed of messages, two of datagrams).
+     NOT DONE, on purpose: pooling the buffers ("POOLING" at the end of
+     G.C) and a writer type of ACE's own (G.D).
+     NOT VERIFIED: mods; the retail client; Windows.
+     LEFT AFTER #4604: the four sequence lookups (NM.4).
 
 NM.4 [LOW] The sequence lookup (lock + Dictionary) costs more than the
      byte[] it returns; without the lock nothing was gained under load
@@ -1010,6 +1071,8 @@ NM.11 [LOW] UpdateMotion: 592 B per message, plus 176 B for the caller's Motion
      Leave that object graph alone. These are public mutable classes, retained
      as CurrentMovementData / CurrentMotionState, and Motion.MoveToParameters
      is a public field that callers mutate. Confidence: VERIFIED.
+     #4604 (open, NM.3) builds this message without a stream and a writer
+     of its own: 592 -> 440 B. What this entry lists is in the 440.
 
 NM.12 [LOW] Inbound message handling: only ReadString16L is worth touching
      - ClientMessage(byte[]) costs 160 B (itself, a MemoryStream and a
@@ -1166,6 +1229,8 @@ POOLING GameMessage BUFFERS (ArrayPool / RecyclableMemoryStream) IS UNSAFE as
     recipient. The rewrite would break the public Data / protected Writer API
     of ~160 subclasses and of mods. The real costs are property and sequence
     reads, not writes.
+    [The 104 B go without a rewrite for the four frequent messages: NM.3,
+    PR #4604, open.]
   - FrozenDictionary for the inbound handler maps: ~10k lookups/s, and mods may
     insert handlers reflectively.
   - A ref-struct inbound reader instead of ClientMessage: ~300 B per message at

@@ -7024,6 +7024,44 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      arrays are under NetworkSession.EnqueueSend on abm4 (0.15%)
      and under the callers on q34w, in code the change does not
      touch. By type they are 0.88 and 0.69%.
+     SMALL RUNS OF THE 13TH, evening (16:56-17:24; the afternoon's
+     recipe; /home/user/ace-msg, results/gm2-*.txt). For the
+     messages built before their constructor, perf-network.txt
+     NM.3, upstream PR #4604 (open): abm4 against q35m (abm4 + the
+     branch's files), alternated twice.
+                                    abm4    q35m    abm4    q35m
+       MemoryStream, kB/s            691      53     646      62
+       BinaryWriter, kB/s            455      29     382      27
+       the two, of the bytes       2.47%   0.17%   2.26%   0.20%
+       byte[], all of them, kB/s   1,721   1,557   1,647   1,345
+       the 4 messages' objects       440     527     383     484
+       all allocation, MB/s         46.4    47.9    45.5    44.4
+       server CPU, ms/s              638     624     592     539
+       creatures                  12,225  12,554  11,957  11,979
+     Streams, writers, byte arrays and the four messages' objects
+     together: 3.3 and 3.1 MB/s on abm4, 2.2 and 1.9 on q35m, about
+     1.1 MB/s less, 2.5% of the allocation. On q35m the message's
+     array is under GameMessage.FinishBuild (1.41 and 1.35% of the
+     bytes), and its traces have no frame of CreateData or
+     CreateWriter: nothing reads Data or Writer of a built message.
+     All 100 clients entered the world and logged out in each run,
+     none timed out. Five errors in each run's log, the same kinds,
+     none from the network code. The whole allocation and the CPU
+     do not show the change at this size.
+     A FIRST ATTEMPT AT 16:34 WAS LOST: the database host stopped
+     answering at about 16:41, during the first run's trace, and
+     answered again at 16:54. That run's server could not log its
+     clients out and the other three did not start
+     (results/gm-*.txt). /home/user/ace-msg/wait-db-and-run.sh
+     waits for the database and then makes the runs.
+     A PLANTED FAULT FILLED THE VM'S DISK at 16:27 for about a
+     minute, and then took 12 GB of memory. With a build writer
+     that is not emptied every message carries all the earlier
+     ones, and msgrig dumped them (15 GB) and, in its race mode,
+     held them. msgrig now stops at a message over 4,096 B, and
+     mutate.py caps its children at 1 GB a file and 3 GB of heap.
+     A rig that dumps or keeps what a build makes needs such caps
+     before faults are planted.
      THE .NET ON THE VM CHANGED ON THE 13TH AT 06:53: the system's
      unattended upgrade took the runtime from 10.0.15 to 10.0.16
      and the SDK from 10.0.115 to 10.0.116 (/var/log/apt/
@@ -8275,7 +8313,9 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            PositionPack is still a public field of the message
            (mods), [Obsolete] and null. What is left is the
            message's stream, writer and buffer, which every
-           GameMessage makes (perf-network.txt NM.3).
+           GameMessage makes (perf-network.txt NM.3). Built away
+           for this message and three more: upstream PR #4604,
+           open (C.26, the small runs of the 13th's evening).
         c. Saves, 8.6 (SaveBiota, inclusive; DoSaveBiota 5.5 as a
            first frame, LoadPopulatedCollections 1.9). The user's
            branch spell-rows (D.20 c, C.25) takes the tracked spell

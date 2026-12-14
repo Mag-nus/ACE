@@ -83,6 +83,11 @@ has the measurements; [benchmarks/net-wire](benchmarks/README.md) is the rig tha
 compares what two builds send. What the rig showed of master's send path is in
 `bugs-network.txt` F.7 and I.11-I.13.
 
+The same day the stream and the writer that every message makes (NM.3) were built away
+for the four frequent messages (upstream PR #4604, open). NM.3 has the measurements, and
+[benchmarks/net-msg](benchmarks/README.md) is the rig that compares the messages two
+builds make.
+
 **Measured on a live shard (2026-11-26).** Heap snapshots, counters and traces from
 FrostfACE (~300 players online) are in `perf-managers.txt` Section G (P.14) and
 `perf-database.txt` Section F (Q.13).

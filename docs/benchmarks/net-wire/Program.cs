@@ -142,6 +142,7 @@ static class Rig
         Console.WriteLine($"dump       {dumpPath}  {Lines} lines  sha256 {Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(dumpPath))).ToLowerInvariant()}");
         if (SeveralBundles > 0)
             Console.WriteLine($"TIMING     {SeveralBundles} updates sent more than one bundle (a pause of 5 ms or more inside Update): this dump will not compare, run again");
+        Console.WriteLine($"kind 3     {(RigMessage.HasBuilt ? "messages built before their constructor" : "stream messages (the rig was not compiled with -p:Built=true)")}");
         Console.WriteLine(FailCount == 0 ? "RESULT     every datagram passed" : $"RESULT     {FailCount} FAILURES");
         foreach (var f in Fails)
             Console.WriteLine("  " + f);

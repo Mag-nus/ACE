@@ -12,6 +12,8 @@
   <PropertyGroup>
     <!-- Only compiled against this build. At run time the ACE assemblies come from the folder given on the command line. -->
     <AceBin Condition="'$(AceBin)' == ''">$(MSBuildThisFileDirectory)../../../Source/ACE.Server/bin/Release/net10.0</AceBin>
+    <!-- -p:Built=true, with AceBin at a build whose GameMessage has the constructor that takes the message's bytes (#4604): kind 3 messages use it -->
+    <DefineConstants Condition="'$(Built)' == 'true'">$(DefineConstants);BUILT</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

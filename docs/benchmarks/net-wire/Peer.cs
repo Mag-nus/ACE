@@ -15,11 +15,20 @@ sealed class RigMessage : GameMessage
     RigMessage(GameMessageGroup group) : base(GameMessageOpcode.None, group) { }
     RigMessage(GameMessageGroup group, int capacity) : base(GameMessageOpcode.None, group, capacity) { }
     RigMessage(GameMessageOpcode opcode, GameMessageGroup group) : base(opcode, group) { }
+#if BUILT
+    RigMessage(GameMessageGroup group, byte[] data) : base(GameMessageOpcode.None, group, data) { }
+#endif
 
-    /// <param name="kind">0: the default stream. 1: a stream made with a capacity. 2: with an opcode, which adds 4 bytes in front.</param>
+    /// <param name="kind">0: the default stream. 1: a stream made with a capacity. 2: with an opcode, which adds 4 bytes in front.
+    /// 3: built before the constructor, where the rig was compiled for a build that has that constructor (-p:Built=true), and kind 0 elsewhere.
+    /// A built message has no stream, and the rig does not read its Data, which would make one.</param>
     public static RigMessage Make(int group, byte[] body, int kind = 0, int capacity = 0)
     {
         var g = (GameMessageGroup)group;
+#if BUILT
+        if (kind == 3)
+            return new RigMessage(g, (byte[])body.Clone()) { Payload = body };
+#endif
         var m = kind switch
         {
             1 => new RigMessage(g, capacity),
@@ -30,6 +39,12 @@ sealed class RigMessage : GameMessage
         m.Payload = m.Data.ToArray();
         return m;
     }
+
+#if BUILT
+    public const bool HasBuilt = true;
+#else
+    public const bool HasBuilt = false;
+#endif
 }
 
 /// <summary>

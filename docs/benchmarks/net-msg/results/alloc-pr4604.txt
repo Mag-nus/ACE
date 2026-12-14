@@ -1,0 +1,27 @@
+--- run 1
+position update, moving       56 B long    136.0 B allocated    150.3 ns (median of 3: 148.2 to 235.0)
+position update, standing     44 B long    128.0 B allocated    136.5 ns (median of 3: 136.3 to 136.6)
+sound                         16 B long     88.0 B allocated     31.8 ns (median of 3: 31.4 to 32.0)
+script                        16 B long     88.0 B allocated     32.1 ns (median of 3: 32.1 to 32.4)
+motion, a forward command     32 B long    440.0 B allocated     96.3 ns (median of 3: 95.9 to 138.9)
+motion, move to an object     72 B long    432.0 B allocated    144.7 ns (median of 3: 143.0 to 150.6)
+motion, from movement data    32 B long    256.0 B allocated     81.8 ns (median of 3: 81.5 to 83.0)
+
+--- run 2
+position update, moving       56 B long    136.0 B allocated    149.3 ns (median of 3: 147.8 to 241.5)
+position update, standing     44 B long    128.0 B allocated    134.3 ns (median of 3: 133.3 to 134.6)
+sound                         16 B long     88.0 B allocated     32.7 ns (median of 3: 32.5 to 32.7)
+script                        16 B long     88.0 B allocated     32.1 ns (median of 3: 31.8 to 32.5)
+motion, a forward command     32 B long    440.0 B allocated    100.6 ns (median of 3: 100.1 to 142.0)
+motion, move to an object     72 B long    432.0 B allocated    144.6 ns (median of 3: 144.1 to 150.5)
+motion, from movement data    32 B long    256.0 B allocated     82.4 ns (median of 3: 81.8 to 83.9)
+
+--- run 3
+position update, moving       56 B long    136.0 B allocated    150.2 ns (median of 3: 149.0 to 219.4)
+position update, standing     44 B long    128.0 B allocated    136.7 ns (median of 3: 135.8 to 137.6)
+sound                         16 B long     88.0 B allocated     33.3 ns (median of 3: 32.4 to 33.3)
+script                        16 B long     88.0 B allocated     32.6 ns (median of 3: 32.0 to 32.7)
+motion, a forward command     32 B long    440.0 B allocated    100.1 ns (median of 3: 100.0 to 142.0)
+motion, move to an object     72 B long    432.0 B allocated    149.8 ns (median of 3: 149.7 to 154.2)
+motion, from movement data    32 B long    256.0 B allocated     83.4 ns (median of 3: 82.4 to 86.1)
+

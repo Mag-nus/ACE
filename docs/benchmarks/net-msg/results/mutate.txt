@@ -1,0 +1,43 @@
+unchanged (must pass every check):
+    msgrig dump  passes  
+    msgrig race  passes  race       100,000 messages read by 4 threads at once: 0 gave different streams, 0 had wrong bytes
+    wirerig      passes  
+    unit tests   passes  
+the build writer is not emptied: caught by msgrig dump, msgrig race, unit tests
+    msgrig dump  RESULT     1 PROBLEMS
+    msgrig race  race       a sound of 32 bytes; stopped
+    unit tests   Failed!  - Failed:     5, Passed:     2, Skipped:     0, Total:     7, Duration: 41 ms - ACE.Server.Tests.dll (net10.0)
+the build writer writes the opcode as 2 bytes: caught by msgrig dump, msgrig race, unit tests
+    msgrig dump  dump differs
+    msgrig race  race       a sound of 14 bytes; stopped
+    unit tests   Failed!  - Failed:     5, Passed:     2, Skipped:     0, Total:     7, Duration: 42 ms - ACE.Server.Tests.dll (net10.0)
+the build returns the writer's whole buffer: caught by msgrig dump, msgrig race, unit tests
+    msgrig dump  dump differs
+    msgrig race  race       a sound of 256 bytes; stopped
+    unit tests   Failed!  - Failed:     5, Passed:     2, Skipped:     0, Total:     7, Duration: 40 ms - ACE.Server.Tests.dll (net10.0)
+the writer stays in its slot during a build: caught by unit tests
+    unit tests   Failed!  - Failed:     1, Passed:     6, Skipped:     0, Total:     7, Duration: 42 ms - ACE.Server.Tests.dll (net10.0)
+DataLength ignores the stream of a built message: caught by msgrig dump
+    msgrig dump  RESULT     7,962 PROBLEMS
+DataBuffer ignores the stream of a built message: caught by msgrig dump
+    msgrig dump  Unhandled exception. System.ArgumentOutOfRangeException: Specified argument was out of the range of valid values.
+Data of a built message starts at position 0: caught by msgrig dump, unit tests
+    msgrig dump  RESULT     40,739 PROBLEMS
+    unit tests   Failed!  - Failed:     3, Passed:     4, Skipped:     0, Total:     7, Duration: 43 ms - ACE.Server.Tests.dll (net10.0)
+Data of a built message lacks its last byte: caught by msgrig dump, msgrig race, unit tests
+    msgrig dump  RESULT     37,983 PROBLEMS
+    msgrig race  race       100,000 messages read by 4 threads at once: 0 gave different streams, 100,000 had wrong bytes
+    unit tests   Failed!  - Failed:     6, Passed:     1, Skipped:     0, Total:     7, Duration: 40 ms - ACE.Server.Tests.dll (net10.0)
+two threads can get two streams: caught by msgrig race
+    msgrig race  race       100,000 messages read by 4 threads at once: 5,961 gave different streams, 0 had wrong bytes
+the bundle counts a built message as 0 bytes: NOT CAUGHT
+a fragment copies from one byte early: caught by wirerig
+    wirerig      RESULT     96505 FAILURES
+the position update writes the cell before the flags: caught by msgrig dump
+    msgrig dump  dump differs
+the motion update makes the movement data after the guid is written: caught by msgrig dump
+    msgrig dump  dump differs
+the sound is sent in the UI queue: caught by msgrig dump, unit tests
+    msgrig dump  dump differs
+    unit tests   Failed!  - Failed:     1, Passed:     6, Skipped:     0, Total:     7, Duration: 43 ms - ACE.Server.Tests.dll (net10.0)
+not caught: 1
