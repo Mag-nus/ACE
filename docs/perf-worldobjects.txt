@@ -151,15 +151,15 @@ O.6  Top-layer queries: no per-tick memo, group-by plus triple OrderByDescending
      (no LINQ, no intermediate list), and make invalidation GRANULAR - only the
      affected StatModKey rather than everything.
 
-     THE HEARTBEAT RUNS THE SAME QUERY. GetEnchantmentsTopLayer
-     (PropertiesEnchantmentRegistryExtensions.cs:141-163) is the unfiltered
-     form, with the same group by and three sorts, and it is never cached.
-     EnchantmentManager.HeartBeat (EnchantmentManager.cs:1222) runs it every
-     5 s for every object that has enchantments.
-     MEASURED (loadtest-plan.txt D.13, base build, 30 s allocation sample):
-     EnchantmentManager.HeartBeat is 3.9% of everything allocated on the
-     surface load, about 7 MB/s, and 0.4% on the dungeon load. The same
-     single-pass scan fixes it.
+     THE HEARTBEAT RUNS THE SAME QUERY, but only for an object with a damage
+     or heal over time enchantment (HasOverTimeEnchantment,
+     EnchantmentManager.cs:1224). GetEnchantmentsTopLayer
+     (PropertiesEnchantmentRegistryExtensions.cs:169) is the unfiltered form,
+     with the same group by and three sorts, and it is never cached.
+     UNDER LOAD (run 169, loadtest-plan.txt C.26): EnchantmentManager.HeartBeat
+     and what it calls are 0.32% of the bytes, 0.43 MB/s, and
+     GetEnchantmentsTopLayer 0.07% of them. The same single-pass scan covers
+     it.
 
      NOTE: bugs-entity-shared.txt S.3 reports that this same registry mutates
      under a READ lock during the heartbeat. Fix that first - it is a data race -

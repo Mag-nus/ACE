@@ -44,6 +44,8 @@ A.1  Combined recipes all import with Id = 0
 
      FIX: use GDLEConverter.TryConvert(value, out cookbooks, out recipe), or
      set result.Id = value.key.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: 2 lines, at GDLELoader.cs:440.
 
 
 A.5  Fractional spell fields typed as uint?, breaking the entire spell file
@@ -59,6 +61,11 @@ A.5  Fractional spell fields typed as uint?, breaking the entire spell file
      ENTIRE spell file with no error surfaced.
 
      FIX: type them double?.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: 8 lines, the eight fields' types. The converter assigns them
+     straight through (GDLEConverter.cs:286-288, 321-325, 370), and ACE's
+     Spell.CritFreq is double?. Whether the other seven need a cast was not
+     checked: up to 8 lines more.
 
 
 SECTION B - MEDIUM SEVERITY

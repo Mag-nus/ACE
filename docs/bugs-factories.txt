@@ -38,6 +38,8 @@ F.0a [HIGH] Division by zero produces NaN and halts ALL loot generation
      colour selection - confirming this is an oversight rather than intent.
 
      FIX: guard total == 0 in Rescale, mirroring the existing check.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: 2 lines, a guard before CantripChance.cs:277.
 
 RNG CONTRACT (verified by the audit)
   ACE.Common/ThreadSafeRandom.Next(int,int) calls random.Value.Next(min, max+1)
@@ -68,6 +70,11 @@ F.1  Every rejected character creation permanently burns a player GUID
 
      FIX: allocate the GUID only after Create succeeds and the name is
      confirmed available, or return it to GuidManager on every failure path.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 15 lines. GuidManager can take back a dynamic GUID
+     (RecycleDynamicGuid) and has nothing for a player GUID: that method, and a
+     call at each failure return after the GUID is taken
+     (CharacterHandler.cs:141, 145, 153, 167).
 
 SECTION B - MEDIUM SEVERITY
 ================================================================================
@@ -337,6 +344,14 @@ G.0  *** SEVERITY ESCALATION AFFECTING EVERY FINDING IN THIS DOCUMENT ***
      returns the partial loot list. That is a strictly better failure mode than
      the current one, and it is a prerequisite for treating the rest of this
      document as merely-cosmetic. Fixing E.0d independently is still correct.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 6 lines, a catch in the TreasureDeath overload
+     (LootGenerationFactory.cs:42). That covers its callers: corpses
+     (Creature_Death.cs:655), wielded treasure (Creature_Equipment.cs:793),
+     generators (GeneratorProfile.cs:475) and Olthoi player deaths
+     (Player_Death.cs:1086). It does not cover the emote that calls the inner
+     overload (EmoteManager.cs:280), nor RecipeManager's use of mutation
+     scripts (RecipeManager.cs:1490).
 
 
 --- G: HIGH SEVERITY ---
@@ -367,6 +382,11 @@ G.1  [CORROBORATED BY BOTH PASSES] Null mutation filter dereferenced at every
 
      FIX: null-check the filter at each of the five sites (log and return), and
      make GetDamageScript fail closed when the skill name is null.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 20 lines. Eight GetMutation calls are followed by TryMutate
+     with no check, in four files: _Caster.cs:33-54 three, _Melee.cs:38-47 two,
+     _Missile.cs:37-44 two, _Clothing.cs:137-139 one. One helper with the null
+     check serves them all; GetDamageScript failing closed is the rest.
 
 G.2  [VERIFIED DIRECTLY] Gems and dinnerware NEVER have their value mutated
      _Gem.cs:67, _Dinnerware.cs:59, gated by Entity/MutateFilters.cs:10-31
@@ -391,6 +411,9 @@ G.2  [VERIFIED DIRECTLY] Gems and dinnerware NEVER have their value mutated
 
      FIX: comment out these two guards for consistency with the sibling
      factories, or seed MutateFilter data for non-equipment types.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: 2 to 4 lines. It changes what gems and dinnerware are worth, so it
+     is a decision before it is a fix.
 
 G.3  [VERIFIED DIRECTLY] Dinnerware clobbers authored MaterialType
      _Dinnerware.cs:37
@@ -409,6 +432,8 @@ G.3  [VERIFIED DIRECTLY] Dinnerware clobbers authored MaterialType
      loses its authored Porcelain, becomes Unknown - and then MutateColor
      (line 538) SKIPS ENTIRELY because it requires MaterialType > 0, so the
      item also loses its palette and icon roll, and salvages to nothing.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: 3 lines.
 
 G.4  Effect.TryMutate NREs when an arithmetic operator returns null
      Entity/Mutations/Effect.cs:45-114, EffectArgumentOp.cs:58, 107, 156, 205
@@ -437,6 +462,9 @@ G.4  Effect.TryMutate NREs when an arithmetic operator returns null
 
      FIX: bail out of TryMutate when any operator result is null, and
      re-enable the result.IsValid check.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 8 lines for the null result and the validity check. The
+     Copper question above is separate.
 
 G.5  Script parser crashes on truncated scripts AND caches partial parses
      Entity/Mutations/MutationCache.cs:113-114, 136, 151, 228, 231-232, 34-42
@@ -459,6 +487,8 @@ G.5  Script parser crashes on truncated scripts AND caches partial parses
 
      FIX: wrap BuildMutation in try/catch, guard .Last() with Count > 0, and
      track a hadErrors flag that makes the filter refuse to apply.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 20 lines.
 
 G.6  [VERIFIED DIRECTLY] Script number parsing is CULTURE-SENSITIVE on worker
      threads
@@ -482,6 +512,9 @@ G.6  [VERIFIED DIRECTLY] Script number parsing is CULTURE-SENSITIVE on worker
 
      (Same defect class as bugs-database.txt D.9, where culture-dependent float
      FORMATTING corrupts SQL export. Worth fixing as one sweep.)
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 22 lines: 21 TryParse calls without a culture in
+     MutationCache.cs, and one line at startup.
 
 G.7  SpellSelectionTable.Roll has no bounds check
      Tables/SpellSelectionTable.cs:436
@@ -493,6 +526,8 @@ G.7  SpellSelectionTable.Roll has no bounds check
      Any reintroduction of that path, or a new branch returning > 20, is an
      ArgumentOutOfRangeException per loot roll.
      FIX: range-check and return SpellId.Undef.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: 3 lines.
 
 
 --- G: MEDIUM SEVERITY ---

@@ -109,6 +109,10 @@ D.2  Lost updates: UpdateAccount writes every column from a detached entity
 
      FIX: re-load and update within one context, or add a rowversion token or
      targeted ExecuteUpdate.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 35 lines. Seven callers, each to write only its own columns:
+     SentinelCommands.cs:409, AccountCommands.cs:155 and 223,
+     AccountExtensions.cs:31, 52, 113 and 123.
 
 D.3  Character-name uniqueness is TOCTOU with no database constraint
      ShardDatabase.cs:583-595, Models/Shard/ShardDbContext.cs:985
@@ -124,6 +128,13 @@ D.3  Character-name uniqueness is TOCTOU with no database constraint
 
      FIX: add a unique index on character.name for non-deleted rows and handle
      the duplicate-key error.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 20 lines to check the name and insert in one database task.
+     The unique index is larger than it reads: a deleted character keeps its
+     row (IsDeleted, DeleteTime; ShardDatabase.cs:592-593), and MySQL and
+     MariaDB have no index over a subset of rows, so it would take a generated
+     column and a schema update. That is from knowledge of those databases; not
+     tried here.
 
 D.4  scrollsBySpellID is an unsynchronised Dictionary written from parallel
      landblock threads

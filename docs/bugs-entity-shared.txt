@@ -41,6 +41,12 @@ S.3  Enchantment heartbeat mutates under a READ lock
      layer wins.
 
      FIX: EnterWriteLock().
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described, now at
+     lines 272-279), not built: 2 lines. The one caller,
+     EnchantmentManager.HeartBeat (EnchantmentManager.cs:1231), holds no lock
+     when it calls, and the lock is made without recursion
+     (WorldObject_Database.cs:38), so taking the write lock there is not an
+     upgrade of a read lock.
 
 
 SECTION B - MEDIUM SEVERITY

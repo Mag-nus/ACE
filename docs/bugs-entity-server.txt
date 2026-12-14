@@ -86,6 +86,9 @@ E.0d [HIGH] ActionQueue has no exception isolation
      Note E.8 below documents
      a worse variant in DelayManager, where the dequeued actions are lost
      entirely rather than merely skipped.
+     SIZED 2026-12-14 on master 11fb77938 (RunActions still has no try,
+     ActionQueue.cs:37), not built: with bugs-managers.txt M.0a, about 60 lines
+     in all.
 
 E.0e [MEDIUM] Unsynchronised Fellowship dictionary across parallel threads
      Fellowship.cs:41 (and 109, 158, 218, 314, 347, 772)

@@ -76,6 +76,10 @@ C.1  DerethDateTime date decoding loops once per in-game hour since PY 10
      ASIDE: MaxValue is 2^30, exceeded around February 2051, at which point
      Timers.WorldStartLoreTime throws at startup. The comment on line 64 says
      1073741828 while the expression actually yields 1073741824.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 20 lines of division and remainder in SetDateTimeFromTicks
+     (DerethDateTime.cs:486-497), and about 30 lines of test that compare the
+     result with the loop's.
 
 C.2  Thread limits are never applied when the config keys are absent
      ThreadConfiguration.cs:35-43, 49-65
@@ -99,6 +103,8 @@ C.2  Thread limits are never applied when the config keys are absent
      not as a deserialisation side effect.
      ALSO: DatabaseThreadCountMultiplier's `value == 0` branch reads
      WorldThreadCountMultiplier, making the result depend on JSON KEY ORDER.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 10 lines.
 
 
 SECTION B - MEDIUM SEVERITY

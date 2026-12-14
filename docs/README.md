@@ -141,13 +141,7 @@ waits for the database loads of logins it then refuses (M.20).
 
 Severity-ordered, not effort-ordered.
 
-1. **`/restoreretailcharacter` on `combined`** — `bugs-command.txt` X.1. A restored
-   retail staff character keeps its staff abilities (map-click teleport,
-   invincibility, portal and house-barrier bypass, free spell components, cloak).
-   `CharacterTransferCommands.cs` exists only on `combined` and
-   `RetailCharacterImport`, and `RetailCharacterImport` already filters these.
-   Letting any player restore any retail character is by design.
-2. **Exception isolation** in the world tick —
+1. **Exception isolation** in the world tick —
    `bugs-managers.txt` M.0a, `bugs-entity-server.txt` E.0d. An exception in a queued
    action, a database callback or an object's tick ends the process for everyone.
    The UDP receive thread and the client-message handlers are guarded.
@@ -164,6 +158,34 @@ Severity-ordered, not effort-ordered.
    commented out and which has **no `catch`**, so any loot-generation throw escapes
    through `Creature_Death` into the landblock tick. That re-rates several loot
    findings from "empty corpse" to "part of the world stops ticking".
+2. **Characters restored before `/restoreretailcharacter` skipped staff properties**
+   — `bugs-command.txt` X.1. The command (on `combined` and `RetailCharacterImport`)
+   skips them now. A character restored earlier from a retail staff character keeps
+   map-click teleport, invincibility, portal and house-barrier bypass, free spell
+   components and cloak. Not checked on any shard. Letting any player restore any
+   retail character is by design.
+
+**The open high findings, sized** on 2026-12-14 against master 11fb77938 (`combined` for
+X.3): about 360 lines of code for all of them. These are estimates from reading the
+code, none is built or tested, and each finding carries its own figure. The two
+allocation fixes that were estimated the same day and then counted came out at about
+twice the estimate, so read these as low.
+
+| Report | Lines for each finding | Sum |
+|---|---|---|
+| managers, entity-server | M.0a with E.0d ~60, M.3 ~25, M.4 ~10, M.2 ~8, M.1 2, M.5 1 | ~106 |
+| factories | G.6 ~22, G.1 ~20, G.5 ~20, F.1 ~15, G.4 ~8, G.0 ~6, G.3 3, G.7 3, F.0a 2, G.2 2–4 | ~102 |
+| database | D.2 ~35, D.3 ~20 (without the unique index) | ~55 |
+| datloader | A.1–A.6 and A.8 | ~45 |
+| common | C.1 ~20 and ~30 of test, C.2 ~10 | ~30 |
+| adapter | A.5 8–16, A.1 2 | ~14 |
+| command | X.3 ~5; X.1 is a database check, no code | ~5 |
+| worldobjects | W.2 ~4 (the duplicates only) | ~4 |
+| entity-shared | S.3 2 | 2 |
+
+The smallest fixes for the worst outcomes are M.5 (1 line), F.0a (2), G.7 (3) and G.0
+(6). G.0's catch also keeps F.0a, G.1, G.4 and G.5 inside loot generation on the corpse,
+generator and wielded-treasure paths.
 
 **Largest performance finding** (separate from the list above): `perf-entity-shared.txt`
 E.1 — every Biota property read takes a `ReaderWriterLockSlim`, roughly 10-15x the
@@ -580,12 +602,10 @@ lists in `Landblock` — and the same principle applies elsewhere.
 
 ## Suggested next steps
 
-1. **Bring `combined` up to date with `master`.** It is ~552 commits behind and
-   does not carry the fixes that have landed upstream, so several defects resolved
-   on `master` are still live there. This is the cheapest available win.
-2. Cherry-pick the `/restoreretailcharacter` property filter onto `combined`, then the
-   exception isolation — three unguarded entry points (M.0a, E.0d, G.0), re-checked
-   on master 2026-12-09.
+1. Exception isolation — three unguarded entry points (M.0a, E.0d, G.0), re-checked
+   on master 2026-12-14.
+2. Check the characters that `/restoreretailcharacter` restored before it skipped
+   staff properties (`bugs-command.txt` X.1).
 3. Spot-verify any finding before acting on it.
 4. Profile against `ServerPerformanceMonitor` before acting on any perf report.
 5. Consider another physics pass. Both remaining gaps are named in

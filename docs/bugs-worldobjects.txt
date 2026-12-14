@@ -86,6 +86,10 @@ W.2  Duplicate GUIDs in a client-supplied list are counted multiple times
 
      FIX: item_ids.Distinct() (and de-duplicate by guid in GetInventoryItems),
      plus consume atomically or roll back.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 4 lines for the duplicates, in VerifyPurchase
+     (Player_House.cs:754-757) and GetInventoryItems (:317-329). Consuming
+     atomically, or rolling back, is not sized.
 
 
 SECTION B - MEDIUM SEVERITY

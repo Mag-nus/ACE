@@ -44,6 +44,15 @@ M.0a [HIGH] The main tick loop has no exception isolation
      handler queues for later (action chains, WorldManager.ActionQueue,
      database callbacks), DelayManager, PlayerManager.Tick, the landblock
      ticks, and NetworkManager.DoSessionWork (try/finally, no catch).
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 60 lines. A try/catch with a log at about ten places: each
+     action in ActionQueue.RunActions (ActionQueue.cs:37) and in
+     DelayManager.RunActions (DelayManager.cs:51); each landblock in
+     LandblockManager's five loops (TickPhysics and TickMultiThreadedWork have
+     a parallel loop and a single-threaded one each, TickSingleThreadedWork has
+     one); PlayerManager.Tick, NetworkManager.DoSessionWork and
+     HouseManager.Tick in UpdateWorld. How fine to catch is the decision to
+     make first (README.md, Highest-value fixes).
 
 M.0b [MEDIUM] Allegiances dictionary raced between world and console threads
      AllegianceManager.cs:24, 91, raced by AdminCommands.cs:4499-4587
@@ -115,6 +124,8 @@ M.1  PK world conversion sets every OFFLINE player to NPK   [VERIFIED DIRECTLY]
      it is written directly to the property it persists.
 
      FIX: use PlayerKillerStatus.PK / PKLite in the respective enable branches.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: 2 lines, PlayerManager.cs:834 and 868.
 
 M.2  Unguarded IPlayer.Account deref breaks ALL character creation
      PlayerManager.cs:195, 422, 458, 495, 904
@@ -132,6 +143,9 @@ M.2  Unguarded IPlayer.Account deref breaks ALL character creation
 
      FIX: null-check Account at all five sites, or skip account-less players
      during load.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 8 lines for the five sites. Seven lines read Account there:
+     195, 198, 422, 458, 495, 904 and 905.
 
 M.3  Unguarded FindByGuid result in house eviction
      HouseManager.cs:455-462, 502, 514
@@ -157,6 +171,9 @@ M.3  Unguarded FindByGuid result in house eviction
      502-510, 514, 521, 526-554) so the house-level eviction at 472-498 and
      512-519 always runs; when player is null, skip the rent re-queue branch and
      fall through to eviction. This is not a one-line change.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 25 lines. HandleEviction reads `player` at about twelve
+     places over 100 lines.
 
 M.4  SlumlordCallbacks dictionary raced between world and thread-pool threads
      HouseManager.cs:43, 759-767, 772-783
@@ -174,6 +191,12 @@ M.4  SlumlordCallbacks dictionary raced between world and thread-pool threads
 
      FIX: ConcurrentDictionary, or marshal callbacks via
      WorldManager.EnqueueAction.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: about 10 lines: a lock in RegisterCallback and
+     OnInitialInventoryLoadCompleted, with the callbacks taken out under it and
+     run outside it. A ConcurrentDictionary alone does not cover it, because
+     the List<HouseCallback> inside is added to and walked from the same two
+     threads.
 
 M.5  Mutually-recursive emotes bypass the loop guard and kill the process
      WorldObjects/Managers/EmoteManager.cs:1608
@@ -192,6 +215,8 @@ M.5  Mutually-recursive emotes bypass the loop guard and kill the process
 
      FIX: make the `Nested > 75` abort unconditional rather than conditional on
      the self-reference test.
+     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
+     built: 1 line, EmoteManager.cs:1608.
 
 
 SECTION B - MEDIUM SEVERITY

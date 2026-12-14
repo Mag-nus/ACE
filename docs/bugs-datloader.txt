@@ -13,7 +13,6 @@ VERIFICATION STATUS
   VERIFIED DIRECTLY (read line by line):
       A.1 SpellSet unbounded loop
       A.3 Texture.ReadBytes unvalidated length
-      A.7 DatReader silent zero-fill
       A.8 DatManager swallows missing dat
       B.1 DatDirectory unbounded recursion
       C.2 BlockSize unvalidated
@@ -166,32 +165,6 @@ A.6  Unbounded mutual recursion in BSP tree parsing - kills the process
      reaches ~50,000 frames and throws StackOverflowException. In .NET this is
      UNCATCHABLE and terminates the process immediately - no logging, no
      graceful failure.
-
-A.7  DatReader silently returns zero-filled buffers on a corrupt chain
-     DatReader.cs:29, 40, 45, 47, 64   [VERIFIED DIRECTLY]
-
-     Three compounding problems in one 40-line method:
-       - Every Stream.Read return value is discarded. Read is not contractually
-         obliged to fill the buffer, and at EOF returns 0, leaving the buffer
-         as allocated zeros.
-       - nextAddress is a raw uint from the file passed to
-         stream.Seek(nextAddress, SeekOrigin.Begin). FileStream.Seek only
-         rejects negative results, so any value up to 4 GB seeks happily past
-         EOF.
-       - No validation of offset or nextAddress against stream.Length or
-         Header.FileSize.
-
-     FAILURE: portal.dat is ~600 MB. Flip one bit in a sector header so
-     nextAddress becomes ~2.16 GB. The Seek succeeds; GetNextAddress reads 4
-     bytes, gets 0 back, and returns 0 because nextAddressBytes stays zeroed;
-     the next pass takes the terminal branch, Read returns 0, the return value
-     is discarded, size is set to 0 and the loop exits. ReadDat returns a
-     correctly-SIZED buffer whose tail is ALL ZEROS, with no error raised at
-     any level. ReadFromDat then unpacks that garbage into a plausible-looking
-     object and caches it permanently.
-
-     This is the worst failure mode in the component: silent data corruption
-     rather than a crash.
 
 A.8  Missing required dat is swallowed; startup continues with null statics
      DatManager.cs:60-64 (also 43-47, 86-90)   [VERIFIED DIRECTLY]
@@ -453,22 +426,26 @@ SECTION H - SUGGESTED REMEDIATION ORDER
 ================================================================================
   1. E - add Remaining() and guard the plain Unpack overloads in
          UnpackableExtensions.cs. One change, hardens ~40 parsers.
-  2. A.7 - validate offsets/nextAddress against stream length in DatReader and
-         assert Read returned the requested count. This is the only finding
-         that causes SILENT DATA CORRUPTION rather than a visible failure, so
-         it is arguably the most important single fix despite ranking below
-         A.1 on raw severity.
-  3. A.8 - rethrow on a missing required dat so failure is immediate and
+  2. A.8 - rethrow on a missing required dat so failure is immediate and
          clearly attributed, instead of a NullReferenceException at first
          character creation. Add a try/catch to the highres branch.
-  4. A.1, A.2 - the two loops that consume no stream. Small, local fixes.
-  5. A.6, B.1, B.3 - add depth caps to the three recursive parsers. These are
+  3. A.1, A.2 - the two loops that consume no stream. Small, local fixes.
+  4. A.6, B.1, B.3 - add depth caps to the three recursive parsers. These are
          the findings that hard-kill the process via uncatchable
          StackOverflowException, so a cap is worth more than its size suggests.
-  6. A.3, A.4, A.5 - validate lengths before ReadBytes.
-  7. C.2 - reject blockSize <= 4 at header parse.
-  8. C.3 - make streamMutex an instance field (performance, not correctness).
-  9. Remaining C and D items as cleanup.
+  5. A.3, A.4, A.5 - validate lengths before ReadBytes.
+  6. C.2 - reject blockSize <= 4 at header parse.
+  7. C.3 - make streamMutex an instance field (performance, not correctness).
+  8. Remaining C and D items as cleanup.
+
+SIZED 2026-12-14 on master 11fb77938 (the code of A.1 to A.6 and A.8 is as
+described), not built. Items 2 to 5, the high findings, are about 45 lines:
+  A.8             about 10   rethrow, and a try/catch for the highres dat
+  A.1, A.2        about 10   a bound on each of the two loops
+  A.6             about 12   a depth argument through BSPNode.ReadNode, which
+                             is called from seven places
+  A.3, A.4, A.5   about 13   a length check before each ReadBytes
+B.1 to B.3 and items 1, 6, 7 and 8 are not sized.
 
 A useful structural follow-up: no fuzzing or malformed-input tests exist for
 this component. Given ~170 hand-written binary parsers over operator-supplied

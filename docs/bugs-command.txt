@@ -15,18 +15,18 @@ BRANCH SCOPE  (added 2026-07-27)
   `Claude1`, where the /restoreretailcharacter command does not exist at all.
 
   Every finding below that cites CharacterTransferCommands.cs applies to those
-  two branches ONLY, and X.1 applies to `combined` only. Line numbers are given
-  for `combined`; on `RetailCharacterImport` add 35.
+  two branches ONLY. The file is the same on both (2026-12-14: `combined`
+  fb7ed076d, `RetailCharacterImport` df199af48).
 
   If you are on `master` and the file is missing, THAT IS NOT A FIX; the code
   was simply never merged there. Conversely, do not assume `master` is safe
   because the file is absent - these defects arrive with the branch.
 
-  Re-verified 2026-11-23 on `combined` (4c7dfe6be) and `RetailCharacterImport`
-  (2de3a2f9c): the command is still AccessLevel.Player on both.
+  Re-verified 2026-12-14 on `combined` (fb7ed076d): the command is still
+  AccessLevel.Player.
 
 VERIFICATION
-  VERIFIED DIRECTLY : X.1 - each copied property and its effect read in source
+  VERIFIED DIRECTLY : X.1's list of properties and their effects, X.3
   TRACED BUT NOT RE-VERIFIED : all others. Spot-check before fixing.
 
 FINDINGS FROM THE INITIAL SWEEP (folded in)
@@ -50,23 +50,19 @@ FINDINGS FROM THE INITIAL SWEEP (folded in)
         (3648-3732) get this right, confirming these are copy-paste slips
         rather than intent.
 
-Read Section A first: on `combined`, a restored retail character keeps retail
-staff abilities (X.1).
 ================================================================================
 
 
 SECTION A - HIGH: /restoreretailcharacter
 ================================================================================
 
-X.1  A restored retail staff character keeps staff abilities  [`combined` only]
-     Command/Handlers/CharacterTransferCommands.cs:136-151 (ints), 154-168 (bools)
-     [VERIFIED DIRECTLY]
+X.1  Characters restored before the filter keep what was copied
+     [`combined` builds before 2de3a2f9c; NOT CHECKED on any shard]
 
-     The command is registered at AccessLevel.Player and copies every property
-     of an arbitrary retail biota onto the new character. The bool loop skips
-     Attackable and the four permission bools (IsAdmin, IsArch, IsSentinel,
-     IsAdvocate), so command authorisation is not reachable. Everything else a
-     retail GM, sentinel or advocate carries is copied:
+     The command skips the properties that give staff abilities
+     (CharacterTransferCommands.cs:32-60, privilegeBools and privilegeInts). A
+     character that an older build restored from a retail GM, sentinel or
+     advocate still has them in its biota:
 
        IsPsr                      advocate teleport by map click
        Invincible                 cannot be damaged
@@ -74,25 +70,18 @@ X.1  A restored retail staff character keeps staff abilities  [`combined` only]
        IgnoreHouseBarriers        walks through house barriers
        SafeSpellComponents        casting consumes no components
        HiddenAdmin, AdvocateState staff display state
-       IsEnvoy                    accepted by CommandManager.cs:298-311 for
-                                  Envoy, Sentinel and Advocate commands. ACE's
-                                  own id (9005), so not expected in retail data.
-       AdvocateQuest, AdvocateLevel
-                                  inputs to the Advocate self-elevation at
-                                  Player.cs:178-181; harmless without IsAdvocate
        CloakStatus, PhysicsState  PhysicsState carries the Cloaked bit
        ChannelsActive/Allowed     staff chat channels
 
      Nothing clears these at login: WorldManager strips them only from
-     characters with an Admin or Sentinel WeenieType, and the restored character
+     characters with an Admin or Sentinel WeenieType, and a restored character
      is built from the "human" weenie.
 
-     FIX: skip these properties too. `RetailCharacterImport` does this with two
-     sets, privilegeBools and privilegeInts, matching the list WorldManager
-     strips plus the permission and advocate properties. Cherry-pick 2de3a2f9c.
+     CHECK: on a shard that ran the command before the filter, look for player
+     biotas that have these properties set.
 
 X.3  Same command briefly mutates the SHARED CACHED weenie
-     CharacterTransferCommands.cs:73-84
+     CharacterTransferCommands.cs:113-120
 
          var tempCreateList = human.PropertiesCreateList;
          human.PropertiesCreateList = null;
@@ -107,6 +96,8 @@ X.3  Same command briefly mutates the SHARED CACHED weenie
 
      FIX: clone the weenie before mutating, or skip the create-list at the
      character-creation call site.
+     SIZED 2026-12-14 on `combined` fb7ed076d (the code is as described), not
+     built: about 5 lines, a try/finally or a clone of the weenie.
 
 
 SECTION B - ACCESS LEVELS TOO LOW FOR EFFECT
@@ -259,8 +250,9 @@ pass does not repeat the work.
 
   /restoreretailcharacter letting any player restore ANY retail character, with
   no ownership check or enable setting, is BY DESIGN (confirmed by the
-  maintainer 2026-11-23). Do not report it. Copying staff properties onto the
-  restored character is a separate matter - see X.1.
+  maintainer 2026-11-23). Do not report it. Staff properties are a separate
+  matter: the command skips them, and X.1 has the characters restored before
+  it did.
 
   @teleloc (AdminCommands.cs:934-950 - the `i > 2 && Length < 8` break
   correctly covers parameters[7]); @qst bestow/erase/stamp and the fellow
@@ -277,9 +269,9 @@ pass does not repeat the work.
 
 SECTION G - SUGGESTED PRIORITY
 ================================================================================
-  1. X.1  On `combined`, cherry-pick the property filter, then check existing
-          restored characters for IsPsr, Invincible and the other staff
-          properties, since nothing clears them.
+  1. X.1  Check the characters restored before the filter for IsPsr,
+          Invincible and the other staff properties, since nothing clears
+          them.
   2. X.3  The same command's shared-weenie mutation.
   3. X.4  Access levels that do not match command power.
   4. X.9  Callback-thread mutation of world state.
