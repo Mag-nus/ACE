@@ -7200,6 +7200,55 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      - Not in the trace, though the reports had them as costs: the
        box corners and the one-sphere lists, 0.03 MB/s each
        (perf-physics.txt M.7).
+     THE WHOLE TRACE (D.22 2 has the list for 500 clients). By the
+     area of the first ACE frame, MB/s: WorldObjects 48.4, Physics
+     35.9, ACE.Database 19.1, Network 17.3, ACE.Server.Entity 4.4,
+     ACE.Entity 4.1, Managers 3.7, Factories 1.6. Inclusive:
+     Monster_Tick 55.8 (Creature.Movement 24.6, of it update_object
+     21.9; Attack 9.5; FindNextTarget 9.2), saves 19.0, the
+     single-threaded work 13.0, sending 12.4, new world objects
+     6.9, corpses 6.9, generators' spawns 6.3.
+     WHAT CAN BE IMPROVED, largest first, with its state on the
+     13th. The groups are sums of first frames (emote lookups: of
+     types) and do not overlap but for the emote lookups:
+       saves                           19.0  DoSaveBiota 12.2, the
+                                             read at cache time 0
+                                             4.1 (the setting),
+                                             SaveBiota 2.1.
+                                             spell-rows: deferred
+       the send path                   12.3  #4603, open
+       physics, five small changes      9.1  perf-physics.txt S.6
+       ObjectMaint's lists              8.6  no small fix (S.6)
+       enchantment lookups              6.6  GroupBy chains in
+                                             EnchantmentManager;
+                                             not built
+       inventory and equipment scans    4.5  perf-worldobjects.txt
+                                             O.1, O.7; not built
+       messages' streams and writers    4.4  #4604, open
+       LandblockManager, every tick     4.1  a sort, a partitioner
+                                             and a boxed enumerator
+                                             for each group; not
+                                             built
+       target tracking, the rest        3.6  perf-physics.txt S.7
+       SelectTargetingTactic            3.4  built (q28-small, run
+                                             157), no PR
+       the motion structures            3.1  perf-network.txt NM.11
+       emote lookups                    3.1  closures and iterators;
+                                             not built
+       ShadowObj                        2.9  perf-physics.txt P.4
+       melee attack                     2.7  DamageEvent 1.2 and
+                                             closures
+                                             (perf-entity-server.txt
+                                             E.4)
+       ConvertToBiota, each new object  2.6  shared property tables
+                                             (D.20 b): a large change
+       the target search's own lists    2.3  BuildTargetDistance,
+                                             GetAttackTargets
+       GameMessage[] of the callers     1.2  perf-network.txt NT.5
+       the heartbeat list's node        0.8  built (q28-small)
+     The code of the enchantment, emote, inventory and melee groups
+     was not read again for this list: the trace's types and the
+     reports' findings say what they are.
      QUEUE33H STOPPED, 13 December 13:45:24, on the user's word
      ("stop the queue"), during run 170 (q33-r1-1, q33r: begun
      13:09:40, /loadtest on at 13:18:54, window from 13:39:59). The

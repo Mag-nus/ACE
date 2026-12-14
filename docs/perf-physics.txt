@@ -2518,7 +2518,7 @@ S.6  [reference] Where physics allocates with 1,000 clients: 35.9 MB/s,
        PC.6  the CollisionRecord of each contact                6   0.89
        S.8   the list of ended collisions                       4   0.86
      Small, but they reach past the method: S.7's kept position and list
-     (about 18 lines, about 1.7) and a kept ShadowObj (P.4, about 20
+     (about 18 lines, 0.8 to 1.7) and a kept ShadowObj (P.4, about 20
      lines, 2.90).
      NO SMALL FIX:
        - ObjectMaint's lists. The lists and sets it works with are kept
@@ -2556,12 +2556,21 @@ S.7  [MEDIUM allocation] A target update is copied three times on its
      A delivered update is 3 TargetInfo and 6 Positions before the
      MoveToManager's two. Four of those lines carry a "// ref?" comment:
      the port asking whether the client passed a reference there.
+     A WATCHER ALSO GETS AN UPDATE THE MOMENT IT IS ADDED. SetTarget
+     clears the old target first (ClearTarget -> remove_voyeur), so
+     AddVoyeur finds no entry and sends (lines 23-41, 132-151). Every
+     MoveToObject, TurnToObject and StickTo sets its target
+     (MoveToManager.cs:134, 254; StickyManager.cs:82), so a monster that
+     starts a move towards its target pays for a whole update.
      UNDER LOAD (run 169, S.6): SendVoyeurUpdate 3.21 MB/s (Position
      1.98, TargetInfo 1.23) and CheckAndUpdateVoyeur 1.50 (0.93, 0.57),
      the watcher's copies counted with them; HandleTargetting 0.77 (the
      list and its array); MoveToManager.HandleUpdateTarget 0.59. That
      build is from before #4599, which took an early return out of
-     HandleTargetting, so master checks no less often.
+     HandleTargetting, so master checks no less often. Inclusive,
+     HandleTargetting is 2.5 MB/s and SendVoyeurUpdate 4.6: about half
+     of the updates do not come from the walk but from a watcher being
+     added.
      WHAT COULD GO. Not built:
        a. The second copy in ReceiveUpdate (126): pass TargetInfo. 1
           line. Checked: no consumer writes to the update or keeps the
@@ -2582,10 +2591,12 @@ S.7  [MEDIUM allocation] A target update is copied three times on its
           remove_voyeur on the table being walked (ReceiveUpdate's
           ClearTarget; MoveToManager.cs:716 and StickyManager's
           ClearTarget through clear_target).
-     By the trace's bytes, with about 88 B a TargetInfo and 48 B a
-     Position (about 2.9 checks for each update sent), a to c are about
-     1.9 MB/s of the 4.7, and d about 1.7 with HandleTargetting's 0.77.
-     That is arithmetic on one trace. Mods not checked.
+     By the trace's bytes (about 88 B a TargetInfo, 48 B a Position, and
+     about three Positions for each TargetInfo), a to c are about 1.9
+     MB/s of the 4.7 if every update is accepted by its watcher. d is
+     HandleTargetting's 0.77 and a part of CheckAndUpdateVoyeur's 0.93 of
+     Positions that the trace does not separate. That is arithmetic on
+     one trace. Mods not checked.
      Also here: Distance where a squared distance would do (line 80).
      Confidence: the allocations VERIFIED by reading; the shares
      CALCULATED.
