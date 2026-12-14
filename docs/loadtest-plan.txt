@@ -7020,10 +7020,16 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      has one physics warning 6,266 times for one corpse
      (UpdateObjectInternal). The whole allocation and the CPU do
      not show the change at this size.
-     A FIRST FRAME MOVED AGAIN (C.22): the params GameMessage[]
-     arrays are under NetworkSession.EnqueueSend on abm4 (0.15%)
-     and under the callers on q34w, in code the change does not
-     touch. By type they are 0.88 and 0.69%.
+     NOT A FRAME THAT MOVED (corrected the same evening): the
+     GameMessage[] under NetworkSession.EnqueueSend on abm4 (0.15
+     and 0.13% of the bytes) were first read here as the callers'
+     params arrays, moved to the callers on q34w. They are the
+     queue of a new bundle growing (NetworkBundle.Enqueue), which
+     q34w's kept bundles do not do: it has none there. The callers'
+     params arrays are in the callers' frames on both, 0.72 and
+     0.79% on abm4 and 0.65 and 0.61% on q34w. An array is counted
+     where it is made, and a params array is made by the caller
+     (perf-network.txt NT.5).
      SMALL RUNS OF THE 13TH, evening (16:56-17:24; the afternoon's
      recipe; /home/user/ace-msg, results/gm2-*.txt). For the
      messages built before their constructor, perf-network.txt
@@ -7176,6 +7182,24 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      the end, 169 after 388-407 throughout. Why 168's budget fell
      is not known. The second pair (173, 174) was not run.
      DISK: deleted 169's two .etlx files; 16 GB free.
+     RUN 169'S TRACE BY SITE, read on the 13th in the evening for
+     physics and networking (the 30 s trace above, 134.8 MB/s, each
+     allocation counted for its first ACE frame). The build is
+     master before #4599, #4600 and #4601, plus #4602.
+     - Physics frames 35.9 MB/s, 26.6%: ObjectMaint 8.55,
+       PhysicsObj 7.89, MoveToManager 5.90, TargetManager 5.47,
+       ObjCell 2.84 (perf-physics.txt S.6). Five small changes,
+       about 30 lines together, sit on about 9 MB/s of it. Target
+       tracking and the collision reports had no finding (S.7,
+       S.8).
+     - Networking: the send path 12.3 MB/s, the messages' streams
+       and writers 4.4, the motion structures 3.1, GameMessage[]
+       2.0, the broadcast's List<Player> 1.6 (perf-network.txt,
+       UNDER LOAD). At their 100-client ratios #4603 and #4604
+       would take about 12 MB/s together. Calculated, not run.
+     - Not in the trace, though the reports had them as costs: the
+       box corners and the one-sphere lists, 0.03 MB/s each
+       (perf-physics.txt M.7).
      QUEUE33H STOPPED, 13 December 13:45:24, on the user's word
      ("stop the queue"), during run 170 (q33-r1-1, q33r: begun
      13:09:40, /loadtest on at 13:18:54, window from 13:39:59). The

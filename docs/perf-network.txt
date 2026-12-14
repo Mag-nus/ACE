@@ -56,6 +56,24 @@ PositionPack (#4602; one pair of runs, NM.3).
   - 1,000 clients, 27% of the dungeons (C.26, runs 168 and 169): sending
     is 7.6-8.1% of the allocated bytes, and a monster's position update
     3.7% with #4602 (NM.3).
+  - Run 169's trace by what is left, read on 2026-12-13 (134.8 MB/s in
+    all; an allocation counts for its first ACE frame; the build is
+    master before #4599-#4601, plus #4602), MB/s:
+      the send path                               12.3   NT.3
+      MemoryStream and BinaryWriter of messages    4.4   NM.3
+      the motion structures                        3.1   NM.11
+      GameMessage[]                                2.0   NT.5, H.5
+      List<Player> of a broadcast, and its array   1.6   P.9
+      the message objects                          1.6
+      small byte[] in the motion writers           0.9   NM.11, NM.7
+      the listener (before #4600)                  0.8   NT.2
+      DoSessionWork                                0.6   H.2
+    The send path is what NetworkSession's Update, SendBundle,
+    FlushPackets and SendPacketRaw and the fragment, packet, bundle and
+    header classes allocate. At their 100-client ratios the two open PRs
+    would take about 8 of its 12.3 (#4603: 67-69%) and about 4 of the
+    4.4 (#4604: 92%). That is a calculation: neither has run at this
+    size. Physics from the same trace: perf-physics.txt S.6.
 
 CALL-FREQUENCY MODEL
   NetworkManager.DoSessionWork   ~1000Hz (WorldManager outer loop)
@@ -297,6 +315,14 @@ P.9  EnqueueBroadcast allocates a List of the known players per broadcast
      single-message non-params overload. Not checked: that every caller
      is done with the list before the next call on its thread. Do not
      hand out a typed Player[] snapshot (perf-physics.txt F.2 says why).
+     UNDER LOAD (run 169, UNDER LOAD at the top): 1.64 MB/s with 1,000
+     clients, List<Player> 1.17 and its array 0.47.
+     Three EnqueueBroadcast overloads return the list to their callers
+     (WorldObject_Networking.cs:1415, 1420, 1447). The methods that only
+     walk it are EnqueueBroadcast(msg, range, ...) (1378),
+     EnqueueActionBroadcast (1044), PlayersInRange (1351) and
+     NotifyPlayers (1471): a kept list for those is about 25 lines. Not
+     built.
      (The same finding: perf-entity-server.txt E.3, perf-physics.txt F.2.)
 
 P.10 O(n*m) fragment removal and LINQ in SendBundle
@@ -681,6 +707,23 @@ NT.5 [MEDIUM, trivial] EnqueueSend(params GameMessage[]) allocates a
      every overload through one private method and document it as the patch
      point. Found independently by both passes (also NM.5).
      Confidence: VERIFIED.
+     UNDER LOAD (run 169, UNDER LOAD at the top): GameMessage[] is 2.01
+     MB/s with 1,000 clients. 1.24 of it is made by the callers
+     (Creature.Movement 0.69): the params arrays. The 0.77 under
+     EnqueueSend itself is the queue of a new bundle growing (H.5),
+     which #4603 takes: in the 100-client traces of 13 December master
+     has 0.12-0.15% of its bytes there and the #4603 build none, with
+     the callers' arrays the same in both (0.72-0.79% and 0.61-0.65%).
+     THE SPAN FORM BINDS AS WANTED. Checked 2026-12-13 with a 30-line
+     program on the .NET 10 SDK: with `M(params T[])` and `M(params
+     ReadOnlySpan<T>)` side by side, a call that lists one, two or three
+     arguments binds to the span overload and allocates 0 B over
+     6,000,000 calls, and a call that passes an array binds to the
+     array overload. The same holds beside a `(bool sendSelf = true,
+     params ...)` pair as EnqueueBroadcast has. So a span overload on
+     EnqueueSend and on the three EnqueueBroadcast methods, about 30
+     lines, covers every call that lists its messages; a single-message
+     overload covers only the calls with one. Not built in ACE.
 
 NT.7 [MEDIUM when the cache is large] Acknowledge by walking the sequence
      range, not by scanning the dictionary
@@ -1005,6 +1048,9 @@ NM.7 [LOW] Pad and Align allocate even when the pad is 0
      boundary 24 B. Every WriteString16L (100 sites) and Align (13 sites)
      allocates; UpdateMotion does 2 Aligns, CreateObject 2-3. NM.6's static
      zero array fixes it. Confidence: VERIFIED.
+     UNDER LOAD (run 169): 0.05 MB/s under Align itself. The motion
+     update's two are inside its writers' byte[] (NM.11). Writing
+     nothing for a pad of 0 is about 4 lines (Extensions.cs:51-58).
 
 NM.8 [LOW-MEDIUM] Creature.OnHealthUpdate recomputes Health.MaxValue per
      selecting player
@@ -1073,6 +1119,16 @@ NM.11 [LOW] UpdateMotion: 592 B per message, plus 176 B for the caller's Motion
      is a public field that callers mutate. Confidence: VERIFIED.
      #4604 (open, NM.3) builds this message without a stream and a writer
      of its own: 592 -> 440 B. What this entry lists is in the 440.
+     UNDER LOAD (run 169, UNDER LOAD at the top), with 1,000 clients:
+     the object graph is 3.1 MB/s (InterpretedMotionState 0.88,
+     MovementData 0.82, Motion 0.59, MoveToParameters 0.36,
+     MovementInvalid 0.19). byte[] made in MovementDataExtensions.Write
+     is 0.71 (two sequences and a pad) and in
+     InterpretedMotionStateExtensions.Write 0.15 (a pad).
+     THE SCALAR FIX IS FOUR LINES since #4602 added the value methods
+     (NM.4): Motion/MovementData.cs:194, 197 and 199 and the message's
+     ObjectInstance line. The three sequences are UShortSequences
+     (SequenceManager.cs:178-187). Not built.
 
 NM.12 [LOW] Inbound message handling: only ReadString16L is worth touching
      - ClientMessage(byte[]) costs 160 B (itself, a MemoryStream and a
@@ -1258,6 +1314,23 @@ POOLING GameMessage BUFFERS (ArrayPool / RecyclableMemoryStream) IS UNSAFE as
       - PositionPack: nothing in ACE builds one since #4602. Origin is
         still built by MoveToObject and MoveToPosition (Motion/): better
         eliminated there (as NM.3 did) than converted.
+  - NEWER .NET AND C# FEATURES, counted in Network/ (426 files) on
+    2026-12-13. perf-physics.txt S.9 has the same for Physics/.
+      - `params ReadOnlySpan<GameMessage>`: worth it, NT.5.
+      - System.Threading.Lock (.NET 9) for the session's bundle locks
+        (NetworkSession.cs:41) and SequenceManager's sequenceList: CPU
+        only, not measured. NT.1 takes the locks out of the idle tick,
+        and #4603 touches the bundle locks.
+      - Hash32 with Vector128: NT.10, measured. It fits after #4603.
+      - Sealing the message classes (236 public classes, 1 sealed): not
+        measured, and mods derive from them.
+      - [LoggerMessage]: Network/ guards its debug logs with IsEnabled
+        in 50 places already. NT.12 has the rest.
+      - Spans, BinaryPrimitives and stackalloc: in the receive path
+        since #4591 and #4600, and in the send path with #4603 (open).
+      - File-scoped namespaces (none of the 426 files), nullable
+        annotations, collection expressions, primary constructors:
+        readability only.
 
 
 --- G.E SUGGESTED PRIORITY FOR SECTION G ---------------------------------------
@@ -1266,7 +1339,8 @@ By expected impact per unit of risk:
   1. NM.2  GameEvent capacity +16. One line, or 46 constants; output
            unchanged; combat-hot.
   2. NT.5  Single-message / params-span EnqueueSend overload. Zero call-site
-           edits; mind the Harmony patch point.
+           edits; mind the Harmony patch point. [The span form binds as
+           wanted, and the arrays are 1.24 MB/s with 1,000 clients: NT.5.]
   3. NM.1  Hoist the fellowship vitals snapshot (a readonly record struct plus
            an additive constructor).
   4. NM.6 + NM.7  Extensions.cs: cached Encoding, span encode, static zero
@@ -1276,7 +1350,8 @@ By expected impact per unit of risk:
   6. NT.1  Dirty mask and a single clock read in the session tick. One class,
            about 60 lines; the largest world-thread CPU win in this section.
   7. NM.4  #4602's value methods in UpdateMotion and CreateObject. (NM.4's
-           sequence slots gained nothing under load.)
+           sequence slots gained nothing under load.) [UpdateMotion: four
+           lines, NM.11.]
   8. NT.2  SocketAddress validation, for the IPEndPoint of each datagram.
   9. NT.3 (+ the NT.7 ring and bundle reuse)  Serialise-once outbound. The
            largest allocation and retention win, and the biggest change; do it

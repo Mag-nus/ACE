@@ -466,9 +466,9 @@ P.6  Idle faction mobs run a full visible-target scan at 5Hz
      Monster_Tick.cs:41-44 -> Monster_Awareness.cs:509-536 ->
      ObjectMaint.cs:896-907
      FactionMob_CheckMonsters runs for every IDLE faction mob every tick, and
-     GetVisibleTargetsValuesOfTypeCreature() materialises a new List<Creature>
-     via Select().OfType().ToList() under a read lock on EVERY call, then does
-     property reads and a physics distance per candidate.
+     GetVisibleTargetsValuesOfTypeCreature() fills a new List<Creature> on
+     EVERY call (from a snapshot array, without the lock and the LINQ, since
+     #4573), then does property reads and a physics distance per candidate.
      Work proportional to total faction-mob CONTENT, not to activity.
      FIX: early-out on a cheap GetVisibleTargetsCount() == 0; throttle the scan
      to ~1s; add a non-allocating enumeration API on ObjMaint.
@@ -480,6 +480,10 @@ P.6  Idle faction mobs run a full visible-target scan at 5Hz
      not the idle faction-mob path above; FindNextTarget is 4.6% and 8.7%.
      The scan grows with how many creatures each one can see, so it grows
      faster than the creature count.
+     With 1,000 clients (run 169, perf-physics.txt S.6) the method
+     allocates 2.56 MB/s: Creature[] 1.56 and List<Creature> 0.12 for the
+     list of each call, PhysicsObj[] 0.88 for the snapshot that is made
+     again after each change of the targets.
 
 P.7  Repeated recomputation inside a single monster tick
      Monster_Navigation.cs:203-224, 239-253, 385-404, 406-419;

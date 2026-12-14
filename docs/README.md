@@ -306,6 +306,11 @@ ordering.
 - **`perf-physics.txt` R.4** — what is left of the physics per-update churn, measured on
   master: 128 B per update on flat ground, a `Sphere` copy in `LandCell.FindEnvCollisions`
   (F.11) and a `ShadowObj` (P.4) for each transition.
+- **`perf-physics.txt` S.6** — where physics allocates with 1,000 clients (run 169):
+  35.9 MB/s, 27% of the server's bytes, site by site. Five small changes, about 30 lines
+  together, sit on about 9 MB/s of it. S.7 and S.8 are the two sites that had no finding
+  (target tracking, collision reports), and S.9 judges the newer .NET features against
+  that load. The same trace for networking is in `perf-network.txt` under UNDER LOAD.
 
 ### One multiplier that applies to all of it
 

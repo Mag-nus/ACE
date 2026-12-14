@@ -44,6 +44,12 @@ SOURCE OF THIS DOCUMENT
   the Gen0 churn that is left from the PROMOTED allocations (M.1, M.9)
   that are worth fixing individually.
 
+  ALLOCATION UNDER LOAD - S.6 has where physics allocates with 1,000
+  clients (run 169: 35.9 MB/s, 27% of the server's bytes), site by site.
+  Five small changes, about 30 lines together, sit on about 9 MB/s of it.
+  S.7 and S.8 are the sites that had no finding, and S.9 judges the newer
+  .NET features against that load.
+
 Sections B-O are UNPROFILED: a static read of the code weighted by call
 frequency, not measured hot spots. Section Q (2026-11-25) is MEASURED, and its
 Q.C corrects several earlier findings. Section R reviews Section Q, corrects
@@ -116,7 +122,10 @@ P.4  Shadow-object teardown and rebuild every frame
      the noise (-0.5% and +0.1%; -0.7% and -0.8%). Run 90 logged one
      cross-thread warning for five projectiles, cause not known. No PR.
      With 500 clients ShadowObj is 2.28% of the allocated bytes (run
-     152, D.22 2f).
+     152, D.22 2f). With 1,000 it is 2.90 MB/s, 2.15% (run 169, S.6).
+     NOT BUILT: an object that keeps its ShadowObjs and fills them again
+     in add_shadows_to_cell, about 20 lines. Not checked: who can still
+     hold a ShadowObj that was taken out of a cell's list.
 
 P.5  Throwaway ObjectInfo on the hottest path
      PhysicsObj.cs:2603-2639
@@ -180,8 +189,20 @@ P.9  Per-frame allocations in the movement iterator
      MovementParameters field per manager. Also PendingActions.First()
      (line 773) should be PendingActions[0].
      MEASURED with 500 clients (run 152, loadtest-plan.txt D.22 2g):
-     HandleMoveToPosition is 2.05% of the allocated bytes. Not checked:
-     whether a callee keeps the MovementParameters.
+     HandleMoveToPosition is 2.05% of the allocated bytes. With 1,000
+     clients (run 169, S.6) it is 2.66 MB/s, all of it
+     MovementParameters: the Position copy is not in that trace (S.9).
+     CHECKED 2026-12-13: no callee in ACE keeps the MovementParameters.
+     _DoMotion and _StopMotion hand it to MotionInterp
+     (DoInterpretedMotion, StopInterpretedMotion), which reads its
+     fields, copies values into InterpretedState (ApplyMotion) and
+     passes it on in a MovementStruct that lives for the call
+     (PartArray.cs:134, 588; MotionTableManager.PerformMovement reads
+     Params.Speed). adjust_motion writes the object's Speed, so one
+     object must serve the whole call, as it does now. Mods not checked.
+     SMALLER FIX: the object is used only when a turn starts or stops
+     (lines 438 and 479, and stop_aux_command with an AuxCommand set).
+     Making it at its first use in the call is about 8 lines. Not built.
 
 P.10 Double dictionary lookups and LINQ in cell-list building
      Common/CellArray.cs:32-58; ObjCell.cs:390, 453
@@ -194,6 +215,14 @@ P.10 Double dictionary lookups and LINQ in cell-list building
      does the same test (F.8). ObjCell.cs:453 allocates
      `new List<Sphere>{ sphere }` per call; Transition.InitSphere:657 does the
      same for every sphere-less object.
+     UNDER LOAD (run 169, S.6): the ToList at ObjCell.cs:390 is 2.80 MB/s
+     with 1,000 clients (List<ObjCell> 1.33, ObjCell[] 1.47): about
+     41,000 copies a second of lists of one or two cells. The copy is
+     there because the loop takes cells out of the array it walks
+     (remove_cell). The loop's test reads only the visible cell's
+     VisibleCells, so the cells to take out can go into a list that is
+     made at the first one and be removed after the loop: about 8
+     lines. Not built.
 
      NOTE: the CellArray fixes here should be folded into the rewrite described
      in bugs-physics.txt Section H rather than done separately.
@@ -232,6 +261,8 @@ SECTION E - SUGGESTED PRIORITY
   2. P.7  Lighter locking in FindObjCollisions.
   3. P.8  Incremental visible-set maintenance.
   4. P.10 as cleanup, folded into the CellArray rewrite.
+Under the client load, by bytes, P.9 and P.10 are two of the five small
+changes of S.6.
 
 P.4 is not on the list: it was built and load-tested, and it does not
 shorten the tick (see P.4).
@@ -496,8 +527,9 @@ F.13 InterpolationManager: O(n^2) walk, out-of-range start, and a discarded
      Both a bug (already filed as bugs-physics.txt G.6) and pure waste.
      RELATED: TargetManager.HandleTargetting allocates
      VoyeurTable.Values.ToList() plus a new Position per voyeur
-     (TargetManager.cs:75, 95) and uses Distance (sqrt) where a squared
-     compare works (line 86).
+     (TargetManager.cs:69, 89) and uses Distance (sqrt) where a squared
+     compare works (line 80). S.7 has what target tracking allocates
+     under load.
      Sequence.remove_cyclic_anims uses AnimList.Remove(node.Value) - an O(n)
      value search instead of Remove(node) (Sequence.cs:317).
      [Pass 6: InterpolationManager is never instantiated - zero runtime
@@ -751,6 +783,11 @@ M.7  stackalloc / Span - only where the size is STATICALLY BOUNDED
        Common/ObjCell.cs:417-432 - numCylSphere is explicitly clamped to 10 at
          :419, so it is bounded; but the elements are Sphere CLASS instances,
          so a span only helps after M.5.
+     UNDER LOAD these do not show. With 1,000 clients (run 169, S.6)
+     Vector3[] and List<Vector3> together are 0.03 MB/s in the whole
+     trace, and Sphere 0.03 under physics frames, of 134.8. Q.C measured
+     the box corners at 224 B a call, so either the load makes few such
+     calls or .NET 10 keeps the list off the heap. Not checked which.
 
      *** MUST NOT STACKALLOC ***: CellArray.Cells, CollisionInfo.CollideObject,
      Landblock.ServerObjects, Polygon.Vertices - all unbounded by object or
@@ -771,6 +808,10 @@ M.9  LinkedList node churn on LONG-LIVED motion state
      RISK: MotionTable.cs:334 holds a LinkedListNode<Motion> prevMod across
      iterations, so ordering semantics matter - do not blindly swap the
      container.
+     UNDER LOAD (run 169, S.6): the nodes are 1.90 MB/s with 1,000
+     clients (LinkedListNode<MotionNode> 0.69, <AnimNode> 0.67,
+     <AnimSequenceNode> 0.50, <Motion> 0.04) and the objects in them 1.36
+     (MotionNode 0.53, AnimSequenceNode 0.49, AnimNode 0.34).
 
 M.10 Boxing - mostly a false alarm, with two real spots
      HasFlag appears 127 times in PhysicsObj.cs alone. On net10.0 the JIT
@@ -821,6 +862,7 @@ NOT MEASURED: whether M.1's lists and M.9's nodes are promoted.
 --- M: SUGGESTED ORDER ---
   1. M.1  A kept list for the outdoor visibility path.
   2. M.7  stackalloc the 8-element BBox corner arrays on the BSP descent path.
+          [0.03 MB/s with 1,000 clients (M.7): last, if at all.]
   3. M.9  LinkedList node churn on MotionState.
   4. M.5  Struct-convert the SAFE set only (Ray, BBox, Vertex, ObjectInfo).
   5. M.6  The matrix-free vector transform.
@@ -1399,6 +1441,9 @@ PC.6 [LOW] CollisionRecord allocated per collided object per transition
      good record-struct fit (tiny, immutable, no custom equality), but it
      changes a public type. Confidence: allocation VERIFIED; the rate depends
      on contact frequency.
+     UNDER LOAD (run 169, S.6): 0.89 MB/s with 1,000 clients. The update
+     in place is about 6 lines; nothing but PhysicsObj reads a record
+     (report_collision_end, 3347-3360). S.8 has the rest of the contact.
 
 PC.9 [LOW-MEDIUM] PK status is re-read from the locked Biota store in the
      object-collision loop
@@ -1752,6 +1797,7 @@ Geometry immutability, which the CellStruct sharing of #4560 rests on:
       - Do not use it for AFrame (epsilon Equals; see PC.14).
       - For new immutable data, use `readonly struct` with `in` / `ref readonly`
         parameters.
+  - The newer .NET and C# features against the client load: S.9.
 
 
 --- Q.E SUGGESTED PRIORITY FOR SECTION Q ---------------------------------------
@@ -2083,6 +2129,7 @@ FOUND WHILE THE LANDBLOCK LOCK WAS MEASURED (not a performance finding):
   2. PG.7 (38 KB and 5.6 us off every physics Landblock built), then PG.4,
      PC.12, PG.3 and the rest of Q.E in its order.
   3. R.3 as cleanup.
+  For allocation under the client load, S.6's five small changes.
 
 NOT VERIFIED in Section R: world-object counts and update mixes on a live
 server; indoor cells, buildings and BSP collision (not in the end-to-end
@@ -2425,6 +2472,186 @@ S.5  [LOW, calibration] "[PERFORMANCE][PHYSICS] ... took N ms to process
      Sacrificial Edge (953 lines) and spell projectiles (Flame Bolt 168,
      Lightning Bolt 101, ...).
      Exclude GC pauses before using these lines to find slow objects.
+
+S.6  [reference] Where physics allocates with 1,000 clients: 35.9 MB/s,
+     27% of the server's bytes, and which of it is small to fix
+     loadtest-plan.txt C.26, run 169 (13 December: 1,000 Mag-ACClient
+     clients, 27% of the dungeons, about 21,000 creatures). Its build,
+     q33p, is master before #4599, #4600 and #4601, plus #4602. One 30 s
+     allocation trace after the window, sampled: 134.8 MB/s in all. An
+     allocation counts for the first ACE frame above it, so a method
+     that the JIT inlined counts for its caller. Read on 2026-12-13
+     against master's code. Not measured again on master.
+
+     By the class of that frame, MB/s:
+       ObjectMaint          8.55  GetVisibleTargetsValuesOfTypeCreature
+                                  2.56, GetVisibleObjects 2.28,
+                                  GetKnownPlayersValuesAsPlayer 1.64,
+                                  AddVisibleTarget and -Targets 1.46
+       PhysicsObj           7.89  add_shadows_to_cell 3.05 (P.4),
+                                  track_object_collision 2.26 (PC.6,
+                                  S.8), its constructor 0.92,
+                                  SetPositionInternal 0.86 (S.8)
+       MoveToManager        5.90  HandleMoveToPosition 2.66 (P.9),
+                                  PerformMovement 0.59,
+                                  HandleUpdateTarget 0.59 (S.7),
+                                  _StopMotion 0.47, _DoMotion 0.40
+       TargetManager        5.47  S.7
+       ObjCell              2.84  find_cell_list (P.10)
+       MotionInterp         1.52  StopCompletely 0.71
+       MotionTable          1.24  add_motion 1.23
+       PartArray            1.04  InitParts 1.01, for a new object
+       MotionTableManager   0.97  add_to_queue 0.65
+       the rest             0.49
+     By type, under those frames: Position 4.29, PhysicsObj[] 3.49,
+     MovementParameters 3.45, ShadowObj 2.90, TargetInfo 2.09, Creature[]
+     1.56, ObjCell[] 1.47, MovementStruct 1.39, List<ObjCell> 1.35,
+     ObjCollisionProfile 1.27, List<Player> 1.17, CollisionRecord 0.89.
+
+     THE SMALL ONES. Five changes, about 30 lines together, sit on about
+     9 MB/s of this. The MB/s are the sites' bytes in run 169 and the
+     lines are estimates from reading the code. None is built.
+                                                            lines   MB/s
+       P.9   the MovementParameters of HandleMoveToPosition     8   2.66
+       P.10  the list copy in find_cell_list                    8   2.80
+       S.7   three copies on a target update's way              7    1.9
+       PC.6  the CollisionRecord of each contact                6   0.89
+       S.8   the list of ended collisions                       4   0.86
+     Small, but they reach past the method: S.7's kept position and list
+     (about 18 lines, about 1.7) and a kept ShadowObj (P.4, about 20
+     lines, 2.90).
+     NO SMALL FIX:
+       - ObjectMaint's lists. The lists and sets it works with are kept
+         for each thread already (#4573, #4587). What is left is the
+         list each caller is handed, by public methods that return a
+         List<T> (perf-worldobjects.txt P.6, perf-network.txt P.9), and
+         the snapshot arrays made again after each change.
+       - The nodes of M.9, MovementStruct (S.9), ObjCollisionProfile
+         (S.8), and what a new object makes.
+
+S.7  [MEDIUM allocation] A target update is copied three times on its
+     way: target tracking is 5.5 MB/s with 1,000 clients
+     Managers/TargetManager.cs:56-73 (HandleTargetting), 75-92,
+     115-130 (ReceiveUpdate), 153-165 (SendVoyeurUpdate);
+     Combat/TargetInfo.cs (the copy constructor);
+     Managers/MoveToManager.cs:623-662
+
+     An object that something moves to or sticks to keeps a table of
+     its watchers (VoyeurTable). At most twice a second HandleTargetting
+     walks the table, and a watcher gets an update when the object has moved
+     further than the watcher's radius. What that makes:
+       - HandleTargetting: VoyeurTable.Values.ToList() (line 69).
+       - CheckAndUpdateVoyeur: GetInterpolatedPosition makes a Position
+         for each watcher at each check, sent or not (89).
+       - SendVoyeurUpdate: a Position for voyeur.LastSentPosition (155),
+         a TargetInfo (157) and a Position for its InterpolatedPosition
+         (159). Its TargetPosition is the object's own Position.
+       - ReceiveUpdate, on the watcher: `TargetInfo = new
+         TargetInfo(update)` (119), then `HandleUpdateTarget(new
+         TargetInfo(TargetInfo))` (126). The copy constructor copies
+         both positions, so each is a TargetInfo and two Positions.
+       - MoveToManager.HandleUpdateTarget copies the two positions once
+         more, into SoughtPosition and CurrentTargetPosition (640-641,
+         or MoveToObject_Internal 151-152).
+     A delivered update is 3 TargetInfo and 6 Positions before the
+     MoveToManager's two. Four of those lines carry a "// ref?" comment:
+     the port asking whether the client passed a reference there.
+     UNDER LOAD (run 169, S.6): SendVoyeurUpdate 3.21 MB/s (Position
+     1.98, TargetInfo 1.23) and CheckAndUpdateVoyeur 1.50 (0.93, 0.57),
+     the watcher's copies counted with them; HandleTargetting 0.77 (the
+     list and its array); MoveToManager.HandleUpdateTarget 0.59. That
+     build is from before #4599, which took an early return out of
+     HandleTargetting, so master checks no less often.
+     WHAT COULD GO. Not built:
+       a. The second copy in ReceiveUpdate (126): pass TargetInfo. 1
+          line. Checked: no consumer writes to the update or keeps the
+          TargetInfo. PhysicsObj.HandleUpdateTarget goes to
+          MovementManager -> MoveToManager, which copies the positions,
+          and to PositionManager -> StickyManager, which keeps
+          targetInfo.TargetPosition (StickyManager.cs:62). The manager
+          replaces its TargetInfo at the next update and never writes
+          to that Position.
+       b. The copy for InterpolatedPosition in SendVoyeurUpdate (159).
+          1 line. The only receiver copies the update before it keeps
+          anything (119).
+       c. voyeur.LastSentPosition: write ObjCellID and Frame into the
+          Position it has (AFrame is a struct). About 5 lines.
+       d. One Position for the interpolated positions of a call, and a
+          list that the thread keeps in place of ToList. About 18
+          lines. The list has to stay a copy: an update can end in
+          remove_voyeur on the table being walked (ReceiveUpdate's
+          ClearTarget; MoveToManager.cs:716 and StickyManager's
+          ClearTarget through clear_target).
+     By the trace's bytes, with about 88 B a TargetInfo and 48 B a
+     Position (about 2.9 checks for each update sent), a to c are about
+     1.9 MB/s of the 4.7, and d about 1.7 with HandleTargetting's 0.77.
+     That is arithmetic on one trace. Mods not checked.
+     Also here: Distance where a squared distance would do (line 80).
+     Confidence: the allocations VERIFIED by reading; the shares
+     CALCULATED.
+
+S.8  [LOW] A list for every check of ended collisions, and for every
+     contact a profile that nothing in ACE reads
+     PhysicsObj.cs:3341-3364 (report_collision_end), 3400-3440
+     (report_object_collision), 3477-3487 (build_collision_profile);
+     Common/WeenieObject.cs:205
+
+     - report_collision_end makes `new List<uint>()` (3345) before it
+       looks at the table, and handle_all_collisions calls it after
+       every transition (2727). In run 169 (S.6) that is 0.86 MB/s under
+       SetPositionInternal, nearly all of it empty lists: about 25,000
+       a second. Making the list when the first collision ends is about
+       4 lines. Not built.
+     - report_object_collision builds an ObjCollisionProfile for each
+       side that reports collisions (3413, 3428). WeenieObject.
+       DoCollision(ObjCollisionProfile, ...) does not read it: it calls
+       OnCollideObject with the two world objects. 1.27 MB/s in run 169.
+       Not small to take out: build_collision_profile and DoCollision
+       are public, InqCollisionProfile fills the profile's flags, and a
+       mod can read them.
+     - The CollisionRecord of the same contact is PC.6: 0.89 MB/s.
+     Confidence: VERIFIED by reading; the rates are run 169's.
+
+S.9  [reference] Newer .NET and C# features, judged against the load
+     Counted in Physics/ (164 files) on 2026-12-13. The bytes are run
+     169's (S.6). Earlier verdicts: M.5-M.7, M.10, Q.D.
+     WORTH IT. Not built:
+       - Plain loops for the LINQ of ObjectMaint.ApplyFilter and
+         AddVisibleTargets. Their iterators, delegates and enumerators
+         are 0.49 MB/s, nearly all that LINQ still costs physics (0.54).
+       - MovementStruct as a struct: 1.39 MB/s. It carries arguments (10
+         `new MovementStruct` in ACE.Server), but it is a public class
+         that four public PerformMovement methods take (MotionInterp,
+         MoveToManager, MovementManager, MotionTableManager). Not
+         checked: whether a callee writes to it for its caller.
+       - CollisionRecord as a readonly record struct: PC.6. The update
+         in place gets the same bytes and leaves the type alone.
+     CPU ONLY. Not measured:
+       - System.Threading.Lock (.NET 9) for the two objects that
+         Physics/ locks: LScape.landblockMutex and LandblockStruct.
+         LandCellMutex (LScape.cs:88, 151).
+       - Sealing leaf classes (143 public classes, 2 sealed). Dynamic
+         PGO is on by default and guards hot virtual calls, and a mod
+         can derive from them.
+       - [LoggerMessage] for the two debug logs of PC.10.
+     FREE WITH .NET 10, nothing to do:
+       - An object that does not escape can stay on the stack. The
+         Position copy of HandleMoveToPosition (P.9) is not in run
+         169's trace, where the MovementParameters made on the next
+         line is 2.66 MB/s.
+       - Enum.HasFlag (195 uses) is an intrinsic (M.10).
+     NOTHING TO GAIN UNDER THIS LOAD:
+       - stackalloc for the box corners and the one-sphere lists (M.7):
+         0.03 MB/s each.
+       - MathF for the 28 `(float)Math.` casts. Sqrt and Floor give the
+         same bits; Sin, Cos, Atan2 and Pow need not (general
+         knowledge, not tested here), and ported physics has to match
+         the client. A few ns at most.
+       - Frozen collections, hand-written SIMD, flattened BSP nodes:
+         Q.D.
+     READABILITY ONLY: file-scoped namespaces (none of the 164 files),
+     nullable annotations (off in ACE.Server.csproj), collection
+     expressions, primary constructors, pattern matching.
 
 
 ================================================================================
