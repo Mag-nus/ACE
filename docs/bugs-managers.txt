@@ -10,7 +10,7 @@ Date    : 2026-07-25
 Companion document: perf-managers.txt
 
 VERIFICATION
-  VERIFIED DIRECTLY : M.1 (PK status inversion)
+  CHECKED AGAINST THE WORLD DATABASE (2026-12-14) : M.5
   TRACED BUT NOT RE-VERIFIED : all others. Spot-check before fixing.
 
 SECTION 0 - FINDINGS FROM THE INITIAL SWEEP (folded in)
@@ -98,35 +98,6 @@ M.0d [LOW] set-shutdown-interval has no effect on an in-progress shutdown
 SECTION A - HIGH SEVERITY
 ================================================================================
 
-M.1  PK world conversion sets every OFFLINE player to NPK   [VERIFIED DIRECTLY]
-     PlayerManager.cs:832-836, 847-851, 866-870, 881-885
-
-     In UpdatePKStatusForAllPlayers, all four branches write NPK to offline
-     players - including the two "enable" branches:
-
-         case "pk_server":
-           if (enabled) {
-             foreach (var player in GetAllOnline())
-                 player.SetPlayerKillerStatus(PlayerKillerStatus.PK, true);   // correct
-             foreach (var player in GetAllOffline()) {
-                 player.SetProperty(PropertyInt.PlayerKillerStatus,
-                                    (int)PlayerKillerStatus.NPK);             // WRONG
-                 player.SetProperty(PropertyFloat.MinimumTimeSincePk, 0);
-             }
-
-     The pkl_server enable branch has the identical mismatch (online -> PKLite,
-     offline -> NPK).
-
-     FAILURE: an admin runs `/modifybool pk_server true` to convert the shard.
-     Everyone currently online becomes PK. Everyone currently logged out is
-     written NPK and stays NPK after they log back in. On a PK shard this
-     silently splits the population into two incompatible states, and because
-     it is written directly to the property it persists.
-
-     FIX: use PlayerKillerStatus.PK / PKLite in the respective enable branches.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: 2 lines, PlayerManager.cs:834 and 868.
-
 M.2  Unguarded IPlayer.Account deref breaks ALL character creation
      PlayerManager.cs:195, 422, 458, 495, 904
 
@@ -213,10 +184,28 @@ M.5  Mutually-recursive emotes bypass the loop guard and kill the process
      Reachable from ordinary world content, so a content-authoring mistake
      takes the server down.
 
-     FIX: make the `Nested > 75` abort unconditional rather than conditional on
-     the self-reference test.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: 1 line, EmoteManager.cs:1608.
+     THE ONE-LINE FIX IS WRONG: making the `Nested > 75` abort unconditional
+     would cut real content short. CHECKED 2026-12-14 against the world
+     database (base v0.8.7, patch v0.9.287: 7,719 weenies with emotes, 71,719
+     sets, 154,233 actions):
+     - Straight chains with no delay nest 76 to 79 sets deep. Weenie 44823
+       (79): Use -> a level test -> Goto:CheckForT1Rares -> about 70
+       InqOwnsItems, each in the TestFailure set of the one before -> the
+       teleport. Weenies 53025, 53249 and 53250 (76) end in StampQuest,
+       CastSpellInstant and TeleportTarget. InqOwnsItems runs its result set
+       nested, with no delay (EmoteManager.cs:593).
+     - Weenie 53451 has a chain of 102 sets with delays in it. Whether a
+       delay resets Nested was not checked.
+     - 27 weenies have a cycle of sets, and 7 of them a cycle with no delay
+       through two or more sets. The ones read (21720, 37 sets; 43403 to
+       43406, 14 sets) stop on the player's state, not on a counter. Whether
+       any stock weenie can recurse without end was not determined.
+     The one-liner was applied on a branch that day and taken out again.
+
+     FIX: a nesting limit that does not depend on the sets' names, above the
+     deepest real chain (79) and below what the stack takes.
+     NOT MEASURED: the stack that one level of nesting uses, so the room
+     between the two is not known. Not sized until it is.
 
 
 SECTION B - MEDIUM SEVERITY
@@ -515,21 +504,36 @@ D.9  "entered RemoveWorldObjectInternal in a cross-thread operation" at a
      161 and 162, and gone with #4589's code in runs 163 and 164
      (loadtest-plan.txt C.25). Why a player is still online after the 5
      minutes: bugs-worldobjects.txt W.19 and W.20.
+D.10 (was M.1) UpdatePKStatusForAllPlayers writes NPK to OFFLINE players in
+     its two "enable" branches (PlayerManager.cs:832-836, 866-870), where
+     the online players get SetPlayerKillerStatus(PK) or (PKLite). It looks
+     like an inversion and is not. CHECKED 2026-12-14 on master 11fb77938,
+     by reading:
+     - Player.SetPlayerKillerStatus (Player_Networking.cs:405-413) does not
+       set the status it is given. For NPK, PK and PKLite alike it sets
+       PlayerKillerStatus = NPK and MinimumTimeSincePk = 0: the same two
+       values the offline branch writes.
+     - PK_DeathTick (Player_Death.cs:978-1005, from Player_Tick.cs:124)
+       counts MinimumTimeSincePk up to pk_respite_timer and then sets PK on
+       a pk_server, or PKLite on a pkl_server.
+     - A login builds the player from the offline player's biota
+       (WorldManager.cs:112), so it starts the same count.
+     Online and offline players reach the same state the same way. Not run
+     on a server.
 
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
   1. M.2  Account null-check - one orphaned character blocks character creation
           server-wide, and the fix is five null guards.
-  2. M.1  PK status inversion - silently corrupts persisted player state on a
-          shard-type change, and is invisible until players log back in.
-  3. M.5  Emote mutual recursion - uncatchable process kill reachable from
-          ordinary world content.
-  4. M.3, M.4 - the HouseManager NRE and the raced callback dictionary, both of
+  2. M.5  Emote mutual recursion - uncatchable process kill reachable from
+          ordinary world content. Measure the stack first: the limit has to
+          clear the 79 sets that real content nests.
+  3. M.3, M.4 - the HouseManager NRE and the raced callback dictionary, both of
           which land on the unprotected world-tick thread.
-  5. M.8, M.11 - state-integrity fixes (leaked player, GUID range escape).
-  6. M.19 - database queries on the world thread at every logout.
-  7. Remaining medium and low items.
+  4. M.8, M.11 - state-integrity fixes (leaked player, GUID range escape).
+  5. M.19 - database queries on the world thread at every logout.
+  6. Remaining medium and low items.
 
 ================================================================================
 END OF REPORT

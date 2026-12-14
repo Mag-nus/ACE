@@ -156,8 +156,9 @@ Severity-ordered, not effort-ordered.
    *One more entry point was later found and verified:* `bugs-factories.txt` G.0 —
    `CreateRandomLootObjects` has a `try/finally` whose `finally` body is entirely
    commented out and which has **no `catch`**, so any loot-generation throw escapes
-   through `Creature_Death` into the landblock tick. That re-rates several loot
-   findings from "empty corpse" to "part of the world stops ticking".
+   through `Creature_Death` into the landblock tick, where nothing catches it either
+   (by reading, not run). That re-rates several loot findings from "empty corpse" to
+   this item's outcome.
 2. **Characters restored before `/restoreretailcharacter` skipped staff properties**
    — `bugs-command.txt` X.1. The command (on `combined` and `RetailCharacterImport`)
    skips them now. A character restored earlier from a retail staff character keeps
@@ -166,26 +167,44 @@ Severity-ordered, not effort-ordered.
    retail character is by design.
 
 **The open high findings, sized** on 2026-12-14 against master 11fb77938 (`combined` for
-X.3): about 360 lines of code for all of them. These are estimates from reading the
+X.3): about 340 lines of code for all of them. These are estimates from reading the
 code, none is built or tested, and each finding carries its own figure. The two
 allocation fixes that were estimated the same day and then counted came out at about
 twice the estimate, so read these as low.
 
 | Report | Lines for each finding | Sum |
 |---|---|---|
-| managers, entity-server | M.0a with E.0d ~60, M.3 ~25, M.4 ~10, M.2 ~8, M.1 2, M.5 1 | ~106 |
-| factories | G.6 ~22, G.1 ~20, G.5 ~20, F.1 ~15, G.4 ~8, G.0 ~6, G.3 3, G.7 3, F.0a 2, G.2 2–4 | ~102 |
+| managers, entity-server | M.0a with E.0d ~60, M.3 ~25, M.4 ~10, M.2 ~8; M.5 is not sized | ~103 |
+| factories | G.6 ~22, G.1 ~20, G.5 ~20, F.1 ~15, G.4 ~8, G.0 ~6 | ~91 |
 | database | D.2 ~35, D.3 ~20 (without the unique index) | ~55 |
 | datloader | A.1–A.6 and A.8 | ~45 |
 | common | C.1 ~20 and ~30 of test, C.2 ~10 | ~30 |
-| adapter | A.5 8–16, A.1 2 | ~14 |
+| adapter | A.5 8–16 | ~12 |
 | command | X.3 ~5; X.1 is a database check, no code | ~5 |
-| worldobjects | W.2 ~4 (the duplicates only) | ~4 |
-| entity-shared | S.3 2 | 2 |
 
-The smallest fixes for the worst outcomes are M.5 (1 line), F.0a (2), G.7 (3) and G.0
-(6). G.0's catch also keeps F.0a, G.1, G.4 and G.5 inside loot generation on the corpse,
-generator and wielded-treasure paths.
+The smallest fix for the worst outcome is G.0 (6 lines). Its catch keeps G.1, G.4, G.5
+and the cantrip-rate case (F.0a, low) inside loot generation on the corpse, generator
+and wielded-treasure paths.
+
+**Nine of the smallest were checked on 2026-12-14** against the world database (base
+v0.8.7, patch v0.9.287), the decompiled client and the callers. One is still high:
+
+| Finding | Outcome |
+|---|---|
+| `bugs-managers.txt` M.5 | Still high. The one-line fix would cut real content short: it nests 79 sets deep. Not sized until the stack is measured |
+| `bugs-managers.txt` M.1 | Not a bug: online and offline players get the same state (now D.10) |
+| `bugs-factories.txt` G.2 | Not a bug: every stock gem and dinnerware weenie has the value filter |
+| `bugs-entity-shared.txt` S.3 | Not a bug: the read lock stays, on the user's word (now I.12) |
+| `bugs-factories.txt` F.0a | Low: it takes an admin who sets a cantrip level rate to 0. The fix first filed did not work |
+| `bugs-factories.txt` G.3 | Low: cannot happen with the stock data |
+| `bugs-factories.txt` G.7 | Low: no caller passes a code out of range |
+| `bugs-worldobjects.txt` W.2 | Low: the retail client cannot send the message |
+| `bugs-adapter.txt` A.1 | Low: nothing in the repository calls the method |
+
+F.0a, G.7 and A.1 were built with tests and then dropped by the user as too minor or too
+rare for a PR, and G.3 and W.2 before them. Checks against malformed client messages
+belong in the message handlers of the networking code, not in game code (the user's
+decision, on W.2).
 
 **Largest performance finding** (separate from the list above): `perf-entity-shared.txt`
 E.1 — every Biota property read takes a `ReaderWriterLockSlim`, roughly 10-15x the
@@ -392,6 +411,11 @@ This matters concretely. Two hypotheses I carried into audits turned out to be
 claim was **false** — that `PlayerManager.GetAllOffline()` returns `null`, which it
 does not. All three are recorded as non-findings or corrections rather than quietly
 dropped, because each would otherwise have misled someone.
+
+A check of nine small high findings on 2026-12-14 left one of them high (the table under
+Highest-value fixes). Three were not bugs, and two fixes as written were wrong. For a
+finding that depends on world content or on what a client can send, query the world
+database or read the client before rating it.
 
 **External calibration.** Where findings from this doc set have been independently
 acted on upstream, the fixes matched the recommendations essentially verbatim — but

@@ -149,9 +149,9 @@ E.3  GetEnchantmentsTopLayerByStatModType sorts in order to take First()
      keeping the running max via an inlined 3-way comparison. Semantics
      preserved. BLAST RADIUS: local.
 
-     NOTE: bugs-entity-shared.txt S.3 reports this same registry MUTATES UNDER
-     A READ LOCK during the heartbeat. Fix the data race first; then optimise
-     here. perf-worldobjects.txt O.6 covers the caching layer above it.
+     NOTE: the heartbeat writes StartTime on this registry's entries under a
+     READ lock. That is not a bug and stays (bugs-entity-shared.txt I.12).
+     perf-worldobjects.txt O.6 covers the caching layer above it.
 
 
 SECTION C - CHEAP, LOW-RISK WINS
@@ -312,7 +312,7 @@ SECTION F - RECOMMENDED ORDER
      near-zero-risk, mostly one-liners, worth doing regardless of profiling.
      E.8 also fixes a correctness bug.
   3. E.3 (enchantment top-layer) - best effort-to-reward ratio after the lock,
-     and entirely local. Fix bugs-entity-shared.txt S.3 first.
+     and entirely local.
   4. E.1 (the lock) - dwarfs everything else in the audit, but carries the
      largest blast radius. Do it behind unchanged extension-method signatures
      so no call site moves.

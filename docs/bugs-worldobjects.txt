@@ -69,27 +69,7 @@ fourteen findings below are that shape.
 SECTION A - HIGH SEVERITY (duplication / loss)
 ================================================================================
 
-W.2  Duplicate GUIDs in a client-supplied list are counted multiple times
-     (house purchase)
-     Player_House.cs:733-783, 337-347; Network/Structure/HousePayment.cs:102-134
-
-     VerifyPurchase builds sentItems by calling GetInventoryItem per id with NO
-     DE-DUPLICATION - even though HasItems documents "requires: no duplicate
-     individual items in list".
-
-     FAILURE: send the same 15,000-pyreal stack guid twice for a 30,000
-     purchase and verification passes. GetConsumeItems_Inner then emits two
-     consume entries for that one guid; TryConsumePurchaseItems (line 693)
-     consumes the whole stack on entry 1, fails to find it on entry 2, and
-     returns false - so HandleActionBuyHouse returns BEFORE SetHouseOwner. The
-     player loses 15,000 pyreals and receives nothing.
-
-     FIX: item_ids.Distinct() (and de-duplicate by guid in GetInventoryItems),
-     plus consume atomically or roll back.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: about 4 lines for the duplicates, in VerifyPurchase
-     (Player_House.cs:754-757) and GetInventoryItems (:317-329). Consuming
-     atomically, or rolling back, is not sized.
+None open.
 
 
 SECTION B - MEDIUM SEVERITY
@@ -215,6 +195,39 @@ W.10 Unchecked uint accumulation of purchase price
 
 SECTION C - LOW / MEDIUM
 ================================================================================
+
+W.2  [LOW] Duplicate GUIDs in the item list of a house purchase are counted
+     multiple times
+     Player_House.cs:733-783, 317-329; Network/Structure/HousePayment.cs:102-134
+
+     VerifyPurchase builds sentItems by calling GetInventoryItem per id with NO
+     DE-DUPLICATION - even though HasItems documents "requires: no duplicate
+     individual items in list".
+
+     FAILURE: send the same 15,000-pyreal stack guid twice for a 30,000
+     purchase and verification passes. GetConsumeItems_Inner then emits two
+     consume entries for that one guid; TryConsumePurchaseItems (line 694)
+     consumes the whole stack on entry 1, fails to find it on entry 2, and
+     returns false - so HandleActionBuyHouse returns BEFORE SetHouseOwner. The
+     player loses 15,000 pyreals and receives nothing. On the rent path the
+     second entry fails with a logged error and nothing is lost (by reading).
+
+     REACH (2026-12-14): not from the retail client. Its slumlord panel
+     refuses an item that is already in its list, and builds the message from
+     that list, one id per entry (gmSlumlordUI::AddItem, DragItemAcceptable
+     and MakePayment in the decompiled 2013 client: decompiled source, not
+     checked against the binary). It takes a client that builds the BuyHouse
+     message itself, and the only player hurt is the sender. This is
+     robustness against a malformed message, not an exploit.
+
+     NOT TO BE FIXED IN Player_House (user, 2026-12-14). A Distinct() in
+     VerifyPurchase (:755) and GetInventoryItems (:321), 4 lines, was built
+     and taken out again. Protection against malformed client messages, if it
+     is wanted, belongs in the message handlers of the networking code (here
+     GameActionHouseBuyHouse and GameActionHouseRentHouse), not spread through
+     the game code.
+     A purchase that fails after some items were consumed gives nothing back:
+     no rollback, as in W.9. Not sized.
 
 W.11 A running success flag is used as a per-item guard
      Container.cs:589-605, 611-630
@@ -422,14 +435,13 @@ SECTION E - SUGGESTED PRIORITY
           trigger (see its REACH note).
   3. W.8  Corpse rare/PK protection bypass - trivially reachable by normal
           play, and it silently transfers other players' loot rights.
-  4. W.2  House purchase - a player can lose a large pyreal sum with no
-          recourse.
-  5. W.4, W.5, W.7, W.9 - the remaining non-atomic transfer paths. Fix them as
+  4. W.4, W.5, W.7, W.9 - the remaining non-atomic transfer paths. Fix them as
           one work item: every one of them is "removed from source, add to
           destination unchecked, no rollback", and the correct pattern already
           exists in-tree at Player_Inventory.cs:3350-3377.
-  6. W.6, W.13 - operation ordering in stack split/merge.
-  7. W.10, W.11, W.14, W.15 as follow-up.
+  5. W.6, W.13 - operation ordering in stack split/merge.
+  6. W.10, W.11, W.14, W.15 as follow-up.
+  Not on the list: W.2 (see its REACH note).
 
 STRUCTURAL RECOMMENDATION: rather than fixing these one at a time, introduce a
 single helper that performs a checked transfer with rollback and route the

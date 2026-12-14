@@ -28,25 +28,7 @@ SECTION A - HIGH SEVERITY
 ================================================================================
 
 
-S.3  Enchantment heartbeat mutates under a READ lock
-     Models/PropertiesEnchantmentRegistryExtensions.cs:244-256
-
-     HeartBeatEnchantmentsAndReturnExpired takes EnterReadLock() and then
-     WRITES `enchantment.StartTime -= heartbeatInterval`.
-
-     FAILURE: ReaderWriterLockSlim permits CONCURRENT READERS, so this races
-     with GetEnchantmentsTopLayer* (which sorts by StartTime) and with any
-     other concurrent heartbeat. A buff's StartTime can be double-decremented
-     or read mid-write, so enchantments expire early or late, or the wrong
-     layer wins.
-
-     FIX: EnterWriteLock().
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described, now at
-     lines 272-279), not built: 2 lines. The one caller,
-     EnchantmentManager.HeartBeat (EnchantmentManager.cs:1231), holds no lock
-     when it calls, and the lock is made without recursion
-     (WorldObject_Database.cs:38), so taking the write lock there is not an
-     upgrade of a read lock.
+None open.
 
 
 SECTION B - MEDIUM SEVERITY
@@ -210,19 +192,33 @@ I.10 EphemeralProperties / SkillHelper public static mutable HashSet and List
 I.11 Biota / Weenie model classes - plain property bags with no equality or
      hashcode overrides, so there is no contract to violate; all mutation is
      funnelled through the lock-taking extension methods.
+I.12 (was S.3) HeartBeatEnchantmentsAndReturnExpired
+     (Models/PropertiesEnchantmentRegistryExtensions.cs:267-279) takes the
+     READ lock and then writes `enchantment.StartTime -= heartbeatInterval`.
+     Not a bug, and not to be changed to a write lock (user, 2026-12-14: "a
+     write lock here adds no value/protection in the context of ACE"):
+     - It changes StartTime and not the collection, so a reader that walks
+       the collection on another thread is safe.
+     - That reader sees a StartTime from before or after the subtraction. A
+       double is read and written whole in a 64-bit process, and ACE.Server
+       builds for x64 only.
+     - The lock guards the collection, not the fields of its entries.
+       EnchantmentManager.Add resets StartTime and Duration on an existing
+       entry with no lock at all (EnchantmentManager.cs:192-193, :235).
+     - It has one caller, EnchantmentManager.HeartBeat (:1231).
+     StartTime is read by the three top-layer queries, which sort by it, and
+     by the save path (BiotaConverter.cs:896).
 
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. S.3  Read-lock mutation in the enchantment heartbeat - a data race on
-          state consulted constantly during combat.
-  2. S.4  Cell decoding - CellX being permanently 0 outdoors means every
+  1. S.4  Cell decoding - CellX being permanently 0 outdoors means every
           CellDist range check is wrong.
-  3. S.6, S.9 - equality and hashcode contract violations. Cheap to fix and
+  2. S.6, S.9 - equality and hashcode contract violations. Cheap to fix and
           they cause silent, hard-to-trace lookup failures.
-  6. S.5  Map-edge clamp.
-  7. S.7, S.8 - the SetupConst values. Mechanical.
-  8. S.10-S.12 as hygiene.
+  3. S.5  Map-edge clamp.
+  4. S.7, S.8 - the SetupConst values. Mechanical.
+  5. S.10-S.12 as hygiene.
 
 NOTE: S.6 and S.9 are the same class of defect - a value type that overrides
 equality without honouring the GetHashCode contract. Anywhere either type is

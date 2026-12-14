@@ -29,25 +29,6 @@ but not the other is a data-loss bug. Most findings below came from that.
 SECTION A - HIGH SEVERITY
 ================================================================================
 
-A.1  Combined recipes all import with Id = 0
-     GDLE/GDLELoader.cs:438-452
-
-     TryLoadRecipeCombinedConverted calls TryConvert(value.recipe, ...) - which
-     sets Id = input.recipe.RecipeId - instead of the RecipeCombined overload
-     that does `recipe.Id = input.key`.
-
-     ACE's own exporter deliberately zeroes that field
-     (GDLEConverter.cs:440 `newRecipe.RecipeId = 0`), so a folder of
-     ACE-exported combined recipes re-imports as N recipes ALL WITH Id 0, while
-     the cookbooks correctly receive RecipeId = value.key and therefore point
-     at recipes that do not exist.
-
-     FIX: use GDLEConverter.TryConvert(value, out cookbooks, out recipe), or
-     set result.Id = value.key.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: 2 lines, at GDLELoader.cs:440.
-
-
 A.5  Fractional spell fields typed as uint?, breaking the entire spell file
      GDLE/Models/Spell.cs:69, 72, 81, 108, 111, 117, 150
 
@@ -105,6 +86,28 @@ A.15 A weenie with attributes but no vitals imports three zero-valued vitals
      row at runtime. Removing the initialisers changes how every existing file
      without vitals imports, so check that first.
 
+A.1  [LOW] Combined recipes loaded from a folder all get Id = 0
+     GDLE/GDLELoader.cs:421-452
+
+     TryLoadRecipeCombinedConverted calls TryConvert(value.recipe, ...) - which
+     sets Id = input.recipe.RecipeId - instead of the RecipeCombined overload
+     that does `recipe.Id = input.key`.
+
+     ACE's own exporter deliberately zeroes that field
+     (GDLEConverter.cs:440 `newRecipe.RecipeId = 0`), so a folder of
+     ACE-exported combined recipes re-imports as N recipes ALL WITH Id 0, while
+     the cookbooks correctly receive RecipeId = value.key and therefore point
+     at recipes that do not exist.
+
+     REACH (2026-12-14): nothing in the repository calls this method. The
+     import-json command loads one file with TryLoadRecipeCombined
+     (DeveloperContentCommands.cs:680) and uses the converter overload that
+     sets the id. It matters only to a tool that uses the adapter library.
+
+     NOT TO BE FIXED ON ITS OWN (user, 2026-12-14): `result.Id = value.key;`
+     at GDLELoader.cs:440 was built that day, with a round-trip test that
+     fails without it, and then dropped as too minor.
+
 
 SECTION C - GAPS: NO CONVERTER AT ALL
 ================================================================================
@@ -155,10 +158,10 @@ SECTION E - SUGGESTED PRIORITY
   2. A.14 Zones.cs missing annotations - every imported creature silently loses
           hit-location weighting, which would be extremely hard to diagnose
           from gameplay.
-  3. A.1  Combined recipes importing with Id = 0 and orphaned cookbooks.
-  4. A.15 after checking how zero-valued vitals behave.
-  5. A.9 as robustness.
-  6. Section C gaps as a separate piece of work.
+  3. A.15 after checking how zero-valued vitals behave.
+  4. A.9 as robustness.
+  5. Section C gaps as a separate piece of work.
+  Not on the list: A.1 (nothing in the repository calls it).
 
 RECOMMENDATION: the round-trip asymmetry technique found most of these, and it
 is now mechanised - see roundtrip-adapter-tests.txt. Its remaining gaps are a

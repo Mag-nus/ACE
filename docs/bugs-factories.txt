@@ -9,37 +9,48 @@ Date    : 2026-07-25
 Companion document: perf-factories.txt
 
 VERIFICATION
-  TRACED BUT NOT RE-VERIFIED : all findings below. Spot-check before fixing.
+  RUN IN A TEST (2026-12-14) : F.0a
+  TRACED BUT NOT RE-VERIFIED : all other findings below. Spot-check before
+  fixing.
 
 FINDING FROM THE INITIAL SWEEP (folded in)
 
-F.0a [HIGH] Division by zero produces NaN and halts ALL loot generation
-     Tables/Cantrips/CantripChance.cs:269-285 (Rescale), driven from
-     ScaleCantripLevels at 240-266
+F.0a [LOW] A cantrip level rate of 0 makes the cantrip level roll throw
+     Tables/Cantrips/CantripChance.cs:240-285 (ScaleCantripLevels, Rescale)
 
-     Rescale computes `scalar = target / total` with no guard for total == 0,
-     and ScaleCantripLevels always calls it unconditionally.
+     minor_, major_, epic_ and legendary_cantrip_drop_rate scale the chance
+     of each cantrip level within a tier. ScaleCantripLevels multiplies each
+     level's chance by its rate, and Rescale divides by the total. When every
+     level a tier HAS is scaled to 0, the total is 0, the division fills the
+     tier's table with NaN, and ChanceTable.Roll throws OverflowException
+     ("Value was either too large or too small for a Decimal", from
+     VerifyTable's decimal cast). RUN IN A TEST 2026-12-14.
 
-     REACHABLE IN PRACTICE: minor_cantrip_drop_rate, major_cantrip_drop_rate,
-     epic_cantrip_drop_rate and legendary_cantrip_drop_rate are live
-     PropertyManager double properties an admin can set at runtime. Setting all
-     four to 0 is a plausible way to disable cantrip drops entirely.
+     REACH. One rate is enough; the four need not all be 0:
+         minor = 0                tiers 1-2, which only have minor cantrips
+         minor, major = 0         tiers 1-6
+         minor, major, epic = 0   tiers 1-7
+         all four = 0             all eight
+     It takes a magic item of such a tier that rolled a cantrip (RollCantrips,
+     LootGenerationFactory_Spells.cs:286): 5% of them in tier 1, 10% in tier
+     2. The rates are server properties, read when CantripChance is first
+     used and again whenever one changes (/modifydouble, or the shard's
+     property table). A negative rate is raised to 0 (:212-215) and 0 is not
+     refused. At the default of 1 the tables are not scaled at all.
 
-     Then every entry's chance becomes 0, so total == 0, scalar becomes
-     Infinity, and `entry.chance * scalar` (0 * Infinity) yields NaN for every
-     table entry. ChanceTable<T>.Roll() (Entity/ChanceTable.cs:32-53) then
-     accumulates NaN in total, every `rng < total` comparison is false, and the
-     fallback `this.Last(i => i.chance > 0)` matches nothing - because NaN > 0
-     is also false - and throws InvalidOperationException. That crashes cantrip
-     rolling for EVERY loot generation on the shard.
+     CONSEQUENCE: G.0's. By reading, nothing catches it; not run on a server.
 
-     The codebase guards this exact hazard elsewhere - LootGenerationFactory.cs:577-578
-     has `if (totalProbability == 0) return;` before dividing for clothing
-     colour selection - confirming this is an oversight rather than intent.
+     A GUARD IN Rescale IS NOT A FIX (it was the fix first filed here). It
+     returns a table of zeros, and Roll throws on that as well:
+     InvalidOperationException from `Last(i => i.chance > 0)` (G.18; run).
+     What worked: in ScaleCantripLevels, before `return Rescale(newTable)`,
+     a tier whose levels are all scaled to 0 keeps its unscaled table (5
+     lines). The rates are relative to each other, and cantrip_drop_rate = 0
+     is the working way to turn cantrips off (N.8).
 
-     FIX: guard total == 0 in Rescale, mirroring the existing check.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: 2 lines, a guard before CantripChance.cs:277.
+     NOT TO BE FIXED ON ITS OWN (user, 2026-12-14): built and tested on a
+     branch that day, then dropped as too rare. It takes an admin who sets a
+     cantrip level rate to 0. G.0's catch would contain it.
 
 RNG CONTRACT (verified by the audit)
   ACE.Common/ThreadSafeRandom.Next(int,int) calls random.Value.Next(min, max+1)
@@ -304,7 +315,9 @@ SECTION G - DEEP PASS: PER-TYPE FACTORIES, MUTATION ENGINE, TREASURE TABLES
 ================================================================================
 
 VERIFICATION FOR THIS SECTION
-  VERIFIED DIRECTLY BY ME : G.0 (the escalation), G.2, G.3, G.6, G.8
+  VERIFIED DIRECTLY BY ME : G.0 (the escalation), G.6, G.8
+  CHECKED AGAINST THE WORLD DATABASE (2026-12-14) : G.3 (now low), and the
+    former G.2 (not a bug; see the NOT A BUG list)
   CORROBORATED BY TWO INDEPENDENT PASSES : G.1
   TRACED BUT NOT RE-VERIFIED : all others.
 
@@ -332,13 +345,16 @@ G.0  *** SEVERITY ESCALATION AFFECTING EVERY FINDING IN THIS DOCUMENT ***
 
      CONSEQUENCE: every throwing loot bug in this document does NOT merely
      produce an empty corpse, as previously documented. It escapes into the
-     landblock tick and SKIPS EVERY REMAINING LANDBLOCK IN THAT GROUP for that
-     frame.
+     landblock tick, and nothing above that catches it either: the corpse is
+     made by a queued action (Creature_Death.cs:133-137), and neither the
+     action queues, nor the landblock loops (LandblockManager.cs:391, :424),
+     nor UpdateWorld have a catch. That is bugs-managers.txt M.0a: the
+     process ends. Traced 2026-12-14 by reading; not run.
 
-     This re-rates F.0a (CantripChance NaN -> InvalidOperationException), F.4
+     This re-rates F.0a (CantripChance NaN -> OverflowException), F.4
      (GetSpellLevels NRE), F.5 (tier index out of range), F.7 (min>max
      ArgumentOutOfRangeException) and G.1/G.4/G.5 below. They are not
-     "loot is empty" bugs; they are "part of the world stops ticking" bugs.
+     "loot is empty" bugs; they are "the server stops" bugs.
 
      FIX: a catch around the loop body in CreateRandomLootObjects that logs and
      returns the partial loot list. That is a strictly better failure mode than
@@ -387,53 +403,6 @@ G.1  [CORROBORATED BY BOTH PASSES] Null mutation filter dereferenced at every
      with no check, in four files: _Caster.cs:33-54 three, _Melee.cs:38-47 two,
      _Missile.cs:37-44 two, _Clothing.cs:137-139 one. One helper with the null
      check serves them all; GetDamageScript failing closed is the rest.
-
-G.2  [VERIFIED DIRECTLY] Gems and dinnerware NEVER have their value mutated
-     _Gem.cs:67, _Dinnerware.cs:59, gated by Entity/MutateFilters.cs:10-31
-
-     Both call sites gate MutateValue behind
-     `wo.HasMutateFilter(MutateFilter.Value)`. MutateFilters registers EXACTLY
-     SIX filter ids - all armor (0x0E000012), shields (0x13) and weapons
-     (0x14, 0x15, 0x16, 0x1D). The source comment even asks
-     "only 6 mutate filter ids total in 16py?".
-
-     Gems and dinnerware have no entry, so TryGetValue misses and the check
-     returns false. They ALWAYS drop at base weenie value: tier, workmanship,
-     material and gem class contribute NOTHING.
-
-     ECONOMY IMPACT: a tier-8 diamond is worth exactly what a tier-1 one is.
-     MutateValue_Gem (_Gem.cs:109) is consequently dead code.
-
-     This is precisely why the equivalent check is COMMENTED OUT for
-     weapons/armor/jewelry with `// fixme: data`
-     (LootGenerationFactory_Clothing.cs:103, _Melee.cs:96, _Jewelry.cs:72) - the same
-     gap was already known there and worked around.
-
-     FIX: comment out these two guards for consistency with the sibling
-     factories, or seed MutateFilter data for non-equipment types.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: 2 to 4 lines. It changes what gems and dinnerware are worth, so it
-     is a decision before it is a fix.
-
-G.3  [VERIFIED DIRECTLY] Dinnerware clobbers authored MaterialType
-     _Dinnerware.cs:37
-
-         wo.MaterialType = GetMaterialType(wo, profile.Tier);   // no > 0 guard
-
-     Every sibling guards this: _Melee:59, _Missile:54, _Caster:56,
-     _Jewelry:32, _Clothing:48 all use `if (materialType > 0)`. This is the
-     same shape as the known F.9 cloak defect.
-
-     GetDefaultMaterialType (LootGenerationFactory.cs:484-512) has NO BRANCH
-     for WeenieType.Generic + ItemType.Misc, so dinnerware returns
-     MaterialType.Unknown (0).
-
-     FAILURE: a tier-3 porcelain goblet whose weenie lacks TsysMutationData
-     loses its authored Porcelain, becomes Unknown - and then MutateColor
-     (line 538) SKIPS ENTIRELY because it requires MaterialType > 0, so the
-     item also loses its palette and icon roll, and salvages to nothing.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: 3 lines.
 
 G.4  Effect.TryMutate NREs when an arithmetic operator returns null
      Entity/Mutations/Effect.cs:45-114, EffectArgumentOp.cs:58, 107, 156, 205
@@ -515,19 +484,6 @@ G.6  [VERIFIED DIRECTLY] Script number parsing is CULTURE-SENSITIVE on worker
      SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
      built: about 22 lines: 21 TryParse calls without a culture in
      MutationCache.cs, and one line at startup.
-
-G.7  SpellSelectionTable.Roll has no bounds check
-     Tables/SpellSelectionTable.cs:436
-         return spellSelectionGroup[spellCode - 1].Roll();
-     No validation - unlike TreasureProfile_Item/MagicItem/Mundane.Roll, which
-     all guard their profile index. Today spellCode comes from
-     GetSpellSelectionCode_Dynamic (0-20, with 0 filtered at _Spells.cs:126),
-     but the DOCUMENTED contract is `TsysMutationData >> 24` from the world DB.
-     Any reintroduction of that path, or a new branch returning > 20, is an
-     ArgumentOutOfRangeException per loot roll.
-     FIX: range-check and return SpellId.Undef.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: 3 lines.
 
 
 --- G: MEDIUM SEVERITY ---
@@ -646,6 +602,41 @@ G.19 Gem count inconsistency, and "0 gems of Ruby"
 
 --- G: LOW SEVERITY ---
 
+G.3  Dinnerware assigns MaterialType without the `> 0` guard its siblings
+     have
+     _Dinnerware.cs:37
+         wo.MaterialType = GetMaterialType(wo, profile.Tier);
+     _Melee:59, _Missile:54, _Caster:56, _Jewelry:32 and _Clothing:48 keep
+     the weenie's own material when GetMaterialType returns Unknown (0); it
+     cannot return less, MaterialType is a uint enum. Same shape as F.9.
+     IT DOES NOT HAPPEN WITH THE STOCK DATA. CHECKED 2026-12-14 against the
+     world database (base v0.8.7, patch v0.9.287), for the 12 dinnerware
+     weenies of GenericWcids:
+     - all 12 have TsysMutationData, with material code 5, 6 or 7;
+     - those codes have 8 base rows for each of tiers 1-6, and the chances
+       add up to 1;
+     - every group those rows name has rows for the tier, the chances add up
+       to at least 1, and no row has material 0;
+     - none of the 12 has a MaterialType of its own to lose.
+     The scenario first filed (a porcelain goblet without TsysMutationData
+     that loses its authored material) does not exist there. "No branch in
+     GetDefaultMaterialType" was wrong as well: 10 of the 12 are Generic
+     items typed MissileWeapon and the bowl is a Missile, which both have a
+     default; only the simple flask (WeenieType 44) would get Unknown.
+     NOT TO BE FIXED ON ITS OWN (user, 2026-12-14): 3 lines, built and taken
+     out again. It only matters to custom content.
+G.7  SpellSelectionTable.Roll has no bounds check
+     Tables/SpellSelectionTable.cs:436
+         return spellSelectionGroup[spellCode - 1].Roll();
+     No caller passes a code outside 1-20 (N.6): AssignMagic_Gem passes 1,
+     and RollEnchantments passes GetSpellSelectionCode_Dynamic's 0-20 with 0
+     filtered (_Spells.cs:126). The table's documented key is
+     `TsysMutationData >> 24` from the world DB, so a caller that used it
+     would index with unchecked content.
+     NOT TO BE FIXED ON ITS OWN (user, 2026-12-14): 3 lines (range-check and
+     return SpellId.Undef, as TreasureProfile_Item.Roll does; RollEnchantments
+     already skips Undef), built with a test that day and dropped. A guard
+     that no caller needs today.
 G.20 _Magic.cs:183 - TryMutate_ItemSkillLimit assigns
      `wo.ItemSkillLevelLimit = wo.ItemSpellcraft + 20` BEFORE the type
      dispatch, so the error branch at :206 returns false leaving
@@ -694,6 +685,21 @@ shared mutable state was found in any table, all statics are read-only after
 init, and ChanceTable.verified is a benign racy bool; recursion in
 GenerateWieldedTreasureSets always advances curIdx.
 
+(was G.2) "Gems and dinnerware never have their value mutated": wrong.
+_Gem.cs:67 and _Dinnerware.cs:59 do gate MutateValue behind
+`wo.HasMutateFilter(MutateFilter.Value)`, but the filter is found by the
+weenie's MutateFilter data id (PropertyDataId 36), not by its item type.
+CHECKED 2026-12-14 against the world database (base v0.8.7, patch v0.9.287):
+all 41 gems of GemMaterialChance and all 12 dinnerware weenies of GenericWcids
+carry 0x0E000016, which MutateFilters registers with a filter that includes
+Value. So the gate passes and MutateValue runs: gems get value x material x
+workmanship, dinnerware gets MutateValue_Generic. MutateValue_Gem is not dead
+code. Removing the two gates would only change a gem or dinnerware weenie
+without a MutateFilter (custom content). MutateFilter ids in that database:
+0E000016 x1200, 0E000014 x713, 0E00001D x417, 0E000012 x351, 0E000013 x13 and
+0E00001E x11. The last is not registered (11 clothing weenies; not followed
+up).
+
 --- G: COVERAGE ---
 Read fully: all 15 LootGenerationFactory_* files, LootGenerationFactory.cs, all
 of Entity/, all of Entity/Mutations/, and the algorithmic Tables/ files
@@ -710,23 +716,22 @@ Enum/ (42,418 lines of generated wcid declarations - low risk by nature).
 
 --- G: SUGGESTED PRIORITY ---
   1. G.0  Add a catch to CreateRandomLootObjects. Until this is done, every
-          other bug here can stop part of the world ticking. It is also the
-          smallest fix in the document.
+          other bug here can end the process. It is also the smallest fix in
+          the document.
   2. G.1  Null-check the mutation filter at the five call sites. Reachable by
           normal play, corroborated by two independent passes, and the correct
           pattern already exists twice in-tree.
   3. G.6  InvariantCulture on the script parser. Silent, host-dependent item
           corruption is among the hardest classes of bug to diagnose in the
           field. Bundle with bugs-database.txt D.9.
-  4. G.2  The gem/dinnerware value gate - a live economy defect where tier
-          contributes nothing to value.
-  5. G.14 The int overflow producing negative-value items (vendor exploit).
-  6. G.3, G.9, G.10, G.11 - the per-type mutation inconsistencies. All are the
+  4. G.14 The int overflow producing negative-value items (vendor exploit).
+  5. G.9, G.10, G.11 - the per-type mutation inconsistencies. All are the
           same shape: one factory has a guard or a call that its siblings lack.
-          Fix as one sweep and diff the factories against each other.
-  7. G.4, G.5, G.15 - mutation engine robustness.
-  8. G.12, G.13, G.16, G.17, G.18, G.19 - remaining medium items.
-  9. G.7, G.8, G.20-G.24 - latent defects; cheap, and they prevent future
+          Fix as one sweep and diff the factories against each other. G.3 is
+          the same shape and changes nothing on the stock data.
+  6. G.4, G.5, G.15 - mutation engine robustness.
+  7. G.12, G.13, G.16, G.17, G.18, G.19 - remaining medium items.
+  8. G.7, G.8, G.20-G.24 - latent defects; cheap, and they prevent future
           regressions rather than fixing current ones.
 
 ================================================================================

@@ -161,9 +161,8 @@ O.6  Top-layer queries: no per-tick memo, group-by plus triple OrderByDescending
      GetEnchantmentsTopLayer 0.07% of them. The same single-pass scan covers
      it.
 
-     NOTE: bugs-entity-shared.txt S.3 reports that this same registry mutates
-     under a READ lock during the heartbeat. Fix that first - it is a data race -
-     then optimise here.
+     NOTE: the heartbeat writes StartTime on this registry's entries under a
+     READ lock. That is not a bug and stays (bugs-entity-shared.txt I.12).
      UNDER LOAD (run 169, 1,000 clients; loadtest-plan.txt C.26): the
      lookups are 6.6 MB/s, 4.9% of the allocated bytes. By type: the
      groups' array 0.60%, GroupBy's iterator 0.53, the selector's
@@ -330,8 +329,7 @@ SECTION G - SUGGESTED PRIORITY
   2. O.1 + O.2  One equip-time cache closes both. Removes 5-10 full equipment
           scans per swing, each with locked property reads per item.
   3. O.6  Enchantment top-layer: single-pass max-per-category plus granular
-          invalidation. Fix bugs-entity-shared.txt S.3 (the read-lock mutation)
-          FIRST, since it touches the same code.
+          invalidation.
   4. O.4  Memoise CreatureSkill.Current - the single most re-derived value in
           combat.
   5. O.8, O.7 - per-movement and per-heartbeat allocation.
