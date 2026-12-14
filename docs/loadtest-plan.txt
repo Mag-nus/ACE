@@ -7068,6 +7068,54 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      mutate.py caps its children at 1 GB a file and 3 GB of heap.
      A rig that dumps or keeps what a build makes needs such caps
      before faults are planted.
+     SMALL RUNS OF THE 13TH, night (19:46-20:14; the afternoon's
+     recipe; /home/user/ace-phys, results/pa-*.txt). For the five
+     small physics changes, perf-physics.txt S.6, upstream PR #4605
+     (open): abm4 against q36p (abm4 + the branch's four files),
+     alternated twice. The sites in kB/s:
+                                    abm4    q36p    abm4    q36p
+       MovementParameters (P.9)      753      39     760      54
+       find_cell_list's list copy    667       0     699       0
+       TargetManager: Position
+         and TargetInfo (S.7)      1,377     677   1,345     818
+       CollisionRecord (PC.6)        213      22     274      22
+       List<uint> in physics (S.8)   246      26     250      18
+       the five together           3,255     765   3,328     912
+       of the allocated bytes      6.74%   1.75%   7.05%   2.04%
+       physics frames, MB/s         9.95    6.84    9.93    7.29
+       all allocation, MB/s         48.3    43.7    47.2    44.7
+       server CPU, ms/s              570     550     566     551
+       world update, ms             2.36    2.22    2.22    2.22
+       creatures                  12,694  12,403  12,169  12,310
+     A site is a type under a frame: MovementParameters under
+     HandleMoveToPosition, List<ObjCell> and ObjCell[] under
+     find_cell_list, Position and TargetInfo under TargetManager's
+     methods (the watcher's copies with them), CollisionRecord
+     anywhere, List<uint> under a physics frame. Physics frames are
+     the allocations whose first ACE frame is in ACE.Server.Physics.
+     The five fell by 2.5 and 2.4 MB/s, 5% of the allocation. The
+     whole allocation is 4.6 and 2.5 MB/s lower: the sites are the
+     measurement, and the total only agrees with them (two runs of
+     one build differ by 1 MB/s here, and abm4 had 45.5 to 46.9 in
+     the afternoon and the evening). CPU is 3% lower in both pairs
+     and is not counted as a gain: abm4's two runs of the evening
+     differ by 7%.
+     What the sites keep: the calls that start or stop a motion,
+     new contacts, the checks in which a collision ended, and of
+     target tracking the Position of each check, the TargetInfo
+     that is sent and the watcher's one copy (perf-physics.txt
+     S.7).
+     All 100 clients entered the world and logged out in each run,
+     none timed out, no exception in a log. 6, 7, 5 and 5 errors in
+     the runs' logs, the same kinds on both builds: a portal that
+     failed to spawn, creatures that tried to teleport to another
+     landblock, and "DoPlayerEnterWorld: failed to spawn ...,
+     relocating" (1 in abm4's first run, 2 in q36p's first, none in
+     the second runs; the afternoon's four runs have 1 each).
+     Warnings of the same kinds, 755 to 6,191 a run.
+     q36p's four files are the user's commit 698b85db7 (branch
+     physics-allocations, PR #4605), line endings aside (checked
+     20:46). NOT RUN at 1,000 clients.
      THE .NET ON THE VM CHANGED ON THE 13TH AT 06:53: the system's
      unattended upgrade took the runtime from 10.0.15 to 10.0.16
      and the SDK from 10.0.115 to 10.0.116 (/var/log/apt/
@@ -7188,8 +7236,9 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      master before #4599, #4600 and #4601, plus #4602.
      - Physics frames 35.9 MB/s, 26.6%: ObjectMaint 8.55,
        PhysicsObj 7.89, MoveToManager 5.90, TargetManager 5.47,
-       ObjCell 2.84 (perf-physics.txt S.6). Five small changes,
-       about 30 lines together, sit on about 9 MB/s of it. Target
+       ObjCell 2.84 (perf-physics.txt S.6). Five small changes
+       sit on about 9 MB/s of it: built the same night, upstream
+       PR #4605, open (the small runs of the night, above). Target
        tracking and the collision reports had no finding (S.7,
        S.8).
      - Networking: the send path 12.3 MB/s, the messages' streams
@@ -7217,7 +7266,8 @@ C.26 queue30 and queue31: the physics tick's walk and the position
                                              SaveBiota 2.1.
                                              spell-rows: deferred
        the send path                   12.3  #4603, open
-       physics, five small changes      9.1  perf-physics.txt S.6
+       physics, five small changes      9.1  #4605, open
+                                             (perf-physics.txt S.6)
        ObjectMaint's lists              8.6  no small fix (S.6)
        enchantment lookups              6.6  GroupBy chains in
                                              EnchantmentManager;
@@ -8398,7 +8448,9 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            not a finding.
         d. Target tracking, 3.4: SendVoyeurUpdate (Position 1.19,
            TargetInfo 0.72), CheckAndUpdateVoyeur (0.71, 0.45),
-           HandleUpdateTarget (Position 0.34).
+           HandleUpdateTarget (Position 0.34). Three of an update's
+           copies are built away: upstream PR #4605, open
+           (perf-physics.txt S.7 a to c).
         e. SelectTargetingTactic, 2.4: EnumHelper.GetFlags builds
            the flag list with LINQ and boxing for every target
            search (EnumHelper.cs:17). BUILT in q28-small (C.25, run
@@ -8407,14 +8459,18 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
         f. ShadowObj, 2.28 (P.4, built: cand-p4).
         g. MoveToManager.HandleMoveToPosition, 2.05: a new
            MovementParameters for every call (MoveToManager.cs:416).
-           NOT CHECKED: whether a callee keeps it.
+           No callee keeps it (perf-physics.txt P.9). Built to be
+           made at its first use in the call: upstream PR #4605,
+           open.
         h. None built, each about 2: boxed dictionary enumerators
            and LINQ over an object's inventory (Inventory_Tick,
            Container.Heartbeat, GetEquippedWeapon); the emote
            lookups' closures and iterators (Func<PropertiesEmote,
            bool> alone 1.30); LandblockManager's sort and
            partitioner arrays and a boxed enumerator, every tick;
-           track_object_collision 1.8; find_cell_list 1.8.
+           track_object_collision 1.8; find_cell_list 1.8 (the
+           last two: upstream PR #4605, open; perf-physics.txt
+           PC.6, P.10).
         FOR READING IT: a first frame moves between builds (C.22),
         and every share here is of one 30 s trace.
      3. THE MEMORY: 4,799 MB in the dump (5,232 in 151), by groups
@@ -8496,8 +8552,14 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
        168 and 169). Not measured on master since the merge.
      - Built, one run, no branch for a PR: q28-small (the heartbeat
        list's node and SelectTargetingTactic, run 157).
-     - To measure before building: the spell projectile (1), target
-       tracking (2d).
+     - OPEN UPSTREAM since 13 December, each with small runs of 100
+       clients and no full-size run (C.26): the send path (#4603),
+       the messages built before their constructor (#4604: the
+       stream and the writer of 2a), and five small physics changes
+       (#4605: 2g, three copies of 2d, and of 2h the collision
+       record and find_cell_list's copy).
+     - To measure before building: the spell projectile (1), what
+       is left of target tracking (2d; perf-physics.txt S.7 d).
      - Not a candidate any more: lock waits (4a).
 
 

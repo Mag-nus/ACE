@@ -88,6 +88,11 @@ for the four frequent messages (upstream PR #4604, open). NM.3 has the measureme
 [benchmarks/net-msg](benchmarks/README.md) is the rig that compares the messages two
 builds make.
 
+That night five small allocations of a moving object's physics were built away
+(`perf-physics.txt` P.9, P.10, S.7 a-c, PC.6 and S.8; upstream PR #4605, open). S.6 has
+the measurements, and [benchmarks/physics-alloc](benchmarks/README.md) is the rig that
+compares how two builds move, chase, stick and turn.
+
 **Measured on a live shard (2026-11-26).** Heap snapshots, counters and traces from
 FrostfACE (~300 players online) are in `perf-managers.txt` Section G (P.14) and
 `perf-database.txt` Section F (Q.13).
@@ -307,8 +312,9 @@ ordering.
   master: 128 B per update on flat ground, a `Sphere` copy in `LandCell.FindEnvCollisions`
   (F.11) and a `ShadowObj` (P.4) for each transition.
 - **`perf-physics.txt` S.6** — where physics allocates with 1,000 clients (run 169):
-  35.9 MB/s, 27% of the server's bytes, site by site. Five small changes, about 30 lines
-  together, sit on about 9 MB/s of it. S.7 and S.8 are the two sites that had no finding
+  35.9 MB/s, 27% of the server's bytes, site by site. Five small changes sit on about
+  9 MB/s of it: built, upstream PR #4605, open since 2026-12-13 (with 100 clients the
+  five sites fall from 3.3 MB/s to 0.8). S.7 and S.8 are the two sites that had no finding
   (target tracking, collision reports), and S.9 judges the newer .NET features against
   that load. The same trace for networking is in `perf-network.txt` under UNDER LOAD.
 

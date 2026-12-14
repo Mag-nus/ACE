@@ -1,0 +1,41 @@
+unchanged (must pass every check):
+    rig move              passes  
+    rig transit           passes  
+    rig transit, players  passes  
+    unit tests            passes  
+mt-fresh-each-use: NOT CAUGHT
+mt-no-cancel-flag: NOT CAUGHT
+mt-no-speed: caught by rig move
+mt-no-holdkey: caught by rig move
+mt-skip-stop-animating: caught by rig move
+mt-skip-stop-turned: caught by rig move
+mt-skip-set-heading: caught by rig move
+mt-always-set-heading: caught by rig move
+cl-no-removal: caught by rig transit; rig transit, players
+cl-remove-first-only: caught by rig transit; rig transit, players
+cl-remove-found: caught by rig move; rig transit; rig transit, players
+tm-receiver-no-copy: caught by rig move; unit tests
+    unit tests            Failed!  - Failed:     2, Passed:     5, Skipped:     0, Total:     7, Duration: 63 ms - ACE.Server.Tests.dll (net10.0)
+tm-last-sent-alias: caught by rig move; unit tests
+    unit tests            Failed!  - Failed:     2, Passed:     5, Skipped:     0, Total:     7, Duration: 62 ms - ACE.Server.Tests.dll (net10.0)
+tm-last-sent-cell-only: caught by rig move; unit tests
+    unit tests            Failed!  - Failed:     1, Passed:     6, Skipped:     0, Total:     7, Duration: 65 ms - ACE.Server.Tests.dll (net10.0)
+tm-last-sent-frame-only: caught by rig move; unit tests
+    unit tests            Failed!  - Failed:     1, Passed:     6, Skipped:     0, Total:     7, Duration: 61 ms - ACE.Server.Tests.dll (net10.0)
+tm-last-sent-never-again: caught by rig move; unit tests
+    unit tests            Failed!  - Failed:     1, Passed:     6, Skipped:     0, Total:     7, Duration: 62 ms - ACE.Server.Tests.dll (net10.0)
+tm-interp-is-own-position: caught by rig move
+tm-no-handle-update: caught by rig move; unit tests
+    unit tests            Failed!  - Failed:     1, Passed:     6, Skipped:     0, Total:     7, Duration: 61 ms - ACE.Server.Tests.dll (net10.0)
+co-no-touch-time: caught by rig move; unit tests
+    unit tests            Failed!  - Failed:     1, Passed:     6, Skipped:     0, Total:     7, Duration: 68 ms - ACE.Server.Tests.dll (net10.0)
+co-no-ethereal: caught by rig move; rig transit; rig transit, players; unit tests
+    unit tests            Failed!  - Failed:     1, Passed:     6, Skipped:     0, Total:     7, Duration: 61 ms - ACE.Server.Tests.dll (net10.0)
+co-never-new: caught by rig move; rig transit; rig transit, players; unit tests
+    unit tests            Failed!  - Failed:     3, Passed:     4, Skipped:     0, Total:     7, Duration: 61 ms - ACE.Server.Tests.dll (net10.0)
+ce-never-ends: caught by rig move; unit tests
+    unit tests            Failed!  - Failed:     3, Passed:     4, Skipped:     0, Total:     7, Duration: 67 ms - ACE.Server.Tests.dll (net10.0)
+ce-ends-first-only: caught by rig move; unit tests
+    unit tests            Failed!  - Failed:     2, Passed:     5, Skipped:     0, Total:     7, Duration: 61 ms - ACE.Server.Tests.dll (net10.0)
+ce-no-end-report: NOT CAUGHT
+not caught: 3

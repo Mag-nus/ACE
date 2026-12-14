@@ -46,9 +46,11 @@ SOURCE OF THIS DOCUMENT
 
   ALLOCATION UNDER LOAD - S.6 has where physics allocates with 1,000
   clients (run 169: 35.9 MB/s, 27% of the server's bytes), site by site.
-  Five small changes, about 30 lines together, sit on about 9 MB/s of it.
-  S.7 and S.8 are the sites that had no finding, and S.9 judges the newer
-  .NET features against that load.
+  Five small changes sit on about 9 MB/s of it. They are built (upstream
+  PR #4605, open since 2026-12-13) and measured with 100 clients, where
+  the five sites fall from 3.3 MB/s to 0.8 (S.6). S.7 and S.8 are the
+  sites that had no finding, and S.9 judges the newer .NET features
+  against that load.
 
 Sections B-O are UNPROFILED: a static read of the code weighted by call
 frequency, not measured hot spots. Section Q (2026-11-25) is MEASURED, and its
@@ -202,7 +204,27 @@ P.9  Per-frame allocations in the movement iterator
      object must serve the whole call, as it does now. Mods not checked.
      SMALLER FIX: the object is used only when a turn starts or stops
      (lines 438 and 479, and stop_aux_command with an AuxCommand set).
-     Making it at its first use in the call is about 8 lines. Not built.
+     BUILT: the object is made at its first use in the call (a private
+     CreateMotionParams), and stop_aux_command is called only with an
+     AuxCommand set; without one it did nothing. One of the five
+     changes of upstream PR #4605 (branch physics-allocations, open
+     since 2026-12-13); S.6 has how they were checked. Not in master,
+     so the finding stays.
+     MEASURED: the object is 72 B. With 100 clients (S.6) the
+     MovementParameters under HandleMoveToPosition are 753 and 760 kB/s
+     on master and 39 and 54 with the change: the calls that start or
+     stop a motion.
+     FOUND WHILE BUILDING: the object's values matter to a start only.
+     A stop hands its Speed down to MotionTable.StopSequenceMotion,
+     which does not use it (1.0, or the stored modifier's SpeedMod).
+     CancelMoveTo is read only in MotionInterp.DoMotion and StopMotion
+     (MotionInterp.cs:123, 371), and _DoMotion and _StopMotion call
+     DoInterpretedMotion and StopInterpretedMotion. Two planted faults
+     show it: a new object for the call's second stop, and no
+     `CancelMoveTo = false`, change nothing that the rigs or the tests
+     see.
+     LEFT: PendingActions.First() (line 773), and the Position copy,
+     which costs nothing on .NET 10 (S.9).
 
 P.10 Double dictionary lookups and LINQ in cell-list building
      Common/CellArray.cs:32-58; ObjCell.cs:390, 453
@@ -220,9 +242,27 @@ P.10 Double dictionary lookups and LINQ in cell-list building
      41,000 copies a second of lists of one or two cells. The copy is
      there because the loop takes cells out of the array it walks
      (remove_cell). The loop's test reads only the visible cell's
-     VisibleCells, so the cells to take out can go into a list that is
-     made at the first one and be removed after the loop: about 8
-     lines. Not built.
+     VisibleCells.
+     BUILT: no copy. The cells to take out go into a list that is made
+     at the first one, and they are removed after the loop. One of the
+     five changes of upstream PR #4605 (open since 2026-12-13; S.6).
+     Not in master, so the finding stays.
+     MEASURED: a copy is 64 B for one cell, 72 for two, 80 for three.
+     With 100 clients (S.6) the copies are 667 and 699 kB/s on master
+     and none with the change.
+     THE LOOP TOOK OUT NO CELL in the rigs' own moves (S.6; a build
+     with counters, benchmarks/physics-alloc, results/count-cells.txt):
+     it ran 239,824 times over 512,619 cells (216,774 times for 560
+     creatures that moved for 60 s, 23,050 in 224,000 scripted moves).
+     By reading: a cell comes into the list through a portal of a cell
+     that is in it, and only when that cell's VisibleCells has it
+     (EnvCell.find_transit_cells; without it the entry is null, and
+     the loop skips nulls). So the loop can take out only a cell that
+     a neighbour sees and the position's cell does not. The rig tests
+     the removal by hiding neighbours in the map: in the counting
+     build's run 2,410 of 3,708 such lists lost a cell, and the two
+     builds' lists are the same (S.6). Whether a server's moves ever
+     take a cell out was not measured.
 
      NOTE: the CellArray fixes here should be folded into the rewrite described
      in bugs-physics.txt Section H rather than done separately.
@@ -262,7 +302,7 @@ SECTION E - SUGGESTED PRIORITY
   3. P.8  Incremental visible-set maintenance.
   4. P.10 as cleanup, folded into the CellArray rewrite.
 Under the client load, by bytes, P.9 and P.10 are two of the five small
-changes of S.6.
+changes of S.6: built, upstream PR #4605, open.
 
 P.4 is not on the list: it was built and load-tested, and it does not
 shorten the tick (see P.4).
@@ -1441,9 +1481,15 @@ PC.6 [LOW] CollisionRecord allocated per collided object per transition
      good record-struct fit (tiny, immutable, no custom equality), but it
      changes a public type. Confidence: allocation VERIFIED; the rate depends
      on contact frequency.
-     UNDER LOAD (run 169, S.6): 0.89 MB/s with 1,000 clients. The update
-     in place is about 6 lines; nothing but PhysicsObj reads a record
-     (report_collision_end, 3347-3360). S.8 has the rest of the contact.
+     UNDER LOAD (run 169, S.6): 0.89 MB/s with 1,000 clients. Nothing
+     but PhysicsObj reads a record (report_collision_end, 3347-3360).
+     S.8 has the rest of the contact.
+     BUILT, the update in place: track_object_collision writes the two
+     fields of the record it finds, and adds a record only for an
+     object that has none. One of the five changes of upstream PR
+     #4605 (open since 2026-12-13; S.6). Not in master, so the finding
+     stays. With 100 clients (S.6) CollisionRecord is 213 and 274 kB/s
+     on master and 22 and 22 with the change: the new contacts.
 
 PC.9 [LOW-MEDIUM] PK status is re-read from the locked Biota store in the
      object-collision loop
@@ -2508,15 +2554,71 @@ S.6  [reference] Where physics allocates with 1,000 clients: 35.9 MB/s,
      1.56, ObjCell[] 1.47, MovementStruct 1.39, List<ObjCell> 1.35,
      ObjCollisionProfile 1.27, List<Player> 1.17, CollisionRecord 0.89.
 
-     THE SMALL ONES. Five changes, about 30 lines together, sit on about
-     9 MB/s of this. The MB/s are the sites' bytes in run 169 and the
-     lines are estimates from reading the code. None is built.
-                                                            lines   MB/s
-       P.9   the MovementParameters of HandleMoveToPosition     8   2.66
-       P.10  the list copy in find_cell_list                    8   2.80
-       S.7   three copies on a target update's way              7    1.9
-       PC.6  the CollisionRecord of each contact                6   0.89
-       S.8   the list of ended collisions                       4   0.86
+     THE SMALL ONES. Five changes sit on about 9 MB/s of this. The MB/s
+     are the sites' bytes in run 169:
+       P.9   the MovementParameters of HandleMoveToPosition       2.66
+       P.10  the list copy in find_cell_list                      2.80
+       S.7   three copies on a target update's way (a to c)        1.9
+       PC.6  the CollisionRecord of each contact                  0.89
+       S.8   the list of ended collisions                         0.86
+     BUILT, all five: branch physics-allocations, upstream PR #4605,
+     open since 2026-12-13. 66 lines added and 19 removed in four files
+     (MoveToManager, TargetManager, ObjCell, PhysicsObj), comments and
+     one private method with them, where the estimate from reading was
+     about 30; and 250 lines of unit tests. Nothing public changes. Not
+     in master, so the five entries stay.
+     WITH 100 CLIENTS (loadtest-plan.txt C.26, the small runs of the
+     13th's night: master and the change alternated twice, a 60 s
+     allocation trace each), kB/s:
+                                         master   #4605  master   #4605
+       P.9   MovementParameters             753      39     760      54
+       P.10  the list copy                  667       0     699       0
+       S.7   Position and TargetInfo      1,377     677   1,345     818
+       PC.6  CollisionRecord                213      22     274      22
+       S.8   List<uint>                     246      26     250      18
+       the five together                  3,255     765   3,328     912
+       of the allocated bytes             6.74%   1.75%   7.05%   2.04%
+       physics frames, MB/s                9.95    6.84    9.93    7.29
+       all allocation, MB/s                48.3    43.7    47.2    44.7
+     S.7's line is every Position and TargetInfo under TargetManager,
+     so what a to c leave is in it. Server CPU is 3% lower in both
+     pairs (570 and 566 ms/s against 550 and 551) and is not counted as
+     a gain: two runs of master differed by 7% the same evening. NOT
+     RUN at 1,000 clients: the 9 MB/s above is run 169's bytes on the
+     sites, and S.7's 1.9 a calculation.
+     IN THE RIGS (benchmarks/physics-alloc: the real classes of each
+     build with the dat files and a scripted clock; master 11fb77938
+     against the change; three runs of each build, alternated, the
+     same figures in every run):
+       560 creatures that walk, run to a target, stick to it and turn
+       to it, 300 s at 60 updates a second:
+                               2,742 -> 1,237 B a creature and second
+       1,120,000 scripted moves indoors (transition and
+       SetPositionInternal):                     143 -> 101 B a move
+       the same with every 8th object a player:  184 -> 141 B a move
+     The mix is the rig's, not a server's.
+     THE SAME BEHAVIOUR: a build wrote the same file in each of its
+     three runs, and the two builds wrote the same files. The move rig
+     writes a hash of every object's state every 0.1 s (3,000 hashes)
+     and the states at the end: position, motion, the move-to, target
+     tracking with each watcher's last sent position, the sticky state
+     and the collision records. The transit rig writes what each move
+     ended as, and the cells of 3,641 lists whose neighbours it hid
+     (P.10).
+     PLANTED FAULTS (mutate.py in the rig's folder): 24 one-line
+     faults in the changed code, one at a time. The rigs catch 21, and
+     the unit tests by themselves 11 of the 13 in target tracking and
+     the collision table. Not caught: the two of P.9 that change
+     nothing, and a collision end that is not reported to the world
+     object (a line the change leaves alone; a creature's state does
+     not show it).
+     UNIT TESTS: six new ones (CollisionTableTests, and two in
+     TargetManagerTests), which pass on master's code as well. 73 pass
+     in ACE.Server.Tests.
+     NOT VERIFIED: a full-size run; mods (a Harmony patch of a changed
+     method, or code that keeps the TargetInfo that
+     PhysicsObj.HandleUpdateTarget is handed or writes to its
+     positions, was not looked for); the retail client; Windows.
      Small, but they reach past the method: S.7's kept position and list
      (about 18 lines, 0.8 to 1.7) and a kept ShadowObj (P.4, about 20
      lines, 2.90).
@@ -2571,7 +2673,8 @@ S.7  [MEDIUM allocation] A target update is copied three times on its
      HandleTargetting is 2.5 MB/s and SendVoyeurUpdate 4.6: about half
      of the updates do not come from the walk but from a watcher being
      added.
-     WHAT COULD GO. Not built:
+     WHAT COULD GO. a to c are BUILT (upstream PR #4605, open since
+     2026-12-13; S.6). d is not. Not in master, so the finding stays.
        a. The second copy in ReceiveUpdate (126): pass TargetInfo. 1
           line. Checked: no consumer writes to the update or keeps the
           TargetInfo. PhysicsObj.HandleUpdateTarget goes to
@@ -2597,6 +2700,23 @@ S.7  [MEDIUM allocation] A target update is copied three times on its
      HandleTargetting's 0.77 and a part of CheckAndUpdateVoyeur's 0.93 of
      Positions that the trace does not separate. That is arithmetic on
      one trace. Mods not checked.
+     MEASURED for a to c: a TargetInfo is 88 B, a Position 48 B, a copy
+     of a TargetInfo with its two positions 184 B. A delivered update
+     is 552 B on master and 272 B with the change (320 B the first one
+     to a new watcher, which makes its LastSentPosition), the Position
+     of the check and MoveToManager's two not counted. With 100 clients
+     (S.6) the Positions and TargetInfos under TargetManager are 1,377
+     and 1,345 kB/s on master and 677 and 818 with the change: 45%
+     less, where the arithmetic above gave 40%.
+     WHAT THE WATCHER IS HANDED with b: the Position of the check, or
+     the object's own Position where master copied it (AddVoyeur,
+     NotifyVoyeurOfEvent). The watcher copies both positions before it
+     keeps anything, as it already did the object's own. With c only
+     the watched object's thread writes a LastSentPosition in place:
+     a new watcher's entry (AddVoyeur, on the watcher's thread) has
+     none and gets a new one. Two unit tests move the target after an
+     update and read what the watcher and its StickyManager kept. By
+     reading and on one thread; not tested with two.
      Also here: Distance where a squared distance would do (line 80).
      Confidence: the allocations VERIFIED by reading; the shares
      CALCULATED.
@@ -2611,8 +2731,12 @@ S.8  [LOW] A list for every check of ended collisions, and for every
        looks at the table, and handle_all_collisions calls it after
        every transition (2727). In run 169 (S.6) that is 0.86 MB/s under
        SetPositionInternal, nearly all of it empty lists: about 25,000
-       a second. Making the list when the first collision ends is about
-       4 lines. Not built.
+       a second.
+       BUILT: the list is made when the first collision ends. One of
+       the five changes of upstream PR #4605 (open since 2026-12-13;
+       S.6). Not in master, so this stays. An empty List<uint> is 32 B.
+       With 100 clients (S.6) List<uint> under physics frames is 246
+       and 250 kB/s on master and 26 and 18 with the change.
      - report_object_collision builds an ObjCollisionProfile for each
        side that reports collisions (3413, 3428). WeenieObject.
        DoCollision(ObjCollisionProfile, ...) does not read it: it calls
@@ -2621,6 +2745,7 @@ S.8  [LOW] A list for every check of ended collisions, and for every
        are public, InqCollisionProfile fills the profile's flags, and a
        mod can read them.
      - The CollisionRecord of the same contact is PC.6: 0.89 MB/s.
+       Built with the list (#4605).
      Confidence: VERIFIED by reading; the rates are run 169's.
 
 S.9  [reference] Newer .NET and C# features, judged against the load
@@ -2636,7 +2761,8 @@ S.9  [reference] Newer .NET and C# features, judged against the load
          MoveToManager, MovementManager, MotionTableManager). Not
          checked: whether a callee writes to it for its caller.
        - CollisionRecord as a readonly record struct: PC.6. The update
-         in place gets the same bytes and leaves the type alone.
+         in place (built, upstream PR #4605) gets the same bytes and
+         leaves the type alone.
      CPU ONLY. Not measured:
        - System.Threading.Lock (.NET 9) for the two objects that
          Physics/ locks: LScape.landblockMutex and LandblockStruct.

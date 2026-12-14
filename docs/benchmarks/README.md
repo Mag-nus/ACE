@@ -78,6 +78,7 @@ folder yet.
 | `socket-checks/` | NT.2, H.A | Two small standalone programs: send cost by receive mode on the same socket, and whether a received `SocketAddress` equals a serialised endpoint. They need no ACE build. |
 | `net-wire/` (wirerig) | NT.3, NM.3, `bugs-network.txt` F.7, I.11-I.13 | The real `NetworkSession` of any ACE build over loopback, to compare what two builds send. Modes: parity (a dump of every datagram), `stress`, `alloc`. See below. |
 | `net-msg/` (msgrig) | NM.3 | The four most frequent messages of any ACE build for random states, to compare the bytes two builds make. Modes: `dump`, `alloc`, `race`. See below. |
+| `physics-alloc/` (physrig) | `perf-physics.txt` P.9, P.10, PC.6, S.6-S.8 | The real physics of any ACE build over the dat files: creatures that walk, chase, stick and turn on a scripted clock, and scripted moves indoors, to compare what two builds do and what they allocate. Modes: `move`, `transit`, `sizes`, `fetch`. See below. |
 
 `net-e2e/results/`, `inbound-actions/results/` and `physics-e2e/results/` hold the
 outputs of the runs the reports quote. The `*-master.txt` files there, and in
@@ -194,6 +195,55 @@ dotnet bin/Release/net10.0/msgrig.dll <ACE build dir> <dat dir> race [messages =
   a message over 4,096 bytes, `race` at a sound that is not 16 bytes, and `mutate.py`
   limits its children to 1 GB a file and 3 GB of heap. Keep such caps in any rig that
   faults are planted in.
+
+### physics-alloc
+
+Made on 2026-12-13 for the five small physics allocation changes (upstream PR #4605).
+Like `net-wire` it is compiled against one build and loads the ACE assemblies of the
+folder given on the command line. It reads the dat files and needs no database and no
+`Config.js`, but for `fetch`.
+
+```
+dotnet bin/Release/net10.0/physrig.dll <ACE build dir> move <dat dir> spawns.txt <out file> [seconds = 60]
+dotnet bin/Release/net10.0/physrig.dll <ACE build dir> transit <dat dir> spawns.txt <out file> [rounds = 40]
+dotnet bin/Release/net10.0/physrig.dll <ACE build dir> sizes
+dotnet bin/Release/net10.0/physrig.dll <ACE build dir> fetch <spawn file>
+```
+
+- **`spawns.txt`** is 560 indoor spawn points of creatures, 70 from each of the eight
+  landblocks that have the most, with each creature's setup, scale, weenie class and
+  motion table. `fetch` wrote it from the world database; run that mode from a folder with
+  the server's `Config.js`.
+- **`move`.** A real `Creature` at every spawn point, updated by
+  `PhysicsObj.update_object` 60 times a second on a scripted clock. One in four walks to
+  points near its spawn point. Two in four run to one of those (`MoveToObject` with a
+  monster's parameters), stick to it for a while and let go. One in four turns to one
+  (`TurnToObject`). Some change stance in the middle of a turn. Every 0.1 s the rig writes
+  a hash of every object's state, and at the end the states: position, motion, move-to,
+  target tracking with each watcher's last sent position, sticky state and collision
+  records. It prints the bytes the updates allocated per creature and second.
+- **`transit`.** A physics object at every spawn point, moved by scripted random steps
+  through `PhysicsObj.transition` and `SetPositionInternal`, as the server's update moves
+  it. The rig writes what each move ended as. `RIG_PLAYERS=8` gives every 8th object a
+  player's guid, so that it keeps what it sees. The last part hides neighbours in a
+  cell's visible-cell map (its keys are the cell numbers without the landblock), so that
+  `ObjCell.find_cell_list` takes cells out of its list. No move of the rig makes it do
+  that.
+- Two builds do the same when their out files are the same (`cmp`). A build writes the
+  same file in every run.
+- **`sizes`.** The bytes of one object of each kind that the change is about.
+- `results/rig-master.txt` (11fb77938) and `results/rig-pr4605.txt` are the three runs of
+  each build that `perf-physics.txt` S.6 quotes, with the md5 of each out file.
+  `results/sizes.txt` is `sizes` on both builds.
+- `mutate.py` plants 24 one-line faults in a copy of the changed source, one at a time,
+  and runs `move` (60 s), `transit` (400 rounds, with and without players) and the unit
+  tests on each: `results/mutate.txt` (21 caught; of the other three, two change nothing
+  in ACE and one is in a line the change leaves alone). `mutate.py count` builds counters
+  into `find_cell_list` instead: `results/count-cells.txt`. Its paths are the test VM's,
+  and it caps its children at 1 GB a file and 3 GB of heap.
+- The rig calls the setter of `Timers.PortalYearTicks` by reflection: that is its clock.
+- The allocation figures are of the second half of a run. The first updates run
+  unoptimised code, which allocates where the optimised code does not.
 
 ### net-transport
 

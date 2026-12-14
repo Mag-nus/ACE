@@ -1,0 +1,10 @@
+rig move:
+    find_cell_list: 1,158,063 calls, 216,774 reached the loop over 461,132 cells, 0 of them took a cell out
+rig transit:
+    find_cell_list in the moves: 1,914,445 calls, 23,050 reached the loop over 51,487 cells, 0 of them took a cell out
+    cell lists with a hidden neighbour: 2,948 with one, 457 with all, 303 with two or more that are not next to the cell
+    find_cell_list in all: 1,918,713 calls, 27,318 reached the loop over 86,124 cells, 2,410 of them took a cell out
+rig transit, players:
+    find_cell_list in the moves: 1,914,445 calls, 23,050 reached the loop over 51,487 cells, 0 of them took a cell out
+    cell lists with a hidden neighbour: 2,948 with one, 457 with all, 303 with two or more that are not next to the cell
+    find_cell_list in all: 1,918,713 calls, 27,318 reached the loop over 86,124 cells, 2,410 of them took a cell out

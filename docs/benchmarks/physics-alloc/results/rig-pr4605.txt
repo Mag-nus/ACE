@@ -1,0 +1,63 @@
+--- run 1
+move, 300 s:
+    560 creatures in 8 landblocks, 0 not placed; 144 walk, 280 chase and stick, 136 turn
+    300 s: 4,143 walks, 16,761 chases (3,427 arrived), 16,571 sticks, 29,276 turn-tos, 69 stance changes in a turn (139 updates began turning and animating), 0 threw
+    at the end: 368 moving to, 293 watchers in the tables, 158 collision records
+    second half: 1,237 B allocated per creature and second
+    all: 3,680 B per creature and second, 0.93 us an update call (JIT warm-up included)
+transit, 2,000 rounds:
+    placed 560, not placed 0
+    cell lists with a hidden neighbour: 2,905 with one, 440 with all, 296 with two or more that are not next to the cell
+    1,120,000 moves, 508 without a transition, 0 threw, 183,504 changed cell
+    second half of the rounds: 101 B allocated per move
+    311 B allocated and 7.5 us per move (all rounds, JIT warm-up included)
+transit, 2,000 rounds, every 8th object a player:
+    placed 560, not placed 0
+    cell lists with a hidden neighbour: 2,905 with one, 440 with all, 296 with two or more that are not next to the cell
+    1,120,000 moves, 508 without a transition, 0 threw, 183,504 changed cell
+    second half of the rounds: 141 B allocated per move
+    391 B allocated and 7.6 us per move (all rounds, JIT warm-up included)
+md5 of the out files: b613f7e389f60aebd4657b5cd8b32a31 (move), 8f1eb4002276a86123bda7c5fcc67e09 (transit), 7cb8e08abda52bcca341daabe8215f24 (with players)
+
+--- run 2
+move, 300 s:
+    560 creatures in 8 landblocks, 0 not placed; 144 walk, 280 chase and stick, 136 turn
+    300 s: 4,143 walks, 16,761 chases (3,427 arrived), 16,571 sticks, 29,276 turn-tos, 69 stance changes in a turn (139 updates began turning and animating), 0 threw
+    at the end: 368 moving to, 293 watchers in the tables, 158 collision records
+    second half: 1,237 B allocated per creature and second
+    all: 3,801 B per creature and second, 0.94 us an update call (JIT warm-up included)
+transit, 2,000 rounds:
+    placed 560, not placed 0
+    cell lists with a hidden neighbour: 2,905 with one, 440 with all, 296 with two or more that are not next to the cell
+    1,120,000 moves, 508 without a transition, 0 threw, 183,504 changed cell
+    second half of the rounds: 101 B allocated per move
+    327 B allocated and 7.4 us per move (all rounds, JIT warm-up included)
+transit, 2,000 rounds, every 8th object a player:
+    placed 560, not placed 0
+    cell lists with a hidden neighbour: 2,905 with one, 440 with all, 296 with two or more that are not next to the cell
+    1,120,000 moves, 508 without a transition, 0 threw, 183,504 changed cell
+    second half of the rounds: 141 B allocated per move
+    377 B allocated and 7.6 us per move (all rounds, JIT warm-up included)
+md5 of the out files: b613f7e389f60aebd4657b5cd8b32a31 (move), 8f1eb4002276a86123bda7c5fcc67e09 (transit), 7cb8e08abda52bcca341daabe8215f24 (with players)
+
+--- run 3
+move, 300 s:
+    560 creatures in 8 landblocks, 0 not placed; 144 walk, 280 chase and stick, 136 turn
+    300 s: 4,143 walks, 16,761 chases (3,427 arrived), 16,571 sticks, 29,276 turn-tos, 69 stance changes in a turn (139 updates began turning and animating), 0 threw
+    at the end: 368 moving to, 293 watchers in the tables, 158 collision records
+    second half: 1,237 B allocated per creature and second
+    all: 3,865 B per creature and second, 0.95 us an update call (JIT warm-up included)
+transit, 2,000 rounds:
+    placed 560, not placed 0
+    cell lists with a hidden neighbour: 2,905 with one, 440 with all, 296 with two or more that are not next to the cell
+    1,120,000 moves, 508 without a transition, 0 threw, 183,504 changed cell
+    second half of the rounds: 101 B allocated per move
+    326 B allocated and 7.4 us per move (all rounds, JIT warm-up included)
+transit, 2,000 rounds, every 8th object a player:
+    placed 560, not placed 0
+    cell lists with a hidden neighbour: 2,905 with one, 440 with all, 296 with two or more that are not next to the cell
+    1,120,000 moves, 508 without a transition, 0 threw, 183,504 changed cell
+    second half of the rounds: 141 B allocated per move
+    412 B allocated and 7.7 us per move (all rounds, JIT warm-up included)
+md5 of the out files: b613f7e389f60aebd4657b5cd8b32a31 (move), 8f1eb4002276a86123bda7c5fcc67e09 (transit), 7cb8e08abda52bcca341daabe8215f24 (with players)
+

@@ -1,0 +1,20 @@
+master:
+    MovementParameters                                           72.0 B
+    Position (a copy)                                            48.0 B
+    TargetInfo (new, no positions)                               88.0 B
+    TargetInfo (a copy, with its two positions)                 184.0 B
+    CollisionRecord                                              32.0 B
+    List<uint> (empty)                                           32.0 B
+    Dictionary<uint, ObjCell>.Values.ToList(), 1 cell(s)         64.0 B
+    Dictionary<uint, ObjCell>.Values.ToList(), 2 cell(s)         72.0 B
+    Dictionary<uint, ObjCell>.Values.ToList(), 3 cell(s)         80.0 B
+pr4605:
+    MovementParameters                                           72.0 B
+    Position (a copy)                                            48.0 B
+    TargetInfo (new, no positions)                               88.0 B
+    TargetInfo (a copy, with its two positions)                 184.0 B
+    CollisionRecord                                              32.0 B
+    List<uint> (empty)                                           32.0 B
+    Dictionary<uint, ObjCell>.Values.ToList(), 1 cell(s)         64.0 B
+    Dictionary<uint, ObjCell>.Values.ToList(), 2 cell(s)         72.0 B
+    Dictionary<uint, ObjCell>.Values.ToList(), 3 cell(s)         80.0 B
