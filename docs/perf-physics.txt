@@ -2628,6 +2628,18 @@ S.6  [reference] Where physics allocates with 1,000 clients: 35.9 MB/s,
          list each caller is handed, by public methods that return a
          List<T> (perf-worldobjects.txt P.6, perf-network.txt P.9), and
          the snapshot arrays made again after each change.
+         LOOKED AT AGAIN 2026-12-14 against master 11fb77938, and not
+         sized. 18 call sites take the lists
+         (GetVisibleTargetsValuesOfTypeCreature 5,
+         GetKnownPlayersValuesAsPlayer 8, GetVisibleObjects 5). By the
+         trace's types, % of the allocated bytes: the lists handed out
+         are PhysicsObj[] 1.62 (GetVisibleObjects), Creature[] 1.16,
+         and List<Player> with its array 1.22; the snapshots are
+         PhysicsObj[] 0.65 and the ids' uint[] 0.81. That last one
+         stands under WorldObject.IsVisibleTarget, 1.1 MB/s beside the
+         8.55: VisibleTargetsContainsKey is inlined into it. A
+         snapshot of Creature or Player would hold a player, whose
+         WorldObject is a weak reference (ObjectMaint.cs:1055).
        - The nodes of M.9, MovementStruct (S.9), ObjCollisionProfile
          (S.8), and what a new object makes.
 

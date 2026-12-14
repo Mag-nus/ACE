@@ -54,6 +54,18 @@ O.1  GetEquippedWeapon family: full scan plus locked reads, per monster tick and
      The pattern already exists in this very file - equippedItemsRatingCache at
      Creature_Equipment.cs:215. At minimum, hoist the property to a local inside
      the lambda.
+     UNDER LOAD (run 169, 1,000 clients, 134.8 MB/s; loadtest-plan.txt
+     C.26): the getters are 1.2 MB/s, 0.91% of the allocated bytes, all
+     of it the boxed enumerator of EquippedObjects.Values
+     (GetEquippedWeapon 0.55, GetEquippedMissileWeapon 0.18,
+     GetEquippedMeleeWeapon 0.12): FirstOrDefault takes the values as an
+     IEnumerable. The lambdas capture nothing and cost no bytes.
+     SIZED 2026-12-14 against master 11fb77938, not built: the bytes
+     need no cache. One private helper that walks the dictionary's
+     values with a foreach and takes the same lambdas, about 20 lines
+     with the eight getters, makes no enumerator object and returns
+     the same item (the same order, the first match). The scans and
+     their locked reads stay.
 
 O.2  Per-attack equipment rescans for imbues and cloak
      Creature_Combat.cs:1293-1295, 1302
@@ -152,6 +164,22 @@ O.6  Top-layer queries: no per-tick memo, group-by plus triple OrderByDescending
      NOTE: bugs-entity-shared.txt S.3 reports that this same registry mutates
      under a READ lock during the heartbeat. Fix that first - it is a data race -
      then optimise here.
+     UNDER LOAD (run 169, 1,000 clients; loadtest-plan.txt C.26): the
+     lookups are 6.6 MB/s, 4.9% of the allocated bytes. By type: the
+     groups' array 0.60%, GroupBy's iterator 0.53, the selector's
+     delegate 0.53 and Select's iterator 0.47, the filter's delegate
+     0.52 and iterator 0.44, the lookup 0.37, the two closures 0.51,
+     the registry's boxed enumerator 0.38, the list returned 0.31.
+     SIZED 2026-12-14 against master 11fb77938, not built: the chain
+     stands three times (PropertiesEnchantmentRegistryExtensions.cs:
+     177-185, 204-214, 245-259). One helper that walks the entries once
+     and keeps the best of each category in the list it returns is
+     about 60 lines with the three callers. It leaves the enumerator
+     and the list: about 5 of the 6.6 MB/s. To return the same list it
+     has to keep the categories in the order of their first entry, and
+     replace an entry only by a strictly better one: the sorts are
+     stable, so the first of equals wins. By reading; not built, not
+     tested. The cache and its clearing stay as they are.
 
 
 SECTION D - PER-TICK AND PER-HEARTBEAT ALLOCATION
@@ -165,6 +193,18 @@ O.7  Per-heartbeat list and LINQ allocation in every container and creature
      each sub-pack - every 5 seconds per container, including every player's 7
      packs.
      FIX: lazily allocate expireItems; plain foreach with continue.
+     UNDER LOAD (run 169; loadtest-plan.txt C.26): 3.1 MB/s, 2.3% of the
+     allocated bytes. Container.Heartbeat's OfType iterator 0.52% and
+     boxed enumerator 0.23; Inventory_Tick's Where iterator 0.62, list
+     0.35 and enumerator 0.21; Creature.Heartbeat's Where iterator 0.20,
+     list 0.10 and enumerator 0.07.
+     SIZED 2026-12-14 against master 11fb77938, not built: about 20
+     lines for the three loops (a foreach with the test inside, the list
+     made at the first item that expires). With O.1's helper, and the
+     equipped Aetheria query of TryProcEquippedItems
+     (WorldObject_Combat.cs:53: a Where with a closure at every proc
+     check, 0.6 MB/s, about 6 lines), that is about 45 lines for about
+     4.9 MB/s.
 
 O.8  CheckMonsters allocates a creature list on every player movement packet
      Player_Monster.cs:17-31, called from Player_Tick.cs:496
@@ -185,6 +225,19 @@ O.9  EmoteManager.GetEmoteSet LINQ chain per idle creature per heartbeat
      load; filter with a single pass.
      (Also reported in perf-managers.txt P.8 - same code, found from both
      sides.)
+     UNDER LOAD (run 169; loadtest-plan.txt C.26): 3.1 to 3.4 MB/s, by
+     which types are counted. GetEmoteSet is inlined into its callers,
+     so the bytes stand under Creature.Attack (0.91% of the allocated
+     bytes), Creature.Heartbeat (0.79), ExecuteEmoteSet (0.46) and
+     GetEmoteSet (0.30): delegates, Where iterators, closures and the
+     OrderBy. More of it comes from creatures that attack than from idle
+     ones.
+     SIZED 2026-12-14 against master 11fb77938, not built: GetEmoteSet
+     (EmoteManager.cs:1513-1555) as one loop with the tests inside,
+     about 30 lines, for nearly all of it. Its eight callers stay. With
+     useRNG it has to return the first of the entries with the lowest
+     Probability above the roll, as the stable OrderBy does. By
+     reading; not built.
 
 O.10 Inventory full re-scan per mutation
      Player_Commerce.cs:321-335 (UpdateCoinValue) ->
@@ -509,6 +562,18 @@ P.8  GetAttackTargets re-reads biota properties per candidate and allocates
      second list plus OrderBy(...).ToList() (a third).
      FIX: hoist `var tolerance = Tolerance;` out of the loop; reuse per-creature
      scratch lists; sort in place with List.Sort.
+     UNDER LOAD (run 169; loadtest-plan.txt C.26): 2.4 MB/s, 1.78% of the
+     allocated bytes: the growing array of GetAttackTargets' list 0.50%,
+     TargetDistance[] 0.41, the TargetDistance objects 0.25, the sort and
+     SelectWeightedDistance's sum 0.40, the lists 0.16.
+     SIZED 2026-12-14 against master 11fb77938, not built: lists that are
+     kept and a sort in place, about 25 lines, for about 1.9 MB/s. The
+     TargetDistance objects stay (a public class). List.Sort is not
+     stable: targets at the same distance could change places, and
+     "nearest" takes the first. Both methods are public and return their
+     list. The four callers in ACE use it at once
+     (Monster_Awareness.cs:143, 176, 217; CombatPet.cs:83); a mod that
+     keeps the list would see it change. Not checked.
 
 P.9  ProjectileSpellType rebuilds an entire Spell object per cast
      WorldObject_Magic.cs:1519 -> SpellProjectile.cs:129-167

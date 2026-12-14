@@ -90,6 +90,21 @@ E.4  DamageEvent allocates 8-10 sub-objects per attack per target
      FIX: make BaseDamage, BaseDamageMod and Creature_BodyPart readonly
      structs; add 2/3/4-argument AdditiveCombine overloads; replace the armor
      LINQ with a manual loop over EquippedObjects.Values into a reused list.
+     UNDER LOAD (run 169, 1,000 clients; loadtest-plan.txt C.26): a
+     monster's melee swing is 2.7 MB/s, 2.02% of the allocated bytes. The
+     DamageEvent itself is 0.74% (0.10 more for players' swings). The
+     swing's delayed action is 0.78: the closure 0.25, its Action 0.17,
+     the ActionChain 0.12, and its element, delegate and tuple 0.24.
+     Target tracking that the swing sets up is 0.33 (a TargetInfo and a
+     TargettedVoyeurInfo; not traced further). This finding's sub-objects
+     are small beside that, 0.50% in all: the armor query 0.31,
+     Creature_BodyPart 0.08, the params float[] 0.07, BaseDamage and
+     BaseDamageMod 0.04.
+     SIZED 2026-12-14 against master 11fb77938, not built: the
+     AdditiveCombine overloads and the armor loop are about 25 lines for
+     about 0.5 MB/s. The DamageEvent is public and handed to its callers,
+     and the delayed action is how every swing is timed: no small fix
+     for those.
 
 E.5  RollBodyPart recomputes a constant with LINQ
      BodyPartTable.cs:62

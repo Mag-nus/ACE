@@ -67,6 +67,42 @@ P.0b  Full LINQ sort of every landblock group, every frame
       actually changes, rather than once per frame. The
       landblockGroups.Sum(...) tick-efficiency calculations immediately
       following are further per-frame LINQ.
+      UNDER LOAD (run 169, 1,000 clients, 531 dungeons and 24-73
+      outdoor landblocks; the number of landblock groups was not
+      logged; loadtest-plan.txt C.26): LandblockManager's three tick
+      methods
+      are 3.7 MB/s as first frames, 2.74% of the allocated bytes:
+        - the sort, twice a tick: its array of groups 0.40%, its
+          double[] of keys 0.37, its int[] of keys and its map 0.33;
+        - the partitioner's buffers, KeyValuePair<long,
+          LandblockGroup>[], 0.45;
+        - in TickSingleThreadedWork a boxed HashSet enumerator for
+          every group, 0.95: LandblockGroup.GetEnumerator returns the
+          interface (LandblockGroup.cs:147). The same foreach inside
+          the two Parallel.ForEach lambdas has no box in the trace.
+      MODEL (2026-12-14: a 70-line program with the pattern copied,
+      580 groups, 4 threads, .NET 10.0.16, two runs; not the
+      server's code):
+                                                 B a tick  us a tick
+        a parallel loop as master writes it  25,000-35,000       130
+        a kept list sorted in place, the
+          same partitioner                   13,000-34,000     26-39
+        a kept list sorted in place, given
+          to Partitioner.Create(list, true)          2,190        25
+        the single-threaded loop                    23,200       5.5
+        the same loop over the HashSet itself            0       1.1
+      The single-threaded loop's 40 B a group makes 1.27 MB/s for 531
+      groups at 60 ticks a second; the trace has 1.28.
+      SIZED, not built: about 20 lines for about 3.4 MB/s. A list that
+      the manager keeps, filled and sorted with List.Sort before each
+      of the two loops; that list given to the partitioner; and the
+      single-threaded loop over the group's own set, by a member
+      beside the public GetEnumerator (mods may call that one).
+      NOT CHECKED: List.Sort is not stable, so groups with equal keys
+      can come in another order, and the list partitioner deals the
+      groups to the threads in another way than the one for an
+      enumerable. Neither changes what is ticked. What they do to the
+      tick's time needs a load test.
 
 P.0c  Time.GetUnixTime() called once per LANDBLOCK instead of once per tick
       LandblockManager.cs:388
@@ -201,6 +237,8 @@ P.8  EmoteManager.GetEmoteSet runs a LINQ chain for every idle creature
      FIX: precompute a per-weenie category set or bitmask on the biota and
      early-out when HeartBeat is absent; replace the chain with one hand-rolled
      loop.
+     UNDER LOAD (run 169) and a size for the loop: perf-worldobjects.txt
+     O.9.
 
 P.9  Quest lookups are linear string scans
      CharacterExtensions.cs:365; QuestManager.cs:142, 151, 427
@@ -237,6 +275,11 @@ P.11 Per-frame allocations in the LandblockManager tick methods (WORLD)
      FIX: reuse a pooled bag or thread-local lists; make the inner Stopwatch a
      LandblockGroup field; replace Sum with a for loop; and skip the efficiency
      calculation entirely when the monitor is off.
+     UNDER LOAD (run 169, 1,000 clients; loadtest-plan.txt C.26): none
+     of the three shows. The trace has no Stopwatch and nothing of Sum
+     under LandblockManager, and the bag's parts are 0.00% of the
+     allocated bytes. Why the Stopwatch of the lambdas is not there was
+     not looked into. What the tick methods do allocate is in P.0b.
 
 P.12 HouseManager startup is O(n^2) over slumlords (STARTUP)
      HouseManager.cs:174, 107-124, 216, 224

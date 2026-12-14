@@ -93,6 +93,13 @@ That night five small allocations of a moving object's physics were built away
 the measurements, and [benchmarks/physics-alloc](benchmarks/README.md) is the rig that
 compares how two builds move, chase, stick and turn.
 
+On the 14th what is left of run 169's list was sized (`loadtest-plan.txt` C.26, "THE SAME
+LIST SIZED"): ten small fixes, about 295 lines of code, sit on about 28 MB/s of the 134.8.
+Two of them are counted from a build (`q28-small`); the others are estimates from reading
+the code, and none is built. Each has its figures in its report: `perf-managers.txt` P.0b
+(the landblock tick, with a model's measurements), `perf-worldobjects.txt` O.1, O.6, O.7,
+O.9 and P.8, `perf-entity-server.txt` E.4, `perf-physics.txt` S.6.
+
 **Measured on a live shard (2026-11-26).** Heap snapshots, counters and traces from
 FrostfACE (~300 players online) are in `perf-managers.txt` Section G (P.14) and
 `perf-database.txt` Section F (Q.13).
