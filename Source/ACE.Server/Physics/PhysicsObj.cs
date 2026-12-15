@@ -53,7 +53,22 @@ namespace ACE.Server.Physics
         public int NumShadowObjects;
         public Dictionary<uint, ShadowObj> ShadowObjects;
         public PhysicsState State;
-        public TransientStateFlags TransientState;
+
+        public TransientStateFlags TransientState
+        {
+            get => transientState;
+            set
+            {
+                var activated = (value & ~transientState & TransientStateFlags.Active) != 0;
+
+                transientState = value;
+
+                if (activated)
+                    WakeWorldObject();
+            }
+        }
+        private TransientStateFlags transientState;
+
         public float Elasticity;
         public float Translucency;
         public float TranslucencyOriginal;
@@ -91,7 +106,35 @@ namespace ACE.Server.Physics
         /// <summary>
         /// This is managed by MovementManager.MotionInterpreter, and should not be updated anywhere else.
         /// </summary>
-        public bool IsAnimating;
+        public bool IsAnimating
+        {
+            get => isAnimating;
+            set
+            {
+                var started = value && !isAnimating;
+
+                isAnimating = value;
+
+                if (started)
+                    WakeWorldObject();
+            }
+        }
+        private bool isAnimating;
+
+        /// <summary>
+        /// Landblock.TickPhysics() updates an object that is not a Creature only while it can need an update.<para />
+        /// Becoming active and starting to animate are two of the ways such an object comes to need one again.
+        /// </summary>
+        private void WakeWorldObject()
+        {
+            var weenieObj = WeenieObj;
+
+            // A Creature is updated on every tick
+            if (weenieObj == null || weenieObj.IsCreature)
+                return;
+
+            weenieObj.WorldObject?.QueuePhysicsWakeUp();
+        }
 
         // this is used by the 1991 branch to determine when physics updates need to be run
         public bool IsMovingOrAnimating => IsAnimating || !PartArray.Sequence.is_first_cyclic() || CachedVelocity != Vector3.Zero || Velocity != Vector3.Zero ||
@@ -2762,7 +2805,7 @@ namespace ACE.Server.Physics
 
             // get the difference between current and previous visible
             //var newlyVisible = visibleObjects.Except(ObjMaint.VisibleObjects.Values).ToList();
-            var newlyOccluded = ObjMaint.GetVisibleObjectsValues().Except(visibleObjects).ToList();
+            var newlyOccluded = ObjMaint.GetVisibleObjectsValuesExcept(visibleObjects);
             //Console.WriteLine("Newly visible objects: " + newlyVisible.Count);
             //Console.WriteLine("Newly occluded objects: " + newlyOccluded.Count);
             //foreach (var obj in newlyOccluded)
@@ -3253,6 +3296,7 @@ namespace ACE.Server.Physics
                     PartArray.RemoveParts(cell);
             }
             NumShadowObjects = 0;   // should be ShadowObjects.Count
+            ShadowObjects.Clear();
             var i = 0;
             while (true)
             {
@@ -3298,7 +3342,8 @@ namespace ACE.Server.Physics
         {
             if (CollisionTable == null || CollisionTable.Count == 0) return;
 
-            var ends = new List<uint>();
+            // most calls end no collision
+            List<uint> ends = null;
 
             foreach (var kvp in CollisionTable)
             {
@@ -3308,8 +3353,13 @@ namespace ACE.Server.Physics
                 var deltaTime = PhysicsTimer.CurrentTime - collision.TouchedTime;
 
                 if (deltaTime > 1.0f || collision.Ethereal && deltaTime > 0.0f || forceEnd)
+                {
+                    ends ??= new List<uint>();
                     ends.Add(collision_id);
+                }
             }
+
+            if (ends == null) return;
 
             foreach (var end in ends)
             {
@@ -4075,7 +4125,16 @@ namespace ACE.Server.Physics
             if (CollisionTable == null)
                 CollisionTable = new Dictionary<uint, CollisionRecord>();
 
-            CollisionTable[obj.ID] = new CollisionRecord(PhysicsTimer.CurrentTime, obj.State.HasFlag(PhysicsState.Ethereal));
+            var ethereal = obj.State.HasFlag(PhysicsState.Ethereal);
+
+            // an object that is touched again keeps its record
+            if (CollisionTable.TryGetValue(obj.ID, out var record))
+            {
+                record.TouchedTime = PhysicsTimer.CurrentTime;
+                record.Ethereal = ethereal;
+            }
+            else
+                CollisionTable.Add(obj.ID, new CollisionRecord(PhysicsTimer.CurrentTime, ethereal));
 
             return report_object_collision(obj, prev_has_contact);
         }
