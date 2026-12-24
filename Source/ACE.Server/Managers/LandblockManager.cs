@@ -833,6 +833,7 @@ namespace ACE.Server.Managers
                             }
 
                             NotifyAdjacents(landblock);
+                            landblock.ClearAdjacents();
                         }
                         else
                             unloadFailed = true;
