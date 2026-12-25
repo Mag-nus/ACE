@@ -1,7 +1,7 @@
 ================================================================================
 ACE.Common - BUG REPORT
 ================================================================================
-Scope   : Source/ACE.Common  (39 files, ~2,800 lines)
+Scope   : Source/ACE.Common  (37 files, ~2,750 lines)
           Cryptography/ (ISAAC, CryptoSystem, Hash32), Extensions/,
           Performance/ (RateMonitor, RateLimiter, trackers), ThreadSafeRandom,
           Time, DerethDateTime, ConfigManager, settings classes
@@ -9,34 +9,37 @@ Date    : 2026-07-25
 Companion document: perf-common.txt
 
 VERIFICATION
-  TRACED BUT NOT RE-VERIFIED : all findings below. Spot-check before fixing.
+  Every finding was traced again at master 6c95d9667 on 2026-12-24, by reading.
+  Only C.3 was modelled, C.1 was timed, and C.10 was run (2026-12-12).
 
 BLAST RADIUS: this project is referenced by every other project. A defect here
 propagates everywhere, so affected callers are named per finding.
 
 FINDINGS FROM THE INITIAL SWEEP (folded in)
 
-C.0a [MEDIUM] Non-atomic increment on a process-wide shared rate limiter
-     Performance/RateLimiter.cs (RegisterEvent, numberOfEventsRegistered++),
-     used via ACE.Server/Network/Session.cs:81
+C.0a [LOW] Non-atomic increment on a process-wide shared rate limiter
+     Performance/RateLimiter.cs:44-56 (RegisterEvent),
+     used via ACE.Server/Network/Session.cs:81, 376-396
+     REACH: only with DDD.EnableDATPatching (default off), while clients patch.
 
      dddDataQueueRateLimiter is `private static readonly` - ONE instance shared
      by every player session. ProcessDDDQueue() is called from
      Session.TickOutbound(), which runs inside
      `Parallel.ForEach(sessionMap, ..., s => s?.TickOutbound())` at
-     NetworkManager.cs:362.
+     NetworkManager.cs:365.
 
      FAILURE: concurrent sessions on different worker threads race on the
      non-atomic `numberOfEventsRegistered++` and on the read-then-reset logic.
      Lost increments let the shared limiter under-count, allowing more than the
      intended 1000 events per minute through.
 
-     FIX: Interlocked.Increment, or a per-session limiter instance if the limit
+     FIX: a lock around RegisterEvent (Interlocked.Increment does not cover its
+     reset of the count), or a per-session limiter instance if the limit
      was meant to be per-session rather than global - worth confirming which
      was intended, since the shared-static choice may itself be the bug.
 
 C.0b [LOW] StringArrayToCharacterName drops the last word of two-word names
-     Extensions/CharacterNameExtensions.cs
+     Extensions/CharacterNameExtensions.cs:17-27
 
          string characterName = nameStrings[startingElement];
          if (nameStrings.Length > 2) { for (i = startingElement+1; ...) ... }
@@ -50,25 +53,34 @@ C.0b [LOW] StringArrayToCharacterName drops the last word of two-word names
 ================================================================================
 
 
-SECTION A - HIGH SEVERITY
+SECTION A - MEDIUM SEVERITY
 ================================================================================
 
 C.1  DerethDateTime date decoding loops once per in-game hour since PY 10
-     DerethDateTime.cs:493 (SetDateTimeFromTicks)
+     DerethDateTime.cs:486-497 (SetDateTimeFromTicks)
 
      The date is derived by incrementing Hour one Derethian hour at a time, so
      cost grows linearly with elapsed wall-clock time.
 
-     FAILURE: PortalYearTicks is roughly 298 million seconds as of 2026, so
-     `round = Ticks / 476.25` is about 626,000 ITERATIONS - each firing the
+     FAILURE: PortalYearTicks is roughly 312 million seconds in December 2026,
+     so `round = Ticks / 476.25` is about 656,000 ITERATIONS - each firing the
      Hour -> Day -> Month -> Year property-setter cascade. Every
      `new DerethDateTime(double)` pays that cost, and it grows by roughly
      66,000 iterations per year.
 
      CALLERS: Timers.cs:39 (CurrentInGameTime) ->
-     WorldObject_Generators.cs:370 CheckTimeOfDayStatus(), called per Day/Night
-     generator per heartbeat ON THE LANDBLOCK TICK THREAD. Also AddTicks,
-     SubtractTicks, SubtractMonths, SubtractDays, SubtractHours.
+     WorldObject_Generators.cs:366-377 CheckTimeOfDayStatus(), called every 5
+     seconds by each Day/Night generator (WorldObject_Tick.cs:115-121) ON THE
+     LANDBLOCK TICK THREAD. Also an admin command (AdminCommands.cs:974-975);
+     AddTicks and the Subtract methods have no caller.
+
+     SIZE (2026-12-24): one call takes 0.36 ms (timed on the load-test VM). The
+     world database (v0.9.287) places 117 Day/Night generators in 17 landblocks,
+     34 of them in one. With all 17 loaded that is under 1% of one core. But the
+     generators of a landblock are made together and stay on the same tick
+     (WorldObject_Tick.cs:76, 121; Landblock.cs:510-526), so the one with 34
+     takes about 12 ms in one tick, every 5 seconds (by reading, not seen in a
+     run).
 
      FIX: compute day/month/year/hour by integer division and modulo on Ticks
      instead of looping.
@@ -83,21 +95,25 @@ C.1  DerethDateTime date decoding loops once per in-game hour since PY 10
 
 C.2  Thread limits are never applied when the config keys are absent
      ThreadConfiguration.cs:35-43, 49-65
+     REACH: a Config.js without the Threading block or without its two
+     multiplier keys. The examples in the repository have both.
 
      The multipliers are applied only inside the property SETTERS, which JSON
      deserialisation never invokes if the key is missing. The field defaults
      (0.34 / 0.66) are therefore reported but never applied.
 
-     FAILURE: a Config.js predating the Threading block - or simply missing the
-     two multiplier keys - leaves LandblockManagerParallelOptions,
-     NetworkManagerParallelOptions and DatabaseParallelOptions
-     MaxDegreeOfParallelism at ParallelOptions' default of -1, i.e. UNLIMITED.
-     Parallel.ForEach then oversubscribes every core. LandblockManager.cs:339
-     computes Math.Min(count, -1) = -1, producing a NEGATIVE tick-efficiency
-     value that then poisons the statistics tracker.
+     FAILURE: the MaxDegreeOfParallelism of LandblockManagerParallelOptions,
+     NetworkManagerParallelOptions and DatabaseParallelOptions stays at
+     ParallelOptions' default of -1, i.e. UNLIMITED: the network tick and the
+     parallel database loads take as many threads as the pool gives. (Without
+     the block landblocks do not tick in parallel: both flags are off by
+     default, :68-70.) With a block that turns them on but lacks the
+     multipliers, LandblockManager.cs:350 computes Math.Min(count, -1) = -1 and
+     the reported tick efficiency is negative.
 
-     CALLERS: LandblockManager.cs:318, 339, 380, 401; PlayerManager.cs:56;
-     RetailShardManager.cs:148, 185; AdminStatCommands.cs:117.
+     CALLERS: LandblockManager.cs:329, 350, 391, 412; NetworkManager.cs:365;
+     PlayerManager.cs:56; ShardDatabase.cs:378, 432, 463, 497;
+     AdminStatCommands.cs:117; the offline tools.
 
      FIX: apply the multipliers explicitly once after ConfigManager.Initialize(),
      not as a deserialisation side effect.
@@ -107,51 +123,30 @@ C.2  Thread limits are never applied when the config keys are absent
      built: about 10 lines.
 
 
-SECTION B - MEDIUM SEVERITY
+SECTION B - LOWER SEVERITY
 ================================================================================
 
-C.3  CryptoSystem search budget saturates permanently, hanging the session
-     Cryptography/CryptoSystem.cs:40-47
-
-     `int g = xors.Count` is captured BEFORE the loop, so the search budget is
-     `256 - unconsumedKeys`. Once xors saturates at 256 the loop body executes
-     zero times and Search can never again advance the keystream.
-
-     FAILURE: every packet lost or never retransmitted leaves a key in xors
-     permanently - nothing evicts. A forged UDP packet with EncryptedChecksum
-     set and an attacker-chosen checksum yields an attacker-chosen key
-     (ClientPacket.cs:144), forcing the server to burn up to 256 ISAAC outputs
-     into xors. After saturation, any legitimate key behind CurrentKey and
-     absent from xors is rejected forever - and VerifyCRC only increments a CRC
-     counter, so the session hangs SILENTLY until timeout rather than
-     terminating with a diagnosable reason.
-
-     CALLERS: ClientPacket.cs:139-148, i.e. all C2S traffic.
-
-     FIX: recompute the remaining budget inside the loop, age keys out, and
-     terminate the session with an explicit reason when the budget is
-     exhausted.
-
-C.4  ISAAC release races the network thread
+C.4  [LOW] ISAAC release races the network thread
      Cryptography/ISAAC.cs:31-48, 24-29
 
      Next() checks the NON-VOLATILE isReleased flag and then dereferences
      randRsl, which ReleaseResources() nulls from another thread.
 
-     FAILURE: a session disconnect (Session.cs:335 -> NetworkSession.cs:1008)
+     FAILURE: a session disconnect (Session.cs:335 -> NetworkSession.cs:1198)
      racing the network thread inside VerifyCRC/Search gives a
-     NullReferenceException at randRsl[offset].
+     NullReferenceException at randRsl[offset]. The listener catches and logs it
+     (ConnectionListener.cs:145-154), and the session is going away anyway, so
+     the cost is a line in the log.
 
      RELATED: CryptoSystem.ReleaseResources is declared `new`, not `override`,
-     so releasing through an ISAAC-typed reference skips the xors cleanup - and
-     SessionConnectionData.IssacServer is NEVER released at all
-     (NetworkSession.cs:1008 releases only CryptoClient).
+     so releasing through an ISAAC-typed reference would skip the xors cleanup;
+     its only caller uses the CryptoSystem type.
 
-     FIX: make the base method virtual, guard release/consume under a lock (or
-     leave the arrays intact and only set the flag), and release IssacServer.
+     FIX: leave the arrays intact and only set the flag. In ACE.Networking:
+     gone, nothing is released.
 
-C.5  SubtractTicks validates the wrong operation
-     DerethDateTime.cs:622
+C.5  [LOW] SubtractTicks validates the wrong operation
+     DerethDateTime.cs:620-626. REACH: no callers.
 
      It validates `Ticks + numOfTicksToSubtract` but then computes
      `Ticks - numOfTicksToSubtract`.
@@ -165,8 +160,9 @@ C.5  SubtractTicks validates the wrong operation
      FIX: validate `Ticks - numOfTicksToSubtract`. SubtractYears:645 does this
      correctly, confirming the intent.
 
-C.6  Real-world to Derethian year conversion double-counts a year for Jan-Mar
-     DerethDateTime.cs:971-973
+C.6  [LOW] Real-world to Derethian year conversion double-counts a year for
+     January to March
+     DerethDateTime.cs:966-976
 
      ConvertFrom_RealWorld_to_Derethian_PY maps the portal year as
      `10 + (Year - 1999)` regardless of month, but months 1-3 map to
@@ -178,15 +174,15 @@ C.6  Real-world to Derethian year conversion double-counts a year for Jan-Mar
      months forward on 1 January and roughly 11 months BACKWARD on 1 April -
      lore time is non-monotonic across those boundaries.
 
-     CALLERS: Player_House.cs:159 (GiveDeed - the value is PERSISTED in
-     deed.LongDesc), Timers.CurrentLoreTime.
+     CALLERS: Player_House.cs:159-171 (GiveDeed - the value is PERSISTED in
+     deed.LongDesc). Timers.CurrentLoreTime has no live reader.
 
      FIX: subtract 1 from convertedYear when Month <= 3.
      ALSO: `convertedDay > 30 -> 30` (line 975) makes the 30th and 31st of
      31-day months produce identical dates, and Feb 29/30 unreachable.
 
 
-C.8  A single non-finite sample poisons a rolling tracker forever
+C.8  [LOW] A single non-finite sample poisons a rolling tracker forever
      Performance/RollingAmountOverTimeTracker.cs:59, 64;
      RollingAmountOverHitsTracker.cs:67-69
 
@@ -194,35 +190,14 @@ C.8  A single non-finite sample poisons a rolling tracker forever
      permanently - `Sum -= NaN` is still NaN even after the value leaves the
      window.
 
-     FAILURE: LandblockManager.cs:340 computes
+     FAILURE: LandblockManager.cs:351 and 413 compute
      `totalSecondsUsedInParallel / (sw.Elapsed.TotalSeconds * totalThreadsUsed)`.
-     With a zero-elapsed tick - or totalThreadsUsed == -1 from C.2 - this is
-     +/-Infinity or NaN, and TickPhysicsEfficiencyTracker.AverageAmount
-     (AdminStatCommands.cs:263) reports NaN for the rest of the server's life.
+     Only an elapsed time of exactly 0 makes this Infinity or NaN, which a
+     Parallel.ForEach practically never has; the average (AdminStatCommands.cs)
+     would then stay NaN for the rest of the server's life.
 
      FIX: reject non-finite inputs in RegisterAmount, or recompute Sum when it
      becomes non-finite.
-
-C.9  ISAAC keystream is determined by 32 bits, from a constant table
-     Cryptography/ISAAC.cs:50-83   [assessment]
-
-     Initialize mixes randRsl (all zeros) into mm and only THEN sets
-     `a = BitConverter.ToUInt32(keyBytes, 0); c = b = a;`.
-
-     CONSEQUENCE: mm[256] is a compile-time constant table identical for every
-     session and every server; the entire keystream is determined by 32 bits,
-     further weakened by a == b == c. SessionConnectionData.cs:54-61 supplies
-     exactly 4 bytes and transmits them in cleartext (matching retail).
-
-     This is obfuscation, not encryption - which matches the original protocol
-     and is not itself a defect. It is recorded here so nobody treats the CRC
-     keys as a security boundary. See also the ISAAC discussion in
-     Section 0 above.
-
-     FIX: document the 32-bit ceiling. Add a `keyBytes.Length < 4` guard to the
-     public constructors - neither ISAAC(byte[]) nor CryptoSystem(byte[])
-     validates length today, so a short seed throws ArgumentException from
-     BitConverter.
 
 C.10 The login request's strings are decoded as UTF-8
      ACE.Server/Network/ClientPacket.cs:72;
@@ -242,7 +217,8 @@ C.10 The login request's strings are decoded as UTF-8
      Game messages are not affected: ClientMessage reads with a cp1252
      reader, and ReadString32L tests the prefix's high bit (#4574).
 
-     FIX: give DataReader the encoding that ClientMessage uses.
+     FIX: give DataReader the encoding that ClientMessage uses. In
+     ACE.Networking: gone (LoginRequestHeader hands out the bytes).
 
 
 SECTION C - INVESTIGATED, NOT A BUG
@@ -250,6 +226,19 @@ SECTION C - INVESTIGATED, NOT A BUG
 Recorded so a later pass does not re-investigate. Several of these are
 non-obvious.
 
+C.3  CryptoSystem (CryptoSystem.cs:40-47) "a search budget that saturates and
+     hangs the session" - no. The keys a failed search passes stay in xors, and
+     the packets they belong to find them there. Only 257 keys that never
+     arrive would exhaust it, and a session does not get past its first missing
+     packet anyway (NetworkSession.cs:439-456, 480-490). In a model of the
+     class (100,000 packets, forged ones mixed in, in order and reordered) no
+     valid packet was rejected. What a search costs: perf-common.txt K.6.
+     In ACE.Networking: a packet's key follows from its sequence, no search.
+C.9  The ISAAC keystream is determined by 32 bits (ISAAC.cs:50-83): mm[256] is
+     the same constant table for every session, a == b == c, and
+     SessionConnectionData.cs:54-61 sends the 4 bytes in clear text. That is the
+     retail protocol: obfuscation, not encryption. Do not treat the CRC keys as
+     a security boundary.
 I.1  ThreadSafeRandom thread-local seeding (ThreadSafeRandom.cs:10) - the
      classic "all threads seed from Environment.TickCount" correlation does NOT
      apply here: every consuming project targets net10.0, where parameterless
@@ -268,11 +257,11 @@ I.3  ThreadSafeRandom.Next(0, 1) at
      coin flip, not a mis-resolved overload.
 I.4  ISAAC.Next() offset walk (ISAAC.cs:38-45) - emits exactly 256 values per
      scramble (255 down to 0, rescramble, 255). No skipped or duplicated word.
-I.5  Hash32 trailing-byte handling (both overloads) - correct for lengths not
-     divisible by 4. Only nit: the byte[] overload uses native-endian
-     BitConverter while the Span overload uses explicit little-endian, and both
-     are live in the packet path (ServerPacket.cs:62 vs ClientPacket.cs:110).
-     Divergent on a big-endian host only.
+I.5  Hash32 trailing-byte handling (all three overloads) - correct for lengths
+     not divisible by 4. Only nit: the byte[] overload uses native-endian
+     BitConverter while the span overloads use explicit little-endian, and both
+     are live in the packet path (PacketHeaderOptional.cs:126 vs
+     WirePacket.cs:63). Divergent on a big-endian host only.
 I.6  DerethDateTime Wintersebb year handling - GetTicksFromDateTime:556-559
      mutating Year looks wrong but exactly compensates for the Month setter's
      `Year--` side effect at line 214. Ugly, correct.
@@ -299,23 +288,15 @@ I.12 Cross-thread reads of RollingAmountOverHitsTracker
 
 SECTION D - SUGGESTED PRIORITY
 ================================================================================
-  1. C.2  Thread limits never applied. It silently disables the entire
-          threading configuration, oversubscribes every core, AND feeds -1 into
-          the stats path (causing C.8). One fix resolves several symptoms.
-  2. C.1  DerethDateTime 626,000-iteration decode, on the landblock tick
+  1. C.1  DerethDateTime 656,000-iteration decode, on the landblock tick
           thread, growing every year. Pure algorithm replacement.
-  3. C.3  CryptoSystem saturation - a remotely induced silent session hang.
-  4. C.4  ISAAC release race and the unreleased IssacServer.
-  5. C.6  Lore-year conversion - persisted into deed text, so wrong values
-          outlive the fix.
-  6. C.5, C.8 - correctness of the diagnostics you would otherwise use to
-          validate everything else. Worth doing early for that reason alone.
-  7. C.9  Documentation plus a length guard.
-  8. C.10 The login reader's encoding - one line; only an account name or
+  2. C.2  Thread limits never applied with an old or cut-down config.
+  3. C.10 The login reader's encoding - one line; only an account name or
           password with a byte of 0x80 or above is affected.
-
-NOTE: C.2 and C.8 form a chain - the missing thread limits produce -1, which
-propagates into the statistics tracker. Fix C.2 first, then C.8 as hardening.
+  4. C.6  Lore-year conversion - persisted into deed text, so wrong values
+          outlive the fix.
+  The rest (C.0a, C.0b, C.4, C.5, C.8) are LOW: with the next change to the
+  file.
 
 ================================================================================
 END OF REPORT

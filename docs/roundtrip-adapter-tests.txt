@@ -2,7 +2,9 @@
 ACE.Adapter ROUND-TRIP TESTS - EXECUTED RESULTS
 ================================================================================
 Run date : 2026-11-24, against master (742fd6621)
-Target   : Source/ACE.Adapter (78 files, ~6,400 lines)
+Target   : Source/ACE.Adapter (74 files, ~6,300 lines). Its code has not changed
+           between that commit and 6c95d9667 (2026-12-24).
+Tests    : 23 (6 round trips, each with booleans true and false, and 11 probes)
 Runtime  : .NET SDK 10.0.115
 
 THESE RESULTS WERE PRODUCED BY RUNNING CODE, NOT BY READING IT.
@@ -38,11 +40,12 @@ Two complementary techniques.
     sets, the JSON layer). These are the high-confidence results.
 
 CRITICAL TECHNIQUE NOTE - WITHOUT THIS THE SUITE FINDS ALMOST NOTHING.
-Every converter wraps its body in a bare `catch { return false; }`. Failures are
-therefore SILENT: the caller sees `false` with no message, no exception, no log.
-The harness installs an AppDomain.FirstChanceException handler, scoped to the
-test's thread, to observe exceptions the converters swallow, and reports their
-stack traces.
+11 of the 15 converters wrap their body in a bare `catch { return false; }` (not
+GDLEConverter.cs:14, 35, 422 and 734). Their failures are SILENT: the caller
+sees `false` with no message, no exception, no log. The harness installs an
+AppDomain.FirstChanceException handler, scoped to the test's thread, to observe
+exceptions the converters swallow, and reports the type, the place and the
+message of each.
 
 SEEDING MUST BE SCHEMA-VALID. Random values make several converters throw for
 reasons that are not defects. The sweep holds these to valid shapes:
@@ -87,8 +90,9 @@ allowed difference.
 
   RT.6 RETRACTED - LandblockInstance.IsLinkChild false after import
       GDLEConverter.TryConvert(Models.Landblock) never assigns it, but its
-      caller GDLELoader.TryConvertLandblocks sets it from the links
-      (GDLELoader.cs:174-176). Not a defect; matches bugs-adapter.txt I.8.
+      callers set it from the links: GDLELoader.cs:174-176 and the import-json
+      command (DeveloperContentCommands.cs:780-797). Not a defect; matches
+      bugs-adapter.txt I.8.
 
   Database keys and timestamps
       Id, LastModified, and the foreign keys ObjectId, EmoteId, RecipeId and
@@ -130,13 +134,12 @@ FORMAT GAPS - the external model has no member to carry the data:
 --------------------------------------------------------------------------------
 5. THE SYSTEMIC FINDING
 --------------------------------------------------------------------------------
-Individually the above are separate defects. Together they point at one problem:
+    ALMOST EVERY FAILURE IN THIS SUBSYSTEM IS SILENT.
 
-    EVERY FAILURE MODE IN THIS SUBSYSTEM IS SILENT.
-
-Each converter ends in `catch { return false; }` with no logging, no exception
-detail, no indication of which field or record failed. A converter that throws
-on one field discards the entire record and reports only `false`.
+11 of 15 converters end in `catch { return false; }` with no logging, no
+exception detail, no indication of which field or record failed. A converter
+that throws on one field discards the entire record and reports only `false`.
+The import commands then print the name of the file, not the reason.
 
 Recommendation, ranked above any individual fix: give the converters a
 diagnostic channel - at minimum log the exception and the identifying key
@@ -153,7 +156,7 @@ mode the findings in bugs-adapter.txt keep describing.
 2. THE THREE ONE-WAY CONVERTERS ARE UNTESTED (section 2).
 3. JSON LAYER BARELY COVERED. One probe takes a weenie through JSON and back.
    The other pairs are tested object-to-object only, so JSON-shape defects
-   (missing property names, casing - bugs-adapter.txt A.5, A.14) would not
+   (types, missing property names, casing - bugs-adapter.txt A.5) would not
    appear here.
 4. COLLECTIONS HELD AT 2 ELEMENTS and recursion capped at depth 4. Deeper or
    wider structures are not explored.

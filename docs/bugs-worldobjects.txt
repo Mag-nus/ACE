@@ -1,7 +1,7 @@
 ================================================================================
 ACE.Server/WorldObjects - BUG REPORT
 ================================================================================
-Scope   : Source/ACE.Server/WorldObjects  (145 files, ~62,500 lines)
+Scope   : Source/ACE.Server/WorldObjects  (145 files, ~62,900 lines)
           WorldObject base, Player_* partials (Inventory, Trade, Commerce,
           Crafting, House, Magic, Death), Creature_*, Container, Vendor,
           Corpse, Chest, item overrides, Managers/EnchantmentManager
@@ -9,24 +9,26 @@ Date    : 2026-07-25
 Companion document: perf-worldobjects.txt
 
 VERIFICATION
-  TRACED BUT NOT RE-VERIFIED : all findings below. Spot-check before fixing.
+  Every finding was read again at master 6c95d9667 (2026-12-24), with its
+  callers. By reading only, except where a load-test run is named.
 
 SECTION 0 - FINDINGS FROM THE INITIAL SWEEP (folded in)
 ================================================================================
 
 
-W.0b [MEDIUM] Burden check bypass for direct side-pack placement
-     Container.cs:502-510 - carries the authors' own comment
+W.0b [LOW] The burden check at the moment of adding is skipped for a side pack
+     Container.cs:500-510 - carries the authors' own comment
      `// bug: should be root owner`
 
      TryAddToInventory applies the encumbrance check only when
-     `this is Player player && burdenCheck`. When an item is routed directly
-     into a side-pack container, `this` is the Container sub-object rather than
-     the Player, so the check silently no-ops.
+     `this is Player player && burdenCheck`. When an item goes straight into a
+     side pack, `this` is the pack, not the Player, and nothing is checked.
 
-     FAILURE: a client request targeting a side-pack's container GUID directly
-     bypasses the carry-capacity limit entirely. Acknowledged by the original
-     authors and still unfixed.
+     REACH: small. The client's requests check the burden of the ROOT owner
+     before anything moves (Player_Inventory.cs:841 put in container, 1556
+     wield, 2286 split to container, 2647 split to wield, 2891 merge). Only
+     weight gained between that check and the adding gets through; for an item
+     on the ground the walk and the pickup animation lie between the two.
 
 W.0c [LOW] TryConsumeFromInventoryWithNetworking can under-consume and still
      report success
@@ -36,19 +38,29 @@ W.0c [LOW] TryConsumeFromInventoryWithNetworking can under-consume and still
      leftReq <= 0, but falls through to an UNCONDITIONAL `return true` even if
      it exhausted all matching stacks before satisfying `amount`.
 
-     Currently only reachable via Player_Commerce.cs:351 (alt-currency vendor
-     spend, pre-validated upstream), so not exploitable today - but any future
-     caller trusting `true` to mean "the full amount was spent" will be wrong.
+     Two callers, and neither can tell:
+       - Player_Commerce.cs:351, the payment of every purchase: Vendor.cs:
+         562-580 has just checked the amount, so nothing goes wrong;
+       - EmoteManager.cs:1317 (TakeItems) tests only that the player has more
+         than none. An emote that asks for 5 takes 3 from a player who has 3,
+         and says "You hand over 5". REACH: custom content. The world
+         database has 254 such emotes, and in every case an emote of the same
+         weenie asks for at least that many of the item (InqOwnsItems; the
+         order of the two was not traced).
+     FIX: `return leftReq <= 0`, but only together with the emote's "take all"
+     (-1), which is passed as int.MaxValue and relies on the unconditional
+     true.
 
 W.0d [LOW] Equipped-item give-back leaves the receiving player bugged
-     Player_Inventory.cs:3361
+     Player_Inventory.cs:3357-3361; Player_Tracking.cs:132-153
 
      Developers document this inline: "Player A equips weapon, gives weapon
      (while equipped) to player B. Player B then gives weapon back to A. Player
      B is now bugged." Root cause noted as
      Player_Tracking.RemoveTrackedEquippedObject() using GameMessageDeleteObject
-     instead of GameMessagePickupEvent. Still present - a live, reproducible
-     client-desync bug in the give path.
+     instead of GameMessagePickupEvent. Not reproduced by us.
+     NOT A SIMPLE SWAP: the todo at Player_Tracking.cs:149 says that sending
+     the PickupEvent, as retail does, makes weapons disappear on relog.
 
 W.0e [INFO] Overly conservative trade burden check (not exploitable)
      Player_Trade.cs:370-391
@@ -59,10 +71,11 @@ W.0e [INFO] Overly conservative trade burden check (not exploitable)
      dupe. Listed for completeness because it sits inside the trade state
      machine being audited.
 
-THEME: this subsystem holds the item and currency economy. The dominant defect
-class is a NON-ATOMIC TRANSFER - an operation that removes from a source and
-adds to a destination without checking both, and without rollback. Nine of the
-fourteen findings below are that shape.
+THEME: this subsystem holds the item and currency economy. The common shape is
+a NON-ATOMIC TRANSFER - an operation that removes from a source and adds to a
+destination without checking both, and without rollback: W.3, W.5, W.6, W.7,
+W.9, W.11, W.13, W.14, W.15. For most of them no trigger was found, because the
+same call has just checked what could fail; the entries say so.
 ================================================================================
 
 
@@ -75,122 +88,17 @@ None open.
 SECTION B - MEDIUM SEVERITY
 ================================================================================
 
-W.3  Failed removals are still processed by the vendor (DUPLICATION)
-     Player_Commerce.cs:201-211
-
-     sellList is passed whole to vendor.ProcessItemsForPurchase even for
-     entries where both TryRemoveFromInventoryWithNetworking and
-     TryDequipObjectWithNetworking failed - only a warning is logged.
-
-     FAILURE: the vendor sets item.ContainerId = vendor.Guid, adds it to
-     UniqueItemsForSale and calls RemoveBiotaFromDatabase() (or Destroy()s it)
-     WHILE the object is still in the player's Inventory. The player is paid,
-     keeps the live object, and can re-buy the same item from the vendor.
-
-     FIX: build a soldItems list of successfully removed items and pass that.
-     REACH (checked 2026-12-09): no way found to make both removals fail.
-     VerifySellItems takes each item from GetAllPossessions() in the same
-     call on the world thread, and the two removals fail only when the item
-     is in none of the main pack, a side pack or the equipped objects
-     (Container.cs:648-687, Creature_Equipment.cs:382). A missing guard, not
-     a known duplication.
-
-W.4  Partial-stack sells sell the entire stack (ITEM LOSS)
-     Player_Commerce.cs:257-267, 201-207
-
-     sellItem.Amount is validated (Amount > StackSize is rejected) and then
-     NEVER USED: the payout uses GetBuyCost(item) - the full stack Value - and
-     the removal removes the whole object.
-
-     FAILURE: sell 1 of a 100-stack and all 100 leave the inventory.
-
-     FIX: split the stack for Amount (as RemoveItemForGive does) before
-     removal and payout.
-
-W.5  Salvage consumes the source, then discards the result of bag creation
-     Player_Crafting.cs:178-183
-
-     TryConsumeFromInventoryWithNetworking(item) destroys the source items;
-     the later TryCreateInInventoryWithNetworking(salvageBag) return value is
-     IGNORED and the bag is never Destroy()ed on failure.
-
-     FAILURE: salvage a stack of 100 low-workmanship items (1 slot) with a full
-     main pack and full side packs. One slot is freed, three bags are produced,
-     two silently vanish - plus leaked GUIDs.
-
-     FIX: check the result; on failure drop the bag to the landblock or destroy
-     it explicitly.
-
-W.6  Stack merge destroys the source before adjusting the target, no rollback
-     Player_Inventory.cs:3126-3129 (full-consume branch; partial-branch mirror at 3166)
-
-     In the full-consume branch, sourceStack is removed and Destroy()ed, THEN
-     AdjustStack(targetStack, amount, ...) runs. If that returns false - for
-     example MaxStackSize data changed under the earlier check, or the target
-     moved - the method simply returns false and the merged items are gone.
-
-     The partial branch has the mirror problem: source decremented, then the
-     target increase can fail.
-
-     FIX: adjust the target first, or restore the source on failure.
-
-W.7  IOU turn-in has no space pre-check and ignores the removal result
-     Player_Inventory.cs:3547-3548 (HandleIOUTurnIn)
-
-     RemoveItemForGive(iouToTurnIn, ..., destroy: true) result is discarded,
-     and TryCreateInInventoryWithNetworking(item) result only gates chat
-     messages.
-
-     FAILURE: turn in an IOU at burden cap or with full packs - the IOU is
-     destroyed, the reward object is created but never added and never
-     destroyed (item loss plus GUID leak). If instead the removal fails, the
-     player keeps the IOU AND receives the reward (duplication).
-
-     FIX: ItemsToReceive pre-check, verify removal succeeded, destroy the
-     reward on add failure.
-
-W.8  Any close marks a corpse looted, bypassing rare and PK protection
-     Corpse.cs:160, 234
-
-     Close() unconditionally sets IsLooted = true, and HasPermission returns
-     true for EVERYONE when IsLooted - checked BEFORE the CorpseGeneratedRare
-     and PkLevel == PK checks.
-
-     FAILURE: kill a level-100+ monster that generated a rare, open the corpse,
-     close it (or walk away) - and any nearby player can now loot the rare.
-     Likewise a PK victim's corpse opens to the world after the killer's first
-     close.
-
-     FIX: restore the commented-out logic so only the victim or killer sets
-     IsLooted, and check rare/PK before the IsLooted shortcut.
-
-W.9  Rent payment moves items with no rollback
-     Player_House.cs:393-404, 453-458
-
-     TryMoveItemForRent removes the item from the player and then calls
-     slumlord.TryAddToInventory(item); on failure the item belongs to NOBODY -
-     removed, not added, not destroyed. TrySplitItemForRent has already
-     decremented the player's stack and destroys the new stack on add failure,
-     so the player is charged and the slumlord receives nothing.
-
-     FIX: re-add to the player's inventory on failure in both paths.
-
 W.10 Unchecked uint accumulation of purchase price
-     Vendor.cs:552-559, with Entity/ItemsToReceive.cs:93, 101
+     Vendor.cs:552-560
 
      totalPrice += cost over all purchased stacks can wrap past 2^32 - the code
-     carries its own `// detect rollover?` TODO. The same request path
-     multiplies client-supplied ItemProfile.Amount by unit encumbrance in int
-     arithmetic with no overflow guard.
+     carries its own `// detect rollover?` TODO.
 
-     FAILURE: buying enough high-value stackable merchandise in one transaction
-     (free slots x max stack x unit value >= 4.29e9) wraps the price to a
-     trivial value, and the pre-validated burden check is likewise unreliable.
-     The free-slot count bounds the classic mass case, so this is currently
-     bounded rather than trivially exploitable - but it is one content change
-     away from being exploitable.
+     FAILURE: a purchase worth more than 4.29e9 in one transaction wraps the
+     price to a small value. The number of free slots times the stack size
+     limits how much one purchase can hold, so it depends on the content.
 
-     FIX: accumulate in ulong or checked; reject amounts above a sane cap.
+     FIX: accumulate in ulong, and refuse a total above uint.MaxValue.
 
 
 SECTION C - LOW / MEDIUM
@@ -229,30 +137,110 @@ W.2  [LOW] Duplicate GUIDs in the item list of a house purchase are counted
      A purchase that fails after some items were consumed gives nothing back:
      no rollback, as in W.9. Not sized.
 
-W.11 A running success flag is used as a per-item guard
+W.3  [LOW] Failed removals are still processed by the vendor
+     Player_Commerce.cs:201-211
+
+     sellList is passed whole to vendor.ProcessItemsForPurchase even for
+     entries where both TryRemoveFromInventoryWithNetworking and
+     TryDequipObjectWithNetworking failed - only a warning is logged. The
+     vendor would then own, or destroy, an object that is still in the
+     player's inventory, and the player would be paid for it.
+
+     FIX: build a soldItems list of successfully removed items and pass that.
+     REACH: no way found to make both removals fail. VerifySellItems takes
+     each item from GetAllPossessions() in the same call on the world thread
+     and drops duplicates (:251), and the two removals fail only when the item
+     is in none of the main pack, a side pack or the equipped objects
+     (Container.cs:645-688, Creature_Equipment.cs:382). A missing guard, not
+     a known duplication.
+
+W.5  [LOW] Salvage consumes the source, then discards the result of the bag's
+     creation
+     Player_Crafting.cs:178-183
+
+     TryConsumeFromInventoryWithNetworking(item) destroys the source items;
+     the later TryCreateInInventoryWithNetworking(salvageBag) return value is
+     IGNORED and the bag is never Destroy()ed on failure.
+
+     REACH: slots do not run out in practice: every salvaged item frees one,
+     and one item gives far less than the 100 units of a bag (:344-350), so
+     there are no more bags than items. An exception would be a stack, and the
+     code itself asks whether a salvageable item can be stacked (:177). What
+     is left is the burden limit, when a bag weighs more than its sources.
+     Both are content, not checked.
+
+     FIX: check the result; on failure drop the bag to the landblock or destroy
+     it explicitly.
+
+W.6  [LOW] Stack merge changes the source before the target, no rollback
+     Player_Inventory.cs:3126-3130 (whole stack), 3156-3168 (part of a stack)
+
+     The source is destroyed (or decremented), THEN AdjustStack(targetStack)
+     runs, and when that returns false the method just returns false: the
+     merged items are gone.
+
+     REACH: no trigger found for two different stacks. AdjustStack (:730-736)
+     fails only when the new size is 0 or less, or above MaxStackSize, and the
+     same call has just tested both (3100, 3106, 3150).
+
+     FIX: adjust the target first, or restore the source on failure.
+
+W.7  [LOW] IOU turn-in has no space pre-check and ignores the removal result
+     Player_Inventory.cs:3547-3548 (HandleIOUTurnIn, 3501-3574)
+
+     RemoveItemForGive(iouToTurnIn, ..., destroy: true) result is discarded,
+     and TryCreateInInventoryWithNetworking(item) result only gates chat
+     messages.
+
+     FAILURE: turn in an IOU at burden cap or with full packs - the IOU is
+     destroyed, the reward object is created but never added and never
+     destroyed (item loss plus GUID leak).
+     REACH: only with the setting iou_trades on (PropertyManager.cs:568,
+     default false), which is also the only source of IOUs
+     (PlayerFactory.cs:631-637). The removal cannot fail: the item was found
+     in the same call.
+
+     FIX: ItemsToReceive pre-check, or destroy the reward and keep the IOU when
+     the reward does not fit.
+
+W.9  [LOW] Rent payment moves items with no rollback
+     Player_House.cs:393-404, 453-458
+
+     TryMoveItemForRent removes the item from the player and then calls
+     slumlord.TryAddToInventory(item); on failure the item belongs to NOBODY.
+     TrySplitItemForRent has already decremented the player's stack and
+     destroys the new stack on add failure.
+
+     REACH: no trigger found. Both test slumlord.CanAddToInventory in the same
+     call before they take anything (:386, 420), and a slumlord has no burden
+     limit.
+
+     FIX: re-add to the player's inventory on failure in both paths.
+
+W.11 [LOW] A running success flag is used as a per-item guard
      Container.cs:589-605, 611-630
 
      In ClearInventory / ClearUnmanagedInventory, after the FIRST failed
      TryRemoveFromInventory every subsequent item is removed from the container
      but never Destroy()ed, because the destroy is gated on
-     `if (success) item.Destroy();`. Chest resets (Chest.Reset ->
-     ClearUnmanagedInventory) hit this.
+     `if (success) item.Destroy();`.
 
-     FAILURE: orphaned world objects with freed container links, plus leaked
-     GUIDs.
+     REACH: no trigger found. The guids are read from the same Inventory in the
+     same call, so each removal succeeds.
 
      FIX: `if (TryRemoveFromInventory(itemGuid, out var item, forceSave))
      item.Destroy(); else success = false;`
 
+W.13 [LOW] Stack decremented before the replacement object is created
+     Player_Inventory.cs:2556-2572 (SplitTo3D); 3578-3598 (RemoveItemForGive)
 
-W.13 Stack decremented before the replacement object is created
-     Player_Inventory.cs:2556-2564 (SplitTo3D); RemoveItemForGive split branch
-
-     In HandleActionStackableSplitTo3D the source is adjusted at 2555; if
-     WorldObjectFactory.CreateNewWorldObject returns null at 2563 the method
+     In HandleActionStackableSplitTo3D the source is adjusted at 2556; if
+     WorldObjectFactory.CreateNewWorldObject returns null at 2564 the method
      returns without restoring the stack. The drop-failure path immediately
      below DOES restore, confirming the intent. RemoveItemForGive's split
      branch has the identical ordering.
+     REACH: only for an item whose weenie is no longer in the world database
+     (the comment at both places).
 
      FIX: create the new stack first (as HandleActionStackableSplitToContainer
      does), or restore on null.
@@ -365,6 +353,7 @@ W.19 A save that fails as a logout starts stops the logout
      while IsLoggingOut. UNVERIFIED: nothing was found that needs the queue
      held back after a failed save, but why the return is there is not
      recorded.
+
 W.20 A logout that waits for a death waits for ever when the death cannot
      finish  [BY READING. Run 162 on vm8, 2026-12-08, tested only players
      that a landblock ticks.]
@@ -376,10 +365,8 @@ W.20 A logout that waits for a death waits for ever when the death cannot
      calls LogOut_Final(true). When that action never runs, the flag stays
      set and no later logout request gets past the return. It never runs
      when no landblock ticks the player:
-       - the lifestone's landblock was unloaded with the player in it
-         (fixed by #4582 on 2026-12-06; every earlier build has it);
        - AddWorldObjectInternal could not place the player there
-         (Landblock.cs:886-906: CurrentLandblock = null, return false);
+         (Landblock.cs:958-980: CurrentLandblock = null, return false);
        - W.19.
      FAILURE: the character is in the world with no landblock and cannot
      log out, and the account gets "character in world" until the forced
@@ -393,7 +380,24 @@ W.20 A logout that waits for a death waits for ever when the death cannot
      injected deaths left out vitae, the corpse and the loss of
      enchantments.) NOT TESTED: a player in no landblock.
      FIX: in LogOut_Inner, when IsInDeathProcess is set and
-     CurrentLandblock is null, call FinalizeLogout.
+     CurrentLandblock is null, call FinalizeLogout. That covers a request
+     made after the landblock was lost. A logout that is already waiting
+     needs its own check: Session.LogOffPlayer does not call LogOut a second
+     time (Session.cs:242-248). NOT CHECKED: whether CurrentLandblock can be
+     null for a moment in an ordinary death.
+
+W.21 [LOW] The first new character empties the create list of the cached
+     "human" weenie
+     Player.cs:109; WorldObject.cs:108; ACE.Entity/Adapter/WeenieConverter.cs:79
+
+     The constructor for a new character clears Biota.PropertiesCreateList. A
+     biota made from a weenie refers to the weenie's own list, so this clears
+     the list of the cached weenie, and all later users of it see it empty.
+     EFFECT: small. Only a creature made from that weenie, with /create human,
+     then has none of its five items. Olthoi players use another weenie and do
+     not clear it (:104-106).
+
+     FIX: `Biota.PropertiesCreateList = null` instead of the Clear. Not built.
 
 
 SECTION D - INVESTIGATED, NOT A BUG
@@ -418,36 +422,43 @@ V.5  AugmentationDevice.cs:130 ignoring the consume result looked like an
      MyInventory before ActOnUse(player, true).
 V.6  Player_Inventory.cs:2448-2465 - the split adds the new stack before
      decrementing the source, but StackSize <= amount is re-validated
-     immediately before at 2383, so AdjustStack cannot fail there.
+     immediately before at 2384, so AdjustStack cannot fail there.
 V.7  Player_Commerce.cs:337-363 SpendCurrency returning null into AddRange
      (Player_Death.cs:517) is unreachable - CoinValue is pre-checked and
      numCoinsDropped > 0 is guarded.
 V.8  Corpse.cs:189-198 - decay timer and fellowship loot-share checks behave as
      documented.
-V.9  WorldObject.cs:838 Destroy() is idempotent via IsDestroyed, and the
+V.9  WorldObject.cs:842 Destroy() is idempotent via IsDestroyed, and the
      container/creature cascade is correct.
+W.4  Player_Commerce.cs:257-267, 201-207 - a sale checks sellItem.Amount and
+     then ignores it: the whole stack is sold and paid for. That is what the
+     client means. The retail client refuses to sell part of a stack, sends
+     amount 1 for a whole stack sold as a single item, and splits a stack
+     before it goes on the sell list (gmVendorUI::SellSingleItem and
+     VendorSellUI::AcceptDragObject in the decompiled 2013 client: decompiled
+     source, not checked against the binary). Honouring the amount would turn
+     the sale of a stack into the sale of one item.
+W.8  Corpse.cs:160, 234 - any close marks a corpse looted, also one that
+     generated a rare, or a player's, and it is then open to everybody. Both
+     are deliberate upstream changes: #3397 (2020, rares) and #4070 (2023,
+     player corpses). The comment at Corpse.cs:140-147 still describes the
+     older rule for permittees. Retail's rule is not verified.
 
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
   1. W.20, W.19 - logouts that never finish. Small guards.
-  2. W.3  Vendor sale of an item that could not be removed - no known
-          trigger (see its REACH note).
-  3. W.8  Corpse rare/PK protection bypass - trivially reachable by normal
-          play, and it silently transfers other players' loot rights.
-  4. W.4, W.5, W.7, W.9 - the remaining non-atomic transfer paths. Fix them as
-          one work item: every one of them is "removed from source, add to
-          destination unchecked, no rollback", and the correct pattern already
-          exists in-tree at Player_Inventory.cs:3350-3377.
-  5. W.6, W.13 - operation ordering in stack split/merge.
-  6. W.10, W.11, W.14, W.15 as follow-up.
+  2. W.16 A Use request on an unknown object while trading. One line moved.
+  3. W.10 The purchase price. A few lines.
+  4. W.14 Corpse loot that does not fit. W.17 with the fix as described.
+  5. The transfers without a known trigger (W.3, W.5, W.6, W.7, W.9, W.11,
+          W.13, W.15): only together with other work in the same code.
   Not on the list: W.2 (see its REACH note).
 
-STRUCTURAL RECOMMENDATION: rather than fixing these one at a time, introduce a
-single helper that performs a checked transfer with rollback and route the
-transfer sites through it. The codebase already demonstrates the correct
-pattern in exactly one place (GiveObjectRequest); every finding above is a site
-that did not use it.
+STRUCTURAL RECOMMENDATION: a single helper that performs a checked transfer with
+rollback would serve all of them. The nearest thing in the code is
+GiveObjectToPlayer (Player_Inventory.cs:3350-3377): it checks the adding and
+gives the item back, and only logs the loss when that fails too.
 
 ================================================================================
 END OF REPORT

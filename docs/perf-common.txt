@@ -1,20 +1,21 @@
 ================================================================================
 ACE.Common - PERFORMANCE REPORT
 ================================================================================
-Scope   : Source/ACE.Common  (39 files, ~2,800 lines)
+Scope   : Source/ACE.Common  (37 files, ~2,750 lines)
           Cryptography/, Extensions/, Performance/, ThreadSafeRandom, Time,
           DerethDateTime, ConfigManager
-Date    : 2026-07-25
+Date    : 2026-07-25, re-read against master 6c95d9667 on 2026-12-24
 Companion document: bugs-common.txt
 
-UNPROFILED. Static analysis with call-site frequency established by grepping
-ACE.Server. Blast radius is repo-wide for every item below.
+Static analysis with call-site frequency established by grepping ACE.Server.
+Where a figure was measured, the item says where. Blast radius is repo-wide for
+every item below.
 
 ALSO FILED AS A CORRECTNESS DEFECT (full detail in bugs-common.txt C.1)
-  DerethDateTime.SetDateTimeFromTicks loops ~626,000 times per construction and
-  is called per Day/Night generator per heartbeat ON THE LANDBLOCK TICK THREAD.
-  That is simultaneously the largest performance defect in this project and a
-  correctness-adjacent bug, and it is documented there as C.1.
+  DerethDateTime.SetDateTimeFromTicks loops ~656,000 times per construction and
+  is called every 5 seconds by each Day/Night generator ON THE LANDBLOCK TICK
+  THREAD: 0.36 ms a call, and about 12 ms in one tick for the landblock that has
+  34 of them. It is documented there as C.1.
 ================================================================================
 
 
@@ -23,34 +24,34 @@ SECTION A - CLOCK-READ STORMS
 
 K.1  Time.GetUnixTime() called once per LANDBLOCK rather than once per tick
      ACE.Common/Time.cs:9-19, called from
-     ACE.Server/Managers/LandblockManager.cs:388, 413, 425
+     ACE.Server/Managers/LandblockManager.cs:399, 424, 436
 
      The call sits INSIDE `foreach (var landblock in landblockGroup)`.
      GetUnixTime is DateTime.UtcNow plus a TimeSpan subtract plus a
-     TotalSeconds divide. The world loop sleeps 1ms
-     (Managers/WorldManager.cs:390), so this runs across hundreds of active
-     landblocks at up to ~1000 loop iterations per second.
+     TotalSeconds divide. Landblocks tick at most 60 times a second
+     (WorldManager.cs:326, 416-419), twice each: with 500 active landblocks
+     about 60,000 calls, or 1 ms, a second. So this is LOW as a cost.
 
      FIX: hoist `var now = Time.GetUnixTime();` above each loop.
 
-     BONUS CORRECTNESS WIN: landblocks within a single tick currently observe
+     THE POINT IS CORRECTNESS: landblocks within a single tick currently observe
      DIFFERENT "now" values, which contradicts the codebase's own treatment of
      Timers.PortalYearTicks as a stable per-frame value.
 
-K.2  Up to 8 UtcNow reads per session per Update()
-     ACE.Server/Network/NetworkSession.cs:190, 206, 212, 215, 220, 223, 234, 251
+K.2  4 to 8 UtcNow reads per session per Update()
+     ACE.Server/Network/NetworkSession.cs:244, 260, 266, 269, 274, 277, 289, 309
 
-     Update() is driven from NetworkManager.cs:362 (Parallel.ForEach over the
-     full sessionMap) every world tick. At 100 sessions and ~1000 ticks/sec
-     that is roughly 800,000 clock reads per second. DateTime.UtcNow is
-     approximately 20-30ns - it is leap-second aware, not a free rdtsc.
+     Update() is driven from NetworkManager.cs:365 (Parallel.ForEach over the
+     full sessionMap) on every pass of the world loop. An idle session reads
+     the clock 4 times, 17 ns each on the load-test VM.
 
-     FIX: one `var now = DateTime.UtcNow;` at the top of Update(). The semantic
-     change is sub-millisecond.
+     FIX: perf-network.txt NT.1, which measured this: a mask of the bundles in
+     use takes an idle session from 182 to 12 ns. One `now` for the whole
+     Update() alone takes it to 111 ns.
 
-     The same pattern appears at ACE.Server/Entity/Landblock.cs:517, 519, 620,
-     623, 626, 629 - 4 UtcNow reads per landblock per tick purely for the 5m
-     and 1h history-clear checks.
+     The same pattern appears at ACE.Server/Entity/Landblock.cs:552, 602, 662
+     and 668 - 4 UtcNow reads per landblock per tick (60 a second) for the
+     heartbeat, the database save and the 5m and 1h history clears.
 
 
 SECTION B - INSTRUMENTATION
@@ -63,20 +64,20 @@ K.3  Instrumentation pays its cost even when disabled
      argument `stopwatch.Elapsed.TotalSeconds` is evaluated at the CALL SITE
      first.
 
-     Landblock.Tick does this 8 times (Entity/Landblock.cs:447, 471, 492, 513,
-     556, 567, 595, 614), each preceded by a stopwatch.Restart(), so roughly 16
+     Landblock.Tick does this 8 times (Entity/Landblock.cs:481, 506, 527, 548,
+     598, 609, 637, 656), each preceded by a stopwatch.Restart(), so roughly 16
      unconditional QueryPerformanceCounter calls per landblock per tick - plus
      Monitor5m/Monitor1h Restart/Pause/Resume/RegisterEventEnd. Each RateMonitor
      wraps its own Stopwatch, and ServerPerformanceMonitor keeps THREE
      RateMonitors per event type, so RegisterEventEnd (lines 223-231) is 3
-     stops plus 3 Elapsed reads.
+     stops plus 3 Elapsed reads while the monitor runs.
 
      FIX: expose a cheap IsRunningCumulative check at the call site, or pass
      the Stopwatch and read Elapsed inside the guard.
 
-     See perf-managers.txt P.1-P.4 for the same cluster from the Managers side,
-     including the finding that Config.js on this checkout has the monitor
-     AUTO-STARTED.
+     See perf-managers.txt P.1-P.4 for the same cluster from the Managers side.
+     The monitor runs only after /serverperformance start or with
+     ServerPerformanceMonitorAutoStart (default false).
 
 
 SECTION C - HOT PRIMITIVES
@@ -89,7 +90,7 @@ K.4  ThreadSafeRandom pays ThreadLocal<T> indirection on every roll
      generation and linked-slot check - roughly 5-10ns, versus about 1ns for a
      plain [ThreadStatic] field read.
 
-     There are 210 call sites in ACE.Server, 90 in Factories/ alone. A single
+     There are 212 call sites in ACE.Server, 90 in Factories/ alone. A single
      loot roll hits it dozens of times (Factories/LootGenerationFactory.cs:49-80
      plus per-item rolls), and combat and enchantment paths call it per swing.
 
@@ -97,30 +98,33 @@ K.4  ThreadSafeRandom pays ThreadLocal<T> indirection on every roll
      the ThreadLocal lookup and the per-thread Random allocation.
 
      *** BLAST RADIUS WARNING: this CHANGES THE RNG STREAM. *** The file's own
-     comment at line 6 refers to unit tests - check them before switching.
+     comment at line 6 refers to unit tests; no test in the repository covers
+     it.
      Also note the inclusive-bounds contract documented in bugs-common.txt I.2;
      Random.Shared.Next is EXCLUSIVE, so the wrapper's semantics must be
-     preserved exactly or every one of those 210 call sites shifts by one.
+     preserved exactly or every one of those 212 call sites shifts by one.
 
-K.5  Hash32.Calculate is scalar and trivially vectorisable
-     ACE.Common/Cryptography/Hash32.cs:8-22, 24-38
+K.5  [LOW] Hash32.Calculate is scalar and trivially vectorisable
+     ACE.Common/Cryptography/Hash32.cs:8-22, 24-38, 40-54
 
      It is a plain sum of little-endian uints - the ideal SIMD shape. It runs
      per packet AND per fragment, in both directions:
-       outbound: Network/ServerPacket.cs:58 (body), once per fragment via
-                 Network/ServerPacketFragment.cs:26, and its header at
-                 PacketFragmentHeader.cs:64
-       inbound:  Network/PacketHeader.cs:64, PacketHeaderOptional.cs:133, and
-                 ClientPacketFragment.cs:31 (two calls per fragment)
+       outbound: Network/WirePacket.cs:63 (header), FragmentCursor.cs:115 (two
+                 calls per fragment), NetworkSession.cs:1055, 1120 and
+                 ServerPacket.cs:90 (optional headers)
+       inbound:  Network/PacketHeader.cs:64, PacketHeaderOptional.cs:126, and
+                 ClientPacketFragment.cs:61 (two calls per fragment)
 
-     Two secondary defects in the Span overload: the loop condition
-     `i < length && i + 4 <= length` (line 12) is redundant, and `data.Slice(i)`
-     (line 13) constructs a new bounds-checked Span every iteration.
+     MEASURED (perf-network.txt NT.10): 32 ns for a full fragment of 448 bytes,
+     5.4 ns for 68 bytes; a Vector128 version takes 7.5-11 and 1.9-3.6 ns.
+
+     Two secondary defects: the loop condition `i < length && i + 4 <= length`
+     (lines 28, 44) is redundant, and `data.Slice(i)` (lines 15, 29) constructs
+     a new bounds-checked Span every iteration.
 
      FIX: MemoryMarshal.Cast<byte, uint>(data) for the body, accumulate with
-     Vector<uint>, horizontal-add the lanes at the end. Expect 4-8x on the
-     dominant loop. It is BIT-EXACT, because unsigned wraparound addition is
-     associative.
+     Vector<uint>, horizontal-add the lanes at the end. It is BIT-EXACT, because
+     unsigned wraparound addition is associative.
 
      Blast radius is contained: the checksum value is unchanged, and
      correctness is directly covered by whether clients can connect at all.
@@ -130,21 +134,32 @@ K.6  ISAAC.Next is cheap; CryptoSystem.Search is the one to watch
 
      ISAAC.Next is an array index plus a decrement, amortising one 256-round
      IsaacScramble over 256 calls - genuinely negligible at one call per
-     outbound encrypted packet (NetworkSession.cs:770). The `if (isReleased)`
+     outbound encrypted packet (NetworkSession.cs:911). The `if (isReleased)`
      branch predicts perfectly.
 
-     The real cost is CryptoSystem.Search, called from Network/ClientPacket.cs:144
-     on EVERY encrypted inbound packet. On a miss it loops up to
-     MaximumEffortLevel (256) doing a HashSet<uint>.Add plus ConsumeKey (itself
-     a second HashSet operation) per iteration - up to roughly 512 hash
-     operations for ONE out-of-order or spoofed packet.
+     The real cost is CryptoSystem.Search, called from
+     Network/ClientPacket.cs:173 on EVERY encrypted inbound packet. On a miss
+     it loops up to MaximumEffortLevel (256) times doing a HashSet<uint>.Add
+     and an ISAAC.Next - up to 256 of each for ONE spoofed packet. The next
+     miss finds the keys already in the set and stops sooner.
 
-     That is an amplification worth rate-limiting. The common in-order case
-     exits at the first `CurrentKey == x` compare, so instrument before
-     optimising.
+     The common in-order case exits at the first `CurrentKey == x` compare, so
+     instrument before optimising. See perf-network.txt P.12. The search does
+     not hang a session (bugs-common.txt C.3).
 
-     See bugs-common.txt C.3, which describes how this same loop can saturate
-     permanently and silently hang a session, and perf-network.txt P.12.
+K.7  EnumHelper.GetFlags builds a list with LINQ and boxing on every call
+     ACE.Common/Extensions/EnumHelper.cs:12-18
+
+     CALLERS: SelectTargetingTactic (WorldObjects/Monster_Awareness.cs:103), for
+     every target search of every monster, and SelectDamageType
+     (ACE.Entity/Enum/DamageType.cs:64).
+
+     MEASURED (loadtest-plan.txt): 1.57% of the allocated bytes with 1,000
+     clients in run 153 (C.25), 3.4 of 134.8 MB/s in run 169 (C.26).
+
+     FIX: pick the tactic from the bits, without the list. Built in q28-small
+     (run 157: gone from the trace; 896 picks the same as before), 25 lines
+     added and 5 removed. No PR.
 
 
 SECTION D - LOOKS EXPENSIVE BUT IS COLD
@@ -153,20 +168,20 @@ Recorded so a later pass does not spend effort here. Several of these look like
 obvious wins and are not worth touching.
 
 D.1  ConfigManager.Config is a plain auto-property the JIT inlines to a static
-     field load. Of 86 ACE.Server references, NONE are per-tick, and
-     NetworkManager.cs:36, 39 already cache into statics. NOT a finding.
+     field load. A few of the 124 ACE.Server references are per tick
+     (LandblockManager.cs:320-412, NetworkManager.cs:365), none per object. NOT
+     a finding.
 D.2  StringExtensions.StartsWithVowel genuinely allocates a whole lowercased
      string to read one character (line 13) - but its only reference
      (WorldObjects/Creature_Combat.cs:991) is COMMENTED OUT.
-D.3  EnumHelper.GetFlags (line 14) boxes every enum value through reflection
-     plus LINQ, but has ZERO callers.
 D.4  DoubleExtensions.FormatChance formats with "F99" - a 100+ character string
      - but is only reached from NetworkStatistics and a Debug.WriteLine.
 D.5  Pluralize, Shuffle and Product are each called from one or two non-hot
      sites.
 D.6  RollingAmountOverHitsTracker.LargestAmount iterates the full ring buffer,
      but is admin-command only.
-D.7  BinaryReaderExtensions is login-path only; TimeSpanExtensions is
+D.7  BinaryReaderExtensions reads the strings of the login and of the messages a
+     player sends (43 call sites), once each; TimeSpanExtensions is
      chat-formatting only. (The login path reads its strings with the
      wrong encoding - bugs-common.txt C.10 - which is not a performance
      matter.)
@@ -174,19 +189,17 @@ D.7  BinaryReaderExtensions is login-path only; TimeSpanExtensions is
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. bugs-common.txt C.1 (DerethDateTime) FIRST. It is the largest single cost
-     in this project by a wide margin, it grows every year, and it sits on the
-     landblock tick thread. It is filed as a bug rather than here only because
-     it is an outright algorithmic defect.
-  2. K.1  Hoist GetUnixTime out of the landblock loop. One line, and it fixes a
-          timestamp-consistency smell at the same time.
-  3. K.2  Single UtcNow snapshot in NetworkSession.Update. One line, removes
-          hundreds of thousands of clock reads per second.
+  1. bugs-common.txt C.1 (DerethDateTime) FIRST. It grows every year and sits on
+     the landblock tick thread. It is filed as a bug rather than here only
+     because it is an outright algorithmic defect.
+  2. K.7  The tactic from the bits. Built and measured, about 25 lines.
+  3. K.2  As perf-network.txt NT.1.
   4. K.3  Guard the instrumentation at the call sites. Coordinate with
           perf-managers.txt P.1-P.4 - it is the same cluster.
-  5. K.5  Vectorise Hash32. Contained blast radius, bit-exact, and it sits on
-          every packet in both directions.
-  6. K.6  Instrument CryptoSystem.Search before doing anything to it.
+  5. K.1  Hoist GetUnixTime out of the landblock loop. Three lines, for the
+          consistent timestamp.
+  6. K.5  Vectorise Hash32 (LOW). K.6: instrument CryptoSystem.Search before
+          doing anything to it.
   7. K.4  ThreadSafeRandom LAST despite being cheap to write - the RNG stream
           change and the inclusive-bounds contract make it the riskiest item
           here, and the win is the smallest.

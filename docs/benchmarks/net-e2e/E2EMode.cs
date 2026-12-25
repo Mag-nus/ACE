@@ -11,7 +11,7 @@ namespace NetE2E
 {
     /// <summary>
     /// Bonus: the whole real inbound path INCLUDING the real ConnectionListener receive loop. A real client socket sends datagrams to the
-    /// real C2S listener port; ConnectionListener.OnDataReceive (BeginReceiveFrom/EndReceiveFrom, thread pool) does everything else.
+    /// real C2S listener port; the real ConnectionListener does everything else.
     /// </summary>
     public static class E2EMode
     {

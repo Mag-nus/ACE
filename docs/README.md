@@ -1,9 +1,11 @@
 # ACE Codebase Audit — Report Index
 
-Read-only review of the ACEmulator codebase (~330,000 lines, 12 subsystems).
+Read-only review of the ACEmulator codebase (~343,000 lines, 12 subsystems).
 Nothing in the source tree was modified; these documents are analysis only.
 
-**Date:** 2026-07-25 · **Reviewed at:** branch `combined` · **Last verified:** 2026-11-23 against `master` (`799a0d096`, through #4549)
+**Date:** 2026-07-25, on branch `combined`. **Last verified:** 2026-12-24 against `master`
+(`6c95d9667`, through #4618): every finding was read again in the code, and the open
+questions about content were asked of the world database (base v0.8.7, patch v0.9.287).
 
 **Scope:** open findings only. Resolved findings have been removed, so finding
 IDs are non-contiguous within each report.
@@ -11,6 +13,10 @@ IDs are non-contiguous within each report.
 **Structure:** exactly one bug report and one performance report per subsystem.
 Each file is self-contained — findings are stated in full where they live, not
 deferred to another document.
+
+**Pull requests:** #4599 to #4618 are merged, so nothing in these reports waits for an
+open one. Not merged: branch `server-migration` (below) and the user's branches
+`thread-pool` and `spell-rows` (deferred on 2026-12-12).
 
 ---
 
@@ -31,12 +37,23 @@ deferred to another document.
 | ACE.Adapter | [bugs-adapter.txt](bugs-adapter.txt) | [perf-adapter.txt](perf-adapter.txt) |
 | ACE.Common | [bugs-common.txt](bugs-common.txt) | [perf-common.txt](perf-common.txt) |
 
+**The libraries ACE.Physics and ACE.Networking** (`Source/`, #4607 and #4608) have no report
+here. Their readmes list how each differs from retail, unfixed mistakes included:
+[ACE.Physics](../Source/ACE.Physics/README.md),
+[ACE.Networking](../Source/ACE.Networking/README.md). ACE.Server does not use them yet: it
+runs on `ACE.Server/Physics` and `ACE.Server/Network`, which is the code that the physics
+and network reports describe. Branch `server-migration` moves the server onto the
+libraries and deletes the old physics, the listener, the session protocol and the packet
+classes, and with them most findings of `bugs-physics.txt`, `perf-physics.txt` and
+`perf-network.txt`. With 1,000 clients it used 17% less CPU and allocated 23% less
+(2026-12-21, `loadtest-plan.txt` C.28). Weigh that before fixing anything in the old code.
+
 Physics received more passes than any other subsystem — three bug passes and three
 performance passes — all consolidated into its two files. In `bugs-physics.txt`,
-pass 3's findings are Section G, and Section H is the cell arrays. A fourth pass
-(2026-12-12) checked every finding there against master and against the decompiled
-client: seven were the client's own behaviour and moved to its Section D, and the
-unbounded cell array turned out to be a different defect (Section H). In
+pass 3's findings are Section G, and Section H is the cell arrays. Two more passes
+(2026-12-12 and 2026-12-24) checked every finding there against master and against the
+decompiled client: eight were the client's own behaviour and moved to its Section D, and
+the unbounded cell array turned out to be a different defect (Section H). In
 `perf-physics.txt`, pass 2 (the coverage gap) is Section F and pass 3 (memory
 layout and GC behaviour) is Section M.
 
@@ -72,33 +89,27 @@ R.V and H.V list what it changed:
 - the R.1 active-list design missed several wake-up sources (those for creatures are
   in R.1 now);
 - H.2 applies to hosts with 6+ vCPU;
-- NT.3's ratio is 2-5x;
 - `ReceiveFromAsync` is no better than an APM receive (NT.2).
 
 It also corrects the fix for `bugs-worldobjects.txt` W.17. Findings it touched carry a
 `[Second review ...]` pointer.
 
-On 2026-12-13 NT.3 was built on the real session (upstream PR #4603, open). Its entry
-has the measurements; [benchmarks/net-wire](benchmarks/README.md) is the rig that
-compares what two builds send. What the rig showed of master's send path is in
+Three changes of 2026-12-13 are in master: each outbound packet is built once, as the
+bytes of its datagram (#4603), the four frequent messages are built without a stream and a
+writer (#4604), and five small allocations of a moving object's physics are gone (#4605).
+Two lines of #4604 still make a stream for every sound and script message; the fix is
+measured, 432 to 328 B for each, and not in a branch (`perf-network.txt` NM.3).
+The rigs that compared two builds for them are [benchmarks/net-wire, net-msg and
+physics-alloc](benchmarks/README.md). What net-wire showed of the send path is in
 `bugs-network.txt` F.7 and I.11-I.13.
 
-The same day the stream and the writer that every message makes (NM.3) were built away
-for the four frequent messages (upstream PR #4604, open). NM.3 has the measurements, and
-[benchmarks/net-msg](benchmarks/README.md) is the rig that compares the messages two
-builds make.
-
-That night five small allocations of a moving object's physics were built away
-(`perf-physics.txt` P.9, P.10, S.7 a-c, PC.6 and S.8; upstream PR #4605, open). S.6 has
-the measurements, and [benchmarks/physics-alloc](benchmarks/README.md) is the rig that
-compares how two builds move, chase, stick and turn.
-
-On the 14th what is left of run 169's list was sized (`loadtest-plan.txt` C.26, "THE SAME
-LIST SIZED"): ten small fixes, about 295 lines of code, sit on about 28 MB/s of the 134.8.
-Two of them are counted from a build (`q28-small`); the others are estimates from reading
-the code, and none is built. Each has its figures in its report: `perf-managers.txt` P.0b
+On 2026-12-14 what is left of run 169's list was sized (`loadtest-plan.txt` C.26, "THE
+SAME LIST SIZED"): ten small fixes, about 295 lines of code, sit on about 28 MB/s of the
+134.8. That is the current list of open allocation work.
+Two of them were built once (`q28-small`, no PR); the others are estimates from reading
+the code. Each has its figures in its report: `perf-managers.txt` P.0b
 (the landblock tick, with a model's measurements), `perf-worldobjects.txt` O.1, O.6, O.7,
-O.9 and P.8, `perf-entity-server.txt` E.4, `perf-physics.txt` S.6.
+O.9 and P.8, `perf-entity-server.txt` E.4, `perf-common.txt` K.7, `perf-physics.txt` S.6.
 
 **Measured on a live shard (2026-11-26).** Heap snapshots, counters and traces from
 FrostfACE (~300 players online) are in `perf-managers.txt` Section G (P.14) and
@@ -143,8 +154,10 @@ Severity-ordered, not effort-ordered.
 
 1. **Exception isolation** in the world tick —
    `bugs-managers.txt` M.0a, `bugs-entity-server.txt` E.0d. An exception in a queued
-   action, a database callback or an object's tick ends the process for everyone.
-   The UDP receive thread and the client-message handlers are guarded.
+   action or an object's tick ends the process for everyone. It happened twice in the
+   load tests of 21 December: the database host went away, and a quest lookup threw on
+   the world thread. The UDP receive thread, the client-message handlers, a session's
+   outbound tick and callbacks on the database thread are guarded.
    *Caveat, since this is the most-cited recommendation here:* catching is not
    free. An exception thrown mid-action leaves game state partially mutated — a
    half-completed transfer, a half-applied teleport — and log-and-continue keeps
@@ -157,8 +170,8 @@ Severity-ordered, not effort-ordered.
    `CreateRandomLootObjects` has a `try/finally` whose `finally` body is entirely
    commented out and which has **no `catch`**, so any loot-generation throw escapes
    through `Creature_Death` into the landblock tick, where nothing catches it either
-   (by reading, not run). That re-rates several loot findings from "empty corpse" to
-   this item's outcome.
+   (by reading, not run). So a loot finding that throws has this item's outcome, not an
+   empty corpse; what is left of those needs custom content or settings.
 2. **Characters restored before `/restoreretailcharacter` skipped staff properties**
    — `bugs-command.txt` X.1. The command (on `combined` and `RetailCharacterImport`)
    skips them now. A character restored earlier from a retail staff character keeps
@@ -166,28 +179,28 @@ Severity-ordered, not effort-ordered.
    components and cloak. Not checked on any shard. Letting any player restore any
    retail character is by design.
 
-**The open high findings, sized** on 2026-12-14 against master 11fb77938 (`combined` for
-X.3): about 340 lines of code for all of them. These are estimates from reading the
-code, none is built or tested, and each finding carries its own figure. The two
-allocation fixes that were estimated the same day and then counted came out at about
-twice the estimate, so read these as low.
+**The high findings that are open.** Sizes are estimates of 2026-12-14 from reading the
+code. None is built or tested. The two allocation fixes that were estimated the same day
+and then counted came out at about twice the estimate, so read these as low.
 
-| Report | Lines for each finding | Sum |
+| Report | Finding | Lines |
 |---|---|---|
-| managers, entity-server | M.0a with E.0d ~60, M.3 ~25, M.4 ~10, M.2 ~8; M.5 is not sized | ~103 |
-| factories | G.6 ~22, G.1 ~20, G.5 ~20, F.1 ~15, G.4 ~8, G.0 ~6 | ~91 |
-| database | D.2 ~35, D.3 ~20 (without the unique index) | ~55 |
-| datloader | A.1–A.6 and A.8 | ~45 |
-| common | C.1 ~20 and ~30 of test, C.2 ~10 | ~30 |
-| adapter | A.5 8–16 | ~12 |
-| command | X.3 ~5; X.1 is a database check, no code | ~5 |
+| managers, entity-server | M.0a with E.0d: exception isolation | ~60 |
+| managers | M.5: emotes that call each other without end kill the process | not sized: measure the stack first |
+| factories | G.0: a `catch` around loot generation | ~6 |
+| datloader | A.1, A.2, A.6, A.8, A.9: a damaged or missing dat hangs or ends the server, mostly at start | ~32 without A.9 |
+| command | X.1: look for such characters on a shard that ran the old command | no code |
+| mod system | MOD.2, MOD.3: only on a server with mods | not sized |
 
-The smallest fix for the worst outcome is G.0 (6 lines). Its catch keeps G.1, G.4, G.5
-and the cantrip-rate case (F.0a, low) inside loot generation on the corpse, generator
-and wielded-treasure paths.
+Everything else that was first filed as high is medium, low or not a bug now. Most of it
+is real in the code, but nothing reaches it with the stock content and the retail client.
+Each such finding has a REACH note that says what it would take.
 
-**Nine of the smallest were checked on 2026-12-14** against the world database (base
-v0.8.7, patch v0.9.287), the decompiled client and the callers. One is still high:
+The smallest fix for the worst outcome is G.0 (6 lines): it keeps every loot finding that
+throws inside loot generation, on the corpse, generator and wielded-treasure paths.
+
+**Nine of the smallest were checked first, on 2026-12-14**, against the world database, the
+decompiled client and the callers. One is still high:
 
 | Finding | Outcome |
 |---|---|
@@ -206,13 +219,11 @@ rare for a PR, and G.3 and W.2 before them. Checks against malformed client mess
 belong in the message handlers of the networking code, not in game code (the user's
 decision, on W.2).
 
-**Largest performance finding** (separate from the list above): `perf-entity-shared.txt`
-E.1 — every Biota property read takes a `ReaderWriterLockSlim`, roughly 10-15x the
-cost of the dictionary lookup it guards. A single player-vs-player melee swing costs
-~150-220 lock acquisitions. The `[Ephemeral]` fast path does not mitigate it: I
-verified only **9 of 404** `PropertyInt` members carry the attribute, and none of the
-combat properties do. Plausibly outweighs everything in the other eleven performance
-reports combined — and carries the largest blast radius, so measure first.
+**RETRACTED: "the largest performance finding"**, `perf-entity-shared.txt` E.1. Every Biota
+property read takes a `ReaderWriterLockSlim`, but a locked read takes 13 ns, 3-4 times the
+plain lookup and not 10-15 times, and with 1,000 clients all read locks of the process are
+0.45% of the CPU samples. No load test had players fighting players, its worst case
+(~150-220 reads a swing). On these figures the change is not worth its risk.
 
 **The two *process-wide* locks in physics are no longer leads.**
 `LandblockManager.GetLandblock` returns a loaded landblock without its lock since
@@ -222,14 +233,12 @@ since #4573, and the load test with 500 clients has no lock wait left to take
 (`perf-physics.txt` F.1). What is left in the physics tick's own loop is a call for
 every creature 60 times a second (R.1).
 
-**Largest memory finding** (measured on a live shard): `perf-managers.txt` P.14.
-`PlayerManager` keeps the full biota of every character, online or not, for the life
-of the process. On FrostfACE (32,840 characters, nearly all knowing ~4,000 spells) the
-spellbooks alone are 2.49 GB, 40% of a 6.2 GB live heap. The figure is the same at 2
-hours and at 69 hours, so it is a fixed startup cost, not a leak. Online players'
-cached EF contexts hold the same spells again as tracked rows, ~0.3 GB more
-(`perf-database.txt` Q.13). The spellbook arrays hold no object references, so they
-are unlikely to lengthen young-GC pauses.
+**The characters in memory:** `perf-managers.txt` P.14. `PlayerManager` keeps the biota of
+every character, online or not, for the life of the process: 12.7 kB each, and ~29 kB more
+for the spell book from the character's first login on. For 30,000 characters that is ~0.4
+GB, and up to ~0.9 GB more. The 2.49 GB of spell books in the FrostfACE dump came from a
+build before #4585 and #4586. Online players' cached EF contexts hold the same spells again
+as tracked rows (`perf-database.txt` Q.13).
 
 **On physics heap pressure specifically:** `perf-physics.txt` Section M: there is **one
 `struct` in the 164-file physics subsystem**, `AFrame`, since #4561. Every other value
@@ -240,9 +249,8 @@ is the practical part: it
 separates cheap Gen0 churn, which should be attacked structurally rather than one
 allocation at a time, from the genuinely *promoted* allocations (M.1 visibility
 lists, M.9 `LinkedList` nodes) that are worth fixing
-individually. Note that `Position`'s reference semantics also *caused* a real bug —
-`bugs-physics.txt` G.14 — so a struct conversion would eliminate that class of
-defect, not just its symptom.
+individually. `Position` as a class also invites aliasing slips such as `bugs-physics.txt`
+G.14 (no code reaches it today).
 
 ---
 
@@ -250,20 +258,20 @@ defect, not just its symptom.
 
 | Report | Question | Verdict |
 |---|---|---|
-| [design-socket-listener-modernisation.txt](design-socket-listener-modernisation.txt) | Modernise the UDP listener — use System.IO.Pipelines? | **Not Pipelines** (wrong tool for datagrams), and not an async receive either: the listener is one blocking thread per port (#4600). Left: the `IPEndPoint` per datagram and `Span` parsing |
-| [design-mod-system.txt](design-mod-system.txt) | Review the mod (plugin) system: bugs, modern standard, cost with no mods | **No cost when idle**; lifecycle bugs MOD.1-16 (hot reload, `/mod find`, command override); move from Harmony-only to explicit extension points |
+| [design-socket-listener-modernisation.txt](design-socket-listener-modernisation.txt) | Modernise the UDP listener — use System.IO.Pipelines? | **Not Pipelines** (wrong tool for datagrams), and not an async receive either: the listener is one blocking thread per port (#4600), and `Span` parsing is in (#4591). Left: the `IPEndPoint` per datagram, D5, D6 and D7 |
+| [design-mod-system.txt](design-mod-system.txt) | Review the mod (plugin) system: bugs, modern standard, cost with no mods | **No cost when idle**; lifecycle bugs MOD.1-18 (hot reload, `/mod find`, command override, shutdown); move from Harmony-only to explicit extension points |
 
 ## Executed tests
 
 | Report | What was run | Outcome |
 |---|---|---|
 | [roundtrip-adapter-tests.txt](roundtrip-adapter-tests.txt) | Round-trip tests over all 6 round-trippable `ACE.Adapter` conversion pairs, on .NET 10 (`Source/ACE.Adapter.Tests`) | All 23 tests pass; no open defects. Gaps: real content corpus, the GDLE JSON layer, the one-way converters |
-| [loadtest-plan.txt](loadtest-plan.txt) | Whole-server `/loadtest` runs on an 8 vCPU Linux VM: baselines, A/B tests of physics and scheduling changes, heap and GC diagnosis | Running; results log updated after each run |
+| [loadtest-plan.txt](loadtest-plan.txt) | Whole-server `/loadtest` runs on an 8 vCPU Linux VM: baselines, A/B tests of physics and scheduling changes, heap and GC diagnosis | Nothing is running or queued. Last runs: 21-22 December, `server-migration` (C.28) |
 
 Unlike the audit reports, that document records **observed program output**, not
 analysis. The result worth pulling out:
 
-- **Every failure in this subsystem is silent.** Each converter ends in
+- **Almost every failure in this subsystem is silent.** 11 of the 15 converters end in
   `catch { return false; }` with no logging, so a failed conversion reports only
   `false`, with no record of which field or record caused it. Finding any of this
   required an `AppDomain.FirstChanceException` handler to observe exceptions the
@@ -274,15 +282,16 @@ analysis. The result worth pulling out:
 
 | Report | Symptom | Status |
 |---|---|---|
-| [issue-duplicate-allegiance-biotas.txt](issue-duplicate-allegiance-biotas.txt) | Duplicate allegiance biotas saved when a new allegiance is created | **Root cause identified** |
+| [issue-duplicate-allegiance-biotas.txt](issue-duplicate-allegiance-biotas.txt) | Duplicate allegiance biotas saved when a new allegiance is created | **Open. Root cause identified**, fix not built |
 
 These are root-cause analyses of *observed* symptoms, so they carry stronger
 evidence than the audit reports — the failure is known to occur, and the analysis
 only has to explain it. The allegiance one traces to a check-then-act where the
 existence check runs synchronously against the database while the create is
 *queued* onto the serialized worker — so the check can run before the write it is
-meant to observe. **It does not require two threads**, which is why it is
-intermittent.
+meant to observe. **It does not require two threads, or two swears:** one swear to a player
+without an allegiance reads the database twice, and makes a second allegiance when the
+second read comes before the first save is done.
 
 ## If your goal is CPU / allocation / GC reduction
 
@@ -290,17 +299,16 @@ For physics and networking, start with the *measured* priority lists:
 - `perf-physics.txt` R.E (which revises Q.E)
 - `perf-network.txt` H.E (which revises G.E)
 
-They supersede the reasoned rankings where the two disagree. Otherwise, start with
+They supersede the reasoned rankings where the two disagree. For the whole server the
+measured list is `loadtest-plan.txt` C.26, "THE SAME LIST SIZED". Otherwise, start with
 **[cpu-gc-plan.txt](cpu-gc-plan.txt)** — a cross-cutting execution plan
 that pulls the CPU and allocation items out of all 12 performance reports and orders
 them by *(expected win × confidence) / risk* rather than by subsystem. It is tiered:
 
-- **Tier 1** — 14 local, low-risk items, several already verified. Safe to apply
-  without measurement, and they reduce noise for everything after.
-- **Measure** — establish a baseline before Tier 2. This is now the binding
-  constraint, not the accuracy of the analysis.
-- **Tier 2 / Tier 3** — the larger wins, but Tier 3 contains *every retraction in
-  this doc set*. Establish the invariant before touching those.
+- **Tier 1** — 10 local, low-risk items, several already verified. Safe to apply
+  without measurement.
+- **Tier 2 / Tier 3** — the larger claimed wins, but Tier 3 contains *most of the
+  retractions*. Establish the invariant before touching those, and measure.
 
 The section below gives the GC **cost model** the plan's ordering rests on; the
 per-subsystem `perf-*.txt` reports give the detail.
@@ -325,11 +333,10 @@ ordering.
   creature's own cell array stays empty, and the transition's is cleared at every reset
   since #4561. What grew was `ShadowObjects`, which is cleared since #4599.
 - **`perf-network.txt` P.8** — `cachedPackets` retains every sent packet for 120
-  seconds: roughly 1 MB per session, so ~200 MB at 200 players, all promoted to Gen2 —
-  when the NAK window (`MaxNumNakSeqIds`) is only 115 packets. Cap by count, not just
-  by age. *(That is a client that never acknowledges. In the load tests' heap dumps a
-  session holds 17-32 cached packets, 5-19 MB in all at 500 and at 1,000 clients:
-  `perf-network.txt` L.2.)*
+  seconds: 0.5-1.4 MB for a session whose client never acknowledges, all promoted to
+  Gen2, when the NAK window (`MaxNumNakSeqIds`) is only 115 packets. Cap by count, not
+  just by age. *(With clients that acknowledge it is small: 17-32 cached packets a session,
+  2-10 MB in all at 500 and at 1,000 clients, `perf-network.txt` L.2.)*
 
 ### Tier 2 — Promotion. Allocations that live long enough to be copied.
 
@@ -350,33 +357,20 @@ ordering.
 
 ### Tier 3 — Volume. Highest raw rate, but attack it structurally.
 
-- **`perf-network.txt` P.2** is the largest single allocation *rate* found anywhere in
-  the audit: `CreateServerFragment` does a full `byte[]` payload copy **per
-  recipient** — estimated ~600k `byte[68]`/sec at 100 mutually-visible players, order
-  40 MB/sec. It is pure Gen0, so cheap per byte. The measured pass found that rate
-  ~12-60x too high for players, and `NT.3` (serialise each packet once) is the fix:
-  built, upstream PR #4603, open since 2026-12-13.
 - **`perf-physics.txt` R.4** — what is left of the physics per-update churn, measured on
   master: 128 B per update on flat ground, a `Sphere` copy in `LandCell.FindEnvCollisions`
   (F.11) and a `ShadowObj` (P.4) for each transition.
 - **`perf-physics.txt` S.6** — where physics allocates with 1,000 clients (run 169):
-  35.9 MB/s, 27% of the server's bytes, site by site. Five small changes sit on about
-  9 MB/s of it: built, upstream PR #4605, open since 2026-12-13 (with 100 clients the
-  five sites fall from 3.3 MB/s to 0.8). S.7 and S.8 are the two sites that had no finding
-  (target tracking, collision reports), and S.9 judges the newer .NET features against
-  that load. The same trace for networking is in `perf-network.txt` under UNDER LOAD.
+  35.9 MB/s, 27% of the server's bytes, site by site. That was before #4605, which takes
+  most of about 9 MB/s of it. S.7 is what is left of target tracking, and S.9 judges the
+  newer .NET features against that load. Networking's share, from the traces of 21 December,
+  is in `perf-network.txt` under UNDER LOAD.
 
-### One multiplier that applies to all of it
+### Which thread allocates does not matter
 
-Allocation on **landblock worker threads** costs more than the same allocation
-elsewhere, because a GC pause there stalls the parallel physics tick for every player
-in that group. That is why loot generation matters despite being bursty
-(`perf-factories.txt` Section H closing note), and it is an argument for prioritising
-physics and loot allocations over equally-sized ones on cold paths.
-*[Measured under load, `perf-physics.txt` S.4-S.5: a collection stops every thread at
-once, wherever the allocation that triggered it ran. What a megabyte costs depends on
-the total allocation rate, not on the thread. Loot and physics still matter for their
-volume.]*
+RETRACTED: that a byte allocated on a landblock worker thread costs more than one elsewhere.
+A collection stops every thread at once, wherever the allocation that triggered it ran
+(measured, `perf-physics.txt` S.4). Loot and physics matter for their volume.
 
 ### Confirm before committing effort
 
@@ -384,13 +378,12 @@ Under the load test (`perf-physics.txt` S.2-S.4, no players) Server GC is on wit
 heaps, and each young collection stops the world for ~25 ms. Volume does cost: one
 stop per ~530 MB allocated (every 160 MB when free memory is low, S.4). With less
 allocation DATAS drops to fewer heaps, and each stop gets longer (S.4).
-The rest is not yet profiled.
-`dotnet-counters` on `gen-0/1/2-gc-count` and `alloc-rate`
-under a populated load settles the ranking above — specifically **whether
-promotion is actually occurring**, which is the premise for putting Tier 1 and 2 ahead
-of Tier 3. Also check `GCSettings.IsServerGC`, since Gen1 cost differs sharply between
-configurations. What survives a collection with 500 clients was measured since:
-`loadtest-plan.txt` D.22.
+
+**Promotion does occur**, and the survivors make the pauses (`loadtest-plan.txt` D.22, 500
+clients): 13.5 MB/s come out of Gen0 and 6.5 out of Gen1, of about 110 allocated, and a
+third less allocation left only an eighth less to survive. What survives: new world objects
+(a quarter of the bytes, 42% of them spell projectiles), the heartbeat list's nodes, motion
+states, target tracking and unacknowledged packets.
 
 ---
 
@@ -401,10 +394,9 @@ verification block. Findings marked **VERIFIED DIRECTLY** were read line by line
 and confirmed; two physics trajectory findings were **VERIFIED EMPIRICALLY** by
 running 200,000 random shots (run again on 2026-12-12: the NaN is real, the projectile
 leak first reported is not), and `bugs-physics.txt` and `bugs-network.txt` say for
-each finding whether it was run, compared with the client or only read (pass of
-2026-12-12). Everything else came from a subagent audit with a
-traced, concrete failure scenario but no independent re-verification — spot-check
-before writing a fix.
+each finding whether it was run, compared with the client or only read. Everything was read
+again on 2026-12-24, its reach and its fix included, and that pass still corrected many of
+the findings. Reading is not running: test before you rely on a fix.
 
 This matters concretely. Two hypotheses I carried into audits turned out to be
 **wrong** (off-by-one RNG in Factories; per-roll table rebuilds), and one subagent
@@ -461,7 +453,7 @@ extra scrutiny:
 
 1. **"Delete it, there are no callers."** ACE ships a **Harmony-based mod system**
    (`ACE.Server/Mods/`) that loads arbitrary assemblies from disk at runtime
-   (`ModContainer.cs:33-41, 202`). Mods can reference any public API, and Harmony
+   (`ModContainer.cs:33-41, 163-202`). Mods can reference any public API, and Harmony
    patches methods at runtime — so "no callers in this solution" does **not** mean
    "no consumers" for anything `public`. Corrected in `perf-physics.txt`
    (`MotionTable` speed dictionaries) and `bugs-physics.txt` (`Command/`): prefer
@@ -493,7 +485,7 @@ extra scrutiny:
 and both were wrong** — one seriously:
 
 - **`ObjectMaint.rwLock` must stay static.** The proposal to make it per-instance
-  would **deadlock the server**. There are twelve cross-instance calls inside
+  would **deadlock the server**. There are eleven cross-instance calls inside
   `ObjectMaint.cs` of the form `obj.ObjMaint.<Method>(PhysicsObj)`, maintaining
   visibility "for both parties" — and they are made *while holding the lock*
   (`AddKnownObject`, from line 279). With one static lock declared
@@ -504,16 +496,12 @@ and both were wrong** — one seriously:
   that the fix must be hoisting the paired writes out of the lock, or a total lock
   order — not changing the field modifier. Corrected in `perf-physics.txt` F.1, which was
   previously and wrongly labelled "the single best change in this document".
-- **The `ObjDesc` invalidation list was incomplete.** Reading both
-  `CalculateObjDesc` implementations shows it depends on `ClothingBase`,
-  `HeadObjectDID`, `PaletteTemplate`, `SetupTableId` and `Shade`, plus — for
-  creatures — `EquippedObjects` and each equipped item's `TopLayerPriority` and
-  `VisualClothingPriority`. So equip/dye/cloak/barber misses **(a)** visual-property
-  changes on a *worn item*, which must propagate to the wearer, and **(b)**
-  `SetupTableId` changes, i.e. `@morph` and every transform — under which a morphed
-  creature would keep rendering its old model to every observer. Corrected in
-  `perf-worldobjects.txt` P.2, which now recommends a version stamp over an
-  enumerated hook list, precisely because enumerating is what failed here.
+- **The `ObjDesc` invalidation list was incomplete, twice.** The first list missed the
+  visual properties of a *worn item* (they change the wearer) and `SetupTableId`; the second
+  still missed the item on a hook and the option to show the helm. `@morph` does not
+  belong on it: it makes a new character. `perf-worldobjects.txt` P.2 has what
+  `CalculateObjDesc` reads today, and why a version stamp needs care as well: the
+  calculation itself writes properties.
 
 **A full sweep of the remaining recommendations was then done, and it found one more
 of the same kind plus two that need re-framing.** The results are worth stating
@@ -529,12 +517,10 @@ because they show *which* kinds of recommendation failed:
   skip condition directly instead. **An existing mechanism being present is not
   evidence it is correct** — that is the third time that exact assumption has failed
   here (`ObjDesc` invalidation, `CellArrayValid`, and the `[Ephemeral]` attribute).
-- **`perf-physics.txt` O.1 — re-framed.** Collapsing the quadratic insertion nesting
-  also reduces the *number of collision-resolution attempts*, so it can change
-  movement outcomes in tight geometry. Valid and worthwhile, but it is a behaviour
-  change to be validated against walking into corners and up stairs — not a free
-  refactor.
-- **Exception isolation — caveated**, see the note under fix #2 above.
+- **`perf-physics.txt` O.1 — retracted.** The quadratic insertion nesting is the client's
+  own: it hands its attempt count on in the same way. It is not the cost it looked like
+  either, as a clean move makes one call.
+- **Exception isolation — caveated**, see the note under fix #1 above.
 
 **What held up:** the "zero-risk" claims that were pure *local dataflow* — redundant
 calls and dead reads, where the surrounding methods were verified side-effect-free.
@@ -543,17 +529,16 @@ claim about *system-level coupling* — locking, persistence, cache invalidation
 is the useful split. Treat a recommendation as reliable in proportion to how local its
 reasoning is.
 
-**the recommendations in this doc set are less reliable than the findings**, and the
+**The recommendations in this doc set are less reliable than the findings**, and the
 ones that sound most confident deserve the most scrutiny. Three of the entries
 originally labelled "the single best change in this document" have now been retracted
 or re-framed.
 
-**No performance report is profiled.** All of it is reasoned from reading call paths
-and weighting by call frequency. The codebase ships instrumentation —
-`ServerPerformanceMonitor`, `RateMonitor` — and those counters should be the
-baseline before and after any change. Note `Config.js:51` on this checkout sets
-`ServerPerformanceMonitorAutoStart: true` while the shipped `.example` default is
-`false`, so that instrumentation's own overhead is live here.
+**Physics and networking are measured, the rest is reasoned** from reading call paths and
+weighting by call frequency, but for the shares that the load tests' traces give
+(`loadtest-plan.txt` D and C.26). Measure before and after any change. The codebase ships
+`ServerPerformanceMonitor` for that; it is off by default, and costs time of its own when
+it is on (`perf-managers.txt` Section A).
 
 **"Investigated, not a bug" sections are deliberate.** Every report has one. They
 record patterns that look wrong but are intentional, with the reason — `Chest.Close`
@@ -566,8 +551,9 @@ effort.
 three bug passes, and *each found more than the last*: 5, then 10, then 14. Pass 3
 found the most because it was aimed deliberately at ~7,900 lines the earlier passes
 never read. That is not the code getting worse; it is evidence that breadth-first
-sampling of a large hand-ported subsystem does not converge quickly. **Every other
-subsystem has had exactly one pass**, so read each report as a lower bound.
+sampling of a large hand-ported subsystem does not converge quickly. **Most other
+subsystems had one pass that looked for bugs**, and the pass of 2026-12-24 only checked what
+it had found, so read each report as a lower bound.
 
 **The most productive lens on ported code is the porting artifact.** Physics is a
 hand-port of the original C++ client engine, and nearly every high-severity finding
@@ -578,11 +564,11 @@ result is discarded; unset `out` params defaulting to `NaN`; a decompiled `goto`
 graph with every branch left commented out. Leading with that lens found far more
 than generic bug patterns did.
 
-**Severity is scoped to reachability.** `bugs-datloader.txt` describes ~170 parsers
+**Severity is scoped to reachability.** `bugs-datloader.txt` describes ~190 parsers
 trusting file-supplied lengths. That reads alarmingly in isolation, but dat files
-are operator-supplied and parsed at startup from local disk — not a remote attack
-surface. Contrast `bugs-network.txt`, where the same *class* of defect is reachable
-by unauthenticated remote input. Don't quote either without its reachability context.
+are operator-supplied and read from local disk — not a remote attack surface. In
+`bugs-network.txt` only F.1 can be reached before a login; the rest takes an account. Don't
+quote either without its reachability context.
 
 ---
 
@@ -590,31 +576,33 @@ by unauthenticated remote input. Don't quote either without its reachability con
 
 Worth knowing before picking up individual fixes.
 
-**Non-atomic transfers.** Nine of thirteen WorldObjects findings share one shape:
-remove from source, add to destination unchecked, no rollback. The correct pattern
-exists in-tree in exactly one place (`Player_Inventory.cs:3350-3377`). A single
-checked-transfer helper would close the whole class.
+**Non-atomic transfers.** Most WorldObjects findings share one shape: remove from source, add
+to destination unchecked, no rollback. For most of them no trigger is known, so they are
+low. The nearest thing to the right pattern is `GiveObjectToPlayer`
+(`Player_Inventory.cs:3350-3377`), which gives the item back and only logs the loss when
+that fails too. A single checked-transfer helper would close the whole class.
 
-**Unvalidated counts as allocation sizes or loop bounds.** Dominates
-`bugs-datloader.txt`, and appears in `bugs-network.txt` (remote) and
-`bugs-database.txt`. In DatLoader one change to `UnpackableExtensions.cs` hardens
-~40 of 51 parsers at once.
+**Unvalidated counts as allocation sizes or loop bounds.** Dominates `bugs-datloader.txt`,
+and appears in `bugs-factories.txt` (rows of the world database). In DatLoader one change to
+`UnpackableExtensions.cs` covers the counted collections of 32 of the 53 file types.
 
 **Guards that don't match what the code reads.** Where one branch guards correctly
 and an adjacent branch doesn't, it's a copy-paste slip, not intent — confirmed
 repeatedly across `bugs-command.txt` and `bugs-managers.txt`.
 
-**Fixes that resolve a bug and a performance problem together.** DatLoader's
-`streamMutex` and block walk, and `UnpackableExtensions`. Sequence
-these together rather than fixing each twice.
+**Fixes that resolve a bug and a performance problem together.** In DatLoader, the count check
+and the pre-sizing in `UnpackableExtensions` (Section E and P.6), and `ReadUnicodeString` (C.1
+and P.8); in ACE.Common, the date loop of `DerethDateTime` (C.1), which costs 0.36 ms a call
+on the landblock tick. Sequence these together rather than fixing each twice.
 
 **One bug that looked like an accidental optimization is the client's behaviour.**
 `bugs-physics.txt` G.13 — `AFrame.Equals` compares a value against itself, so pure
 rotation reads as "unchanged" and skips `transition()` entirely. The client's own
 update compares only the origins at that point, so it skips the transition for a pure
-rotation too (checked 2026-12-12). Fixing `Equals` alone would route every turning
-creature through the full collision path, which the client does not do: change the
-caller to an origin comparison in the same change. Full note in `perf-physics.txt`,
+rotation too (checked 2026-12-12). `Transition.ValidateTransition` calls `Equals` as well, and
+there the client does compare the orientation. Fixing `Equals` alone would route every
+turning creature through the full collision path, which the client does not do: change the
+first caller to an origin comparison in the same change. Full note in `perf-physics.txt`,
 pass 2, Section E.
 
 **Work proportional to content rather than activity.** The landblock tick, broadcast
@@ -626,17 +614,15 @@ lists in `Landblock` — and the same principle applies elsewhere.
 
 ## Suggested next steps
 
-1. Exception isolation — three unguarded entry points (M.0a, E.0d, G.0), re-checked
-   on master 2026-12-14.
-2. Check the characters that `/restoreretailcharacter` restored before it skipped
+1. Decide on `server-migration` first: it replaces the code of most physics and network
+   findings.
+2. Exception isolation — M.0a, E.0d and G.0, re-checked on master 2026-12-24.
+3. Check the characters that `/restoreretailcharacter` restored before it skipped
    staff properties (`bugs-command.txt` X.1).
-3. Spot-verify any finding before acting on it.
-4. Profile against `ServerPerformanceMonitor` before acting on any perf report.
-5. Consider another physics pass. Both remaining gaps are named in
-   `bugs-physics.txt` Section F: `Common/` (7,677 lines, untouched by pass 3) then
-   `MotionTable.cs` against the original client's `CMotionTable` semantics. Compare
-   each candidate with the decompiled client before filing it: seven findings of the
-   first three passes were the client's own code.
+4. Measure before acting on a performance report: a load test, or the harnesses in
+   [benchmarks/](benchmarks/README.md).
+5. No further physics pass: the port was compared with the client function by function for
+   ACE.Physics. What nobody has compared is listed in `bugs-physics.txt` Section F.
 6. Extend the `ACE.Adapter` round-trip tests to a real content corpus, the JSON
    layer for the GDLE pairs and the one-way converters
    (`roundtrip-adapter-tests.txt` section 6).

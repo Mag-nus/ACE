@@ -1,8 +1,8 @@
 ================================================================================
 ACE.Adapter - PERFORMANCE REPORT
 ================================================================================
-Scope   : Source/ACE.Adapter  (78 files, ~6,400 lines)
-Date    : 2026-07-25
+Scope   : Source/ACE.Adapter  (74 files, ~6,300 lines)
+Date    : 2026-07-25, re-read against master 6c95d9667 on 2026-12-24
 Companion document: bugs-adapter.txt
 
 UNPROFILED. Static analysis of call paths.
@@ -31,12 +31,14 @@ R.1  One DB context and round-trip per FILE - the real wall-clock cost
          using (var ctx = new WorldDbContext())
              ctx.Database.ExecuteSqlRaw(...)
 
-     performed once per file, driven from the loops at lines 133, 161, 189,
-     217 and 309. ImportSQLWeenie (lines 915-939) adds a ClearCachedWeenie plus
-     a GetWeenie second query.
+     performed once per file, driven from the loops at lines 133, 161, 189 and
+     217 (JSON) and 309, 338, 366, 394, 422, 450 and 478 (SQL).
+     ImportSQLWeenie (:915-940) then clears the weenie from the cache, loads it
+     again with GetWeenie (17 queries, 21 for a creature) and writes the JSON
+     file.
 
-     So `import-sql all` over N weenies costs N contexts, 2N queries and N file
-     writes, with NO batching and NO transaction.
+     So `import-sql all` over N weenies costs 2N contexts, N scripts and 17N
+     to 21N queries, with NO batching and NO transaction.
 
      FIX: hoist one context and one transaction across the loop.
 
@@ -46,8 +48,8 @@ R.1  One DB context and round-trip per FILE - the real wall-clock cost
 
 R.2  O(n^2) de-duplication scans over the growing output list
      Lifestoned/LifestonedConverter.cs
-       import side: lines 153, 189, 359, 403, 412, 421, 432, 453, 462, 471
-       export side: lines 690, 907, 964, 975, 986, 999, 1033, 1056, 1074
+       import side: lines 153, 170, 192, 362, 406, 415, 424, 435, 456, 465, 474
+       export side: lines 634, 851, 908, 919, 930, 943, 977, 1000, 1018
 
      Each is
      `result.XxxStats.FirstOrDefault(x => x.Key == value.Key) == null` inside a
@@ -59,21 +61,10 @@ R.2  O(n^2) de-duplication scans over the growing output list
 
      FIX: a HashSet<ushort> of seen keys per property class.
 
-     NOTE: bugs-adapter.txt records that two of these de-duplication checks are
-     also CORRECT-BUT-WRONG-COLLECTION bugs. If you are rewriting them for
-     performance, fix the correctness at the same time.
-
-R.3  Attribute lookups repeated three to four times each
-     Lifestoned/LifestonedConverter.cs:561-628
-     `FirstOrDefault(a => a.Type == ...Strength)` is re-evaluated separately
-     for Ranks, LevelFromCp and XpSpent - roughly 30 scans plus 30 enumerator
-     allocations per exported weenie, for 9 distinct lookups.
-     FIX: hoist each to a local.
-
 R.4  Discarded per-iteration allocation plus a linear emote scan
-     Lifestoned/LifestonedConverter.cs:728-732, 890-895
+     Lifestoned/LifestonedConverter.cs:672-676, 834-839
      A fresh EmoteCategoryListing and `new List<Emote>()` are allocated EVERY
-     iteration and then thrown away when existingEC != null. Line 890 is itself
+     iteration and then thrown away when existingEC != null. Line 834 is itself
      a linear scan of result.EmoteTable. Vendor and NPC weenies carry hundreds
      of emotes.
      FIX: a Dictionary<int, EmoteCategoryListing>; allocate on miss only.
@@ -84,12 +75,13 @@ R.5  Worst algorithmic shape in the project - but currently dead code
      accumulates across ALL landblocks, giving
      O(total_instances x total_links).
 
-     HONESTY NOTE: TryConvertLandblocks has ZERO CALLERS anywhere in
-     Source/ - it is a public API surface for external tooling. Biggest defect,
+     HONESTY NOTE: its two public entries, TryLoadLandblocksConverted (:76) and
+     TryLoadWorldSpawnsConverted (:185), have ZERO CALLERS anywhere in
+     Source/ - they are API surface for external tooling. Biggest defect,
      coldest path. Worth fixing only if that API is actually used downstream.
 
 R.6  UTF-16 round-trip on every JSON load
-     23 sites across both loaders, e.g. GDLELoader.cs:18-20,
+     21 sites across both loaders, e.g. GDLELoader.cs:18-20,
      LifestonedLoader.cs:20-22
      `File.ReadAllText` followed by `Deserialize<T>(string)` decodes to UTF-16
      and then transcodes back to UTF-8 inside System.Text.Json.
@@ -102,7 +94,7 @@ Recorded because several are anti-patterns one would EXPECT to find here, and
 they are genuinely absent.
 
 B.1  The cached-JsonSerializerOptions anti-pattern is ABSENT. There is exactly
-     one instance (LifestonedConverter.cs:1121), a reused static; all
+     one instance (LifestonedConverter.cs:1094), a reused static; all
      GDLELoader calls hit System.Text.Json's cached defaults. Correct as-is.
 B.2  There is NO string `+=` in any loop anywhere in the project.
 B.3  GDLEConverter.cs:37-39 builds a dictionary before an early-out - wasteful
@@ -111,25 +103,22 @@ B.4  GetIndex at GDLEConverter.cs:385-401 - a guarded First() over at most 8
      mods.
 B.5  LSDWeenie.cs:129-163 FirstOrDefault properties are [JsonIgnore] and only
      Name is consumed.
-B.6  OrderBy at LifestonedConverter.cs:530 and 751 - tens of items.
-B.7  TryConvertACEWeeniesToLSDJSON (line 1098) has no caller.
+B.6  OrderBy at LifestonedConverter.cs:533 and 695 - tens of items.
+B.7  TryConvertACEWeeniesToLSDJSON (line 1071) has no caller.
 
 
 SECTION C - SUGGESTED PRIORITY
 ================================================================================
   1. R.1  Batch the database work across the import loop. Everything else in
           this report is rounding error beside it.
-  2. R.2  HashSet de-duplication - and fix the two correctness bugs in the same
-          edit (see bugs-adapter.txt).
+  2. R.2  HashSet de-duplication.
   3. R.6  Stream-based deserialisation. Mechanical.
-  4. R.3, R.4 - hoisting and dictionary lookups.
+  4. R.4  Dictionary lookup, allocate on a miss only.
   5. R.5  Only if the external-tooling API is actually used.
 
 REALISTIC ASSESSMENT: unless you are routinely running `import-sql all` over
 the full content set and finding it slow, this whole report can be deferred
-indefinitely. The correctness findings in bugs-adapter.txt are considerably
-more valuable than anything here, because they silently damage content rather
-than merely taking time.
+indefinitely.
 
 ================================================================================
 END OF REPORT

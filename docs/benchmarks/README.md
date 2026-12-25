@@ -1,8 +1,10 @@
-# Benchmarks for the measured deep dive (2026-11-25)
+# Benchmarks for physics and networking
 
-These are the harnesses behind `perf-physics.txt` Sections Q and R and
-`perf-network.txt` Sections G and H. They are standalone console projects. They are not part of `ACE.sln`
-and are not built by the solution.
+These are the harnesses behind `perf-physics.txt` Sections Q to S and
+`perf-network.txt` Sections G and H. They are standalone console projects. They are not
+part of `ACE.sln` and are not built by the solution. They measure `ACE.Server/Physics` and
+`ACE.Server/Network`, which branch `server-migration` replaces with the libraries
+ACE.Physics and ACE.Networking: most of them go when that branch is merged.
 
 ## Building
 
@@ -28,18 +30,23 @@ dotnet bin/Release/net10.0/<Project>.dll <mode>
 
 To point a project at another build, pass `-p:AceBin=/path/to/bin`.
 
-The source tree was `Claude1` @ `867315772` / `0dfa403e0`, the state of upstream
-master through #4553. The network harnesses build against master `fc77a7caf`
-and were run on it on 2026-12-12: `net-e2e` and `net-transport` log through
-Serilog as the server does (#4558), and `net-messages` has the known-player
-list in master's shape (#4573).
+**On master today** (6c95d9667, checked 2026-12-24): every project builds, but for
+`physics-core/AB/B`, which needs a patched ACE.Server, and `RefScan`, which names a version
+of the SDK (see physics-core below). Every mode was started there and runs, but for
+`physics-alloc`'s `fetch`, which was not tried. No figures were taken.
 
-#4600 (one receive thread per listener) and #4602 (the position update without a
-`PositionPack`) were merged on 2026-12-13. The `*-master.txt` results are from before
-them, and `net-e2e` and `net-transport` still name the listener's receive
-`BeginReceiveFrom` in a label and two comments. The figures for #4600 in
-`perf-network.txt` NT.2 come from `net-e2e` with a `paced` mode that is not in this
-folder yet.
+**What the stored results were run on:**
+- The first pass: `Claude1` @ `867315772` / `0dfa403e0`, master through #4553.
+- The `*-master.txt` files, but for those of `net-wire`, `net-msg` and `physics-alloc`
+  (their sections name the commits): master `fc77a7caf` (2026-12-12). That is before #4600 (one
+  receive thread per listener), #4602 to #4604 (the position update, the send path, the
+  messages built without a stream) and #4605 (five physics allocations).
+- `net-e2e/results/listener-master.txt` and `listener-pr4600.txt`: the runs of 2026-12-13
+  that `perf-network.txt` NT.2 quotes, on `fc77a7caf` and on #4600.
+
+The copies of server code in `net-transport` and `net-e2e/docs-copies` (`LegacySession` and
+the like) are of the send path before #4603: the "before" of a comparison, not today's
+server.
 
 ## Reading the results
 
@@ -51,7 +58,7 @@ folder yet.
 - **Let tiered compilation finish before measuring.** A benchmark that ends
   within ~100 ms measures Tier-0 code, where `Enum.HasFlag` boxes and shows
   phantom allocations. The harnesses warm up past tiering.
-- **No dat files or database were used.**
+- **No dat files or database were used**, but by `net-msg` and `physics-alloc`.
   - Physics geometry is fed to the real dat parsers as synthetic byte streams.
   - Messages are built with a stub WorldObject and an uninitialised Session.
   - Where a real type could not be constructed, the code was copied verbatim
@@ -73,17 +80,15 @@ folder yet.
 | `physics-tickloop/` | R.1 | The real `WorldObject.UpdateObjectPhysics` over 1,000-300,000 stub objects that take the early-outs. No arguments. |
 | `landblock-lock/` | R.2 | The real `LandblockManager.GetLandblock` on 1, 2 and 4 threads, against a read lock and a lock-free read. No arguments. |
 | `physics-e2e/` | R.3, R.4 | Real `PhysicsObj.update_object` end to end on synthetic terrain, with each proposed fix built from a source diff. See below. |
-| `net-e2e/` | H.A-H.6 | The real `Session`, `NetworkSession`, `NetworkManager` and `ConnectionListener` over loopback. Modes: `behave`, `tick`, `systemic`, `sendcost`, `flush`, `retained`, `broadcast`, `inbound`, `e2e`, `ack`, `types`; `./run-all.sh` runs them all. |
+| `net-e2e/` | H.A-H.6 | The real `Session`, `NetworkSession`, `NetworkManager` and `ConnectionListener` over loopback. Modes: `behave`, `tick`, `systemic`, `sendcost`, `flush`, `retained`, `broadcast`, `inbound`, `e2e`, `ack`, `types`, `paced` (e2e at a fixed packet rate), `shutdown` (the listeners stopped, and their socket closed), `built` (one frequent message, made and sent: NM.3); `./run-all.sh` runs them all. It runs on builds from before and after #4603 (`PacketCache.cs`). |
 | `inbound-actions/` | IN.1-IN.11 | Real inbound handlers with a Player built by reflection over synthetic biotas. Modes: `appraise`, `find`, `move`, `proto`, `extra`, `count`. |
 | `socket-checks/` | NT.2, H.A | Two small standalone programs: send cost by receive mode on the same socket, and whether a received `SocketAddress` equals a serialised endpoint. They need no ACE build. |
-| `net-wire/` (wirerig) | NT.3, NM.3, `bugs-network.txt` F.7, I.11-I.13 | The real `NetworkSession` of any ACE build over loopback, to compare what two builds send. Modes: parity (a dump of every datagram), `stress`, `alloc`. See below. |
+| `net-wire/` (wirerig) | #4603 (G.C, "THE SEND PATH"), NM.3, `bugs-network.txt` F.7, I.11-I.13 | The real `NetworkSession` of any ACE build over loopback, to compare what two builds send. Modes: parity (a dump of every datagram), `stress`, `alloc`. See below. |
 | `net-msg/` (msgrig) | NM.3 | The four most frequent messages of any ACE build for random states, to compare the bytes two builds make. Modes: `dump`, `alloc`, `race`. See below. |
-| `physics-alloc/` (physrig) | `perf-physics.txt` P.9, P.10, PC.6, S.6-S.8 | The real physics of any ACE build over the dat files: creatures that walk, chase, stick and turn on a scripted clock, and scripted moves indoors, to compare what two builds do and what they allocate. Modes: `move`, `transit`, `sizes`, `fetch`. See below. |
+| `physics-alloc/` (physrig) | #4605 (`perf-physics.txt` F.8, S.6-S.8) | The real physics of any ACE build over the dat files: creatures that walk, chase, stick and turn on a scripted clock, and scripted moves indoors, to compare what two builds do and what they allocate. Modes: `move`, `transit`, `sizes`, `fetch`. See below. |
 
 `net-e2e/results/`, `inbound-actions/results/` and `physics-e2e/results/` hold the
-outputs of the runs the reports quote. The `*-master.txt` files there, and in
-`net-transport/results/` and `net-messages/results/`, are the runs on master
-(2026-12-12).
+outputs of the runs the reports quote.
 
 ### physics-e2e
 
@@ -123,7 +128,7 @@ dotnet out/pg1/PhysE2E.dll measure a
 
 ### net-wire
 
-Made on 2026-12-13 for the send-path change (upstream PR #4603). It is compiled against
+Made on 2026-12-13 for the send-path change (#4603). It is compiled against
 one build (`AceBin`) and loads the ACE assemblies of the folder given on the command
 line, so one binary runs against master's build and a branch's:
 
@@ -144,7 +149,7 @@ dotnet bin/Release/net10.0/wirerig.dll <ACE build dir> alloc [updates = 200000]
 - **`alloc`.** Bytes allocated and time for `EnqueueSend` + `Update`, and the bytes a
   packet holds in the retransmission cache, for eight kinds of send.
   `results/alloc-master.txt` (c19a46bc6) and `results/alloc-pr4603.txt` are the three
-  runs of each build that `perf-network.txt` NT.3 quotes.
+  runs of each build that #4603 was judged by.
 - The rig sets private members of `NetworkSession` by name: `nextSend`, `nextAck`,
   `nextResync`, `lastCachedPacketPruneTime`, `LastRequestForRetransmitTime`, the setter
   of `Timers.PortalYearTicks` and `SocketManager.listeners`.
@@ -154,17 +159,16 @@ dotnet bin/Release/net10.0/wirerig.dll <ACE build dir> alloc [updates = 200000]
 - **Kind 3 messages** (added for #4604) are built before their constructor where the rig
   was compiled for a build that has that constructor: `dotnet build -c Release
   -p:Built=true -p:AceBin=<that build>`. Compiled without it they are stream messages of
-  the same bytes, so the dump of master (plain rig) and of such a build (rig with
-  `Built`) must be the same file. The two variants share the output folder: build one,
+  the same bytes, so the dump of an older build (plain rig) and of one with #4604 (rig
+  with `Built`) must be the same file. The two variants share the output folder: build one,
   run it, then build the other, or build from a copy of the folder. A quarter of the
   random messages and half of the stress mode's are kind 3, and the stress mode reads
   `Data` of shared messages while they are sent.
-- The rig's dumps changed with kind 3 and its scenario. The counts that
-  `perf-network.txt` NT.3 quotes are from the rig before that (28 scenarios).
+- The rig's dumps changed with kind 3 and its scenario (28 scenarios before it).
 
 ### net-msg
 
-Made on 2026-12-13 for the messages built before their constructor (upstream PR #4604).
+Made on 2026-12-13 for the messages built before their constructor (#4604).
 Like `net-wire` it is compiled against one build and loads the ACE assemblies of the
 folder given on the command line. Run it from a folder with the server's `Config.js`; it
 loads the dat files to make its world objects and needs no database.
@@ -198,7 +202,7 @@ dotnet bin/Release/net10.0/msgrig.dll <ACE build dir> <dat dir> race [messages =
 
 ### physics-alloc
 
-Made on 2026-12-13 for the five small physics allocation changes (upstream PR #4605).
+Made on 2026-12-13 for the five small physics allocation changes (#4605).
 Like `net-wire` it is compiled against one build and loads the ACE assemblies of the
 folder given on the command line. It reads the dat files and needs no database and no
 `Config.js`, but for `fetch`.
@@ -233,7 +237,7 @@ dotnet bin/Release/net10.0/physrig.dll <ACE build dir> fetch <spawn file>
   same file in every run.
 - **`sizes`.** The bytes of one object of each kind that the change is about.
 - `results/rig-master.txt` (11fb77938) and `results/rig-pr4605.txt` are the three runs of
-  each build that `perf-physics.txt` S.6 quotes, with the md5 of each out file.
+  each build that #4605 was judged by, with the md5 of each out file.
   `results/sizes.txt` is `sizes` on both builds.
 - `mutate.py` plants 24 one-line faults in a copy of the changed source, one at a time,
   and runs `move` (60 s), `transit` (400 rounds, with and without players) and the unit
@@ -250,7 +254,7 @@ dotnet bin/Release/net10.0/physrig.dll <ACE build dir> fetch <spawn file>
 | Mode | What it measures |
 |---|---|
 | `inbound` | Real ClientPacket parsing against the span-based V2 and V3 prototypes. Packets are built with the server's own ServerPacket code and an ISAAC stream. |
-| `outbound` | A verbatim copy of SendBundle / FlushPackets / SendPacketRaw against the serialise-once prototype, with byte-for-byte parity checks. |
+| `outbound` | A verbatim copy of SendBundle / FlushPackets / SendPacketRaw as they were before #4603, against the serialise-once prototype, with byte-for-byte parity checks. |
 | `tick` | The idle session tick, the P.4 fix exactly as written, and the dirty-mask prototype; also a sweep of the Parallel.ForEach degree of parallelism. |
 | `socket` | Loopback UDP: APM receive, `ReceiveFromAsync(SocketAddress)` and a blocking `ReceiveFrom` thread; `SendTo` with an EndPoint against a SocketAddress. |
 | `micro` | Hash32, IsEnabled, the dispatch closure, params arrays, bundle reuse, retransmit-cache ack variants and statistics contention. |

@@ -19,3 +19,6 @@ $D e2e                        | tee out/e2e.txt           # 2e through the real 
 $D ack                        | tee out/ack.txt           # task 2f                (~40 s)
 $D types                      | tee out/types.txt         # task 3, AllocationSampled (~15 s)
 $D types sampler=tick         | tee out/types-tick.txt    # task 3, GCAllocationTick  (~15 s)
+$D paced                      | tee out/paced.txt         # e2e at a fixed packet rate (~100 s)
+$D shutdown                   | tee out/shutdown.txt      # the listeners stopped, and their socket closed (~4 s)
+$D built                      | tee out/built.txt         # a frequent message from its constructor to the socket (~10 s)

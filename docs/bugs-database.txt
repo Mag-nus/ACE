@@ -1,17 +1,18 @@
 ================================================================================
 ACE.Database - BUG REPORT
 ================================================================================
-Scope   : Source/ACE.Database  (139 files, ~20,000 lines)
+Scope   : Source/ACE.Database  (134 files, ~19,700 lines)
           EF Core over MySQL/MariaDB: AuthenticationDatabase, WorldDatabase
-          (+WithEntityCache), ShardDatabase (+WithCaching), SerializedShardDatabase,
-          ShardConfigDatabase, DatabaseManager, CharacterNames, Adapter/,
-          Extensions/, Models/, OfflineTools/, SQLFormatters/
+          (+WithEntityCache), ShardDatabase (+WithCaching),
+          SerializedShardDatabase, ShardConfigDatabase, DatabaseManager,
+          CharacterNames, Adapter/, Extensions/, Models/, OfflineTools/,
+          SQLFormatters/
 Date    : 2026-07-25
 Companion document: perf-database.txt
 
 VERIFICATION
-  VERIFIED DIRECTLY : D.6 (SQL escaping)
-  TRACED BUT NOT RE-VERIFIED : all others. Spot-check before fixing.
+  All findings re-read against the code 2026-12-24 (master 6c95d9667). By
+  reading: nothing was run.
 
 SECTION 0 - FINDINGS FROM THE INITIAL SWEEP (folded in)
 ================================================================================
@@ -22,152 +23,146 @@ D.0a [MEDIUM] Failed player saves never trigger the protective boot
      Every method - for example SaveBiota at lines 120-127 - queues a Task
      whose lambda calls callback?.Invoke(result) only AFTER the DB call
      returns. If anything inside BaseDatabase.SaveBiota throws unexpectedly
-     (not just the SaveChanges retry it already handles), DoWork's
+     (not just the SaveChanges retry it already handles; for instance the read
+     of a biota that is not cached, ShardDatabaseWithCaching.cs:165), DoWork's
      `catch (Exception ex)` logs and swallows it - and the callback is NEVER
      INVOKED.
 
-     FAILURE: WorldObject_Database.cs:66-76 relies on that callback to set
-     player.BiotaSaveFailed = true, which triggers a protective boot. So a
-     failed player save is silently logged, the player is never booted, and
-     play continues on state that is not persisting - data loss and desync
-     instead of the intended safeguard.
+     FAILURE: WorldObject_Database.cs:66-76 and Player_Database.cs:105-114 and
+     123-133 rely on that callback to set player.BiotaSaveFailed or
+     CharacterSaveFailed = true, which triggers a protective boot
+     (Player_Tick.cs:54-66). So a failed player save is logged, the player is
+     never booted, and play continues on state that is not persisting - data
+     loss and desync instead of the intended safeguard.
 
-D.0b [MEDIUM] NullReferenceException in GetDynamicObjectsByLandblock
-     ShardDatabase.cs:546-556, dereference at 551
+     FIX: in the save methods, catch and call the callback with false. Every
+     callback that acts on the result handles false already.
+
+D.0b [LOW] NullReferenceException in GetDynamicObjectsByLandblock
+     ShardDatabase.cs:549-562, dereference at 554
 
      GetBiota(result.ObjectId) is not null-checked before
      `biota.BiotaPropertiesIID.FirstOrDefault(...)`. The
      BiotaPropertiesPosition rows are queried first and GetBiota runs
      afterwards in a second, separate query, so a biota deleted between the two
-     - an item picked up or destroyed mid-landblock-load - makes GetBiota
-     return null per its own explicit null return at lines 230-231, crashing
-     with an NRE.
+     makes GetBiota return null (lines 230-231) and the loop throw.
 
-     The sibling GetStaticObjectsByLandblock (lines 506-529) never dereferences
-     the null, so the correct handling is present in the same file.
+     FAILURE: it is called inside Landblock's load task (Landblock.cs:199-206),
+     which nobody observes. The task ends without a log line, and the landblock
+     gets neither its dynamic shard objects nor its encounters.
+     REACH: a deletion must fall in the milliseconds between the two reads
+     while that landblock loads.
 
-D.0c [MEDIUM] Undisposed DbContext across the character path
-     ShardDatabase.cs:609-666, 707-746, 809-890
+     GetStaticObjectsByLandblock (lines 509-532) has the same hole: it adds the
+     null to its list, and WorldObjectFactory.cs:298 dereferences it.
 
-     GetCharacterList, GetCharacterStubByName, GetCharacterStubByGuid,
-     SaveCharacter and RenameCharacter all do `var context = new ShardDbContext();`
-     with no `using` and no Dispose.
-
-     In GetCharacterList (line 611), even when every result is already cached
-     in CharacterContexts and the fresh context is never used again, it is
-     simply dropped - never disposed, and never explicitly closed even for
-     contexts that ARE stored, since ConditionalWeakTable never disposes values
-     when keys are collected. Every character list or lookup leaks a DB
-     connection reclaimed only by GC finalisation rather than returned promptly
-     to the pool.
+     FIX: skip a null biota in both, as GetInventoryInParallel does (line 467).
 
 D.0d [PERFORMANCE] GetCharacterList issues 8xN redundant queries
-     ShardDatabase.cs:622-643
+     ShardDatabase.cs:625-646
      For each UNCACHED character in the loop it re-runs the entire original
      account-filtered query through eight separate .Include(...).Load() calls.
      Three new characters produces 24 round trips instead of 8, directly on the
-     login path. Full treatment in perf-database.txt.
+     login path (AuthenticationHandler.cs:241).
 
 D.0e [LOW] GetAllegianceID violates its own nullable contract
-     ShardDatabase.cs:796-807
+     ShardDatabase.cs:831-842
      Declared `uint? GetAllegianceID(...)`, but query.FirstOrDefault() on an
      IQueryable<uint> returns 0 - not null - when no row matches. Caller
      AllegianceManager.cs:61-62 checks `allegianceID != null` to decide whether
      to look up a biota, so that check is ALWAYS true and a useless
-     GetBiota(0) runs even when no allegiance exists. Currently masked only
-     because GetBiota(0) also returns null.
+     GetBiota(0) runs even when no allegiance exists. Harmless because
+     GetBiota(0) returns null; the cost is one extra query each time a player
+     without an allegiance is looked up, as that answer is not cached.
 
-D.0f [DESIGN RISK] Reused DbContext depends on an easily-violated invariant
+D.0f [DESIGN RISK] The cached EF entity is shared with callers outside the queue
      ShardDatabaseWithCaching.cs:90-110, 137-195
-     GetBiota returns the exact cached EF entity reference to every caller, and
-     SaveBiota reuses the ShardDbContext captured at first cache-insertion
-     indefinitely across arbitrarily separated future saves (line 151,
-     cachedBiota.Context).
+     The cache itself is by design (loadtest-plan.txt D.20 k): each cached
+     biota keeps its ShardDbContext, and SaveBiota saves the changes through
+     it. That context is used only on the single-threaded
+     SerializedShardDatabase queue.
 
-     Correctness depends entirely on all access being funnelled through the
-     single-threaded SerializedShardDatabase queue. Any bypass - and
-     AllegianceManager.cs:61 ALREADY accesses BaseDatabase directly -
-     reintroduces concurrent DbContext use, which EF Core does not support.
+     GetBiota, though, returns the cached EF entity itself, and some callers
+     use BaseDatabase directly: AllegianceManager.cs:62, House.cs:224,
+     HouseManager.cs:117 and 224, Landblock.cs:218 and 266. Such a caller reads
+     the entity's lists (BiotaConverter) while a save of the same biota may be
+     changing them on the database thread. No failure is on record.
 ================================================================================
 
 
-SECTION A - HIGH SEVERITY
+SECTION A - CHECK-THEN-WRITE RACES (all LOW by reach)
 ================================================================================
 
 
-D.2  Lost updates: UpdateAccount writes every column from a detached entity
+D.2  [LOW] Lost updates: UpdateAccount writes every column from a detached
+     entity
      AuthenticationDatabase.cs:119-127
 
      context.Entry(account).State = Modified on an AsNoTracking object with no
      concurrency token writes ALL columns, not just changed ones.
 
-     FAILURE: an admin runs `/ban bob 1 0 0` (SentinelCommands.cs:404) at T0
-     using a freshly loaded Account. Bob's own session loaded its Account at
-     T0-2s and calls UpdateLastLogin (AccountExtensions.cs:107) at T0+1s. The
-     stale row overwrites BanExpireTime and BannedByAccountId back to NULL -
-     the ban silently vanishes. The same window erases a /passwd change.
+     FAILURE: an admin runs `/ban bob 1 0 0` (SentinelCommands.cs:409) while
+     Bob is logging in. The login loaded its Account before the ban and writes
+     it back after it (UpdateLastLogin, AccountExtensions.cs:107). The stale
+     row overwrites BanExpireTime and BannedByAccountId back to NULL - the ban
+     silently vanishes. The same window erases a /passwd change.
+     REACH: the window is one login (AuthenticationHandler.cs:58 to 231, which
+     includes the password check) or one /passwd (AccountCommands.cs:200-223),
+     and the two writes must be for the same account.
 
      FIX: re-load and update within one context, or add a rowversion token or
      targeted ExecuteUpdate.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: about 35 lines. Seven callers, each to write only its own columns:
-     SentinelCommands.cs:409, AccountCommands.cs:155 and 223,
-     AccountExtensions.cs:31, 52, 113 and 123.
+     SIZED 2026-12-14, not built: about 35 lines. Seven callers, each to write
+     only its own columns: SentinelCommands.cs:409, AccountCommands.cs:155 and
+     223, AccountExtensions.cs:31, 52, 113 and 123.
 
-D.3  Character-name uniqueness is TOCTOU with no database constraint
-     ShardDatabase.cs:583-595, Models/Shard/ShardDbContext.cs:985
+D.3  [LOW] Character-name uniqueness is TOCTOU with no database constraint
+     ShardDatabase.cs:586-598, Models/Shard/ShardDbContext.cs:985
 
      IsCharacterNameAvailable is a separate queued task from the insert
-     (CharacterHandler.cs:148 -> AddCharacterInParallel), and character_name_idx
-     is a NON-UNIQUE index.
+     (CharacterHandler.cs:148 -> AddCharacterInParallel, :162), and
+     character_name_idx is a NON-UNIQUE index. Restoring a deleted character
+     has the same shape (CharacterHandler.cs:359-385).
 
-     FAILURE: two players submitting "Frostfell" within the same second both
-     receive true and both insert, producing two live characters with identical
-     names. That breaks /tell, friends, squelch and allegiance lookups, all of
-     which resolve by name.
+     FAILURE: two players submitting "Frostfell" at the same time both receive
+     true and both insert, producing two live characters with identical names.
+     /tell, and adding a friend, a squelch or an allegiance member by name,
+     then find only one of the two.
+     REACH: the second check must be queued before the first insert is, so the
+     window is the length of the database queue at that moment.
 
-     FIX: add a unique index on character.name for non-deleted rows and handle
-     the duplicate-key error.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: about 20 lines to check the name and insert in one database task.
-     The unique index is larger than it reads: a deleted character keeps its
-     row (IsDeleted, DeleteTime; ShardDatabase.cs:592-593), and MySQL and
-     MariaDB have no index over a subset of rows, so it would take a generated
-     column and a schema update. That is from knowledge of those databases; not
-     tried here.
+     FIX: check the name again and insert in one database task: about 20 lines
+     (sized 2026-12-14, not built). A unique index on character.name is larger
+     than it reads: a deleted character keeps its row (IsDeleted, DeleteTime;
+     ShardDatabase.cs:592-593), and MySQL and MariaDB have no index over a
+     subset of rows, so it would take a generated column and a schema update.
+     That is from knowledge of those databases; not tried here.
 
-D.4  scrollsBySpellID is an unsynchronised Dictionary written from parallel
-     landblock threads
-     WorldDatabaseWithEntityCache.cs:134, 226-248
+D.4  [LOW] scrollsBySpellID is an unsynchronised Dictionary written from
+     parallel landblock threads
+     WorldDatabaseWithEntityCache.cs:134, 224-249
 
-     EXPOSURE (verified 2026-11-22): the only runtime write is the lazy fill in
-     GetScrollWeenie, gated on !weenieSpecificCachesPopulated. With
-     WorldDatabasePrecaching = true (this deployment's Config.js), CacheAllWeenies
-     populates the cache single-threaded at startup and that write NEVER runs;
-     runtime access is read-only and safe. With precaching off (the default),
-     writes are one-per-key, front-loaded into the first minutes of uptime, and
-     a lost entry self-heals on the next miss. Real mechanism, negligible
-     exposure. Rate as LOW hygiene; the one-line change matches the two sibling
-     caches in this file that are already ConcurrentDictionary.
+     The only runtime write is the lazy fill in GetScrollWeenie (line 243),
+     gated on !weenieSpecificCachesPopulated. It is reached from
+     LootGenerationFactory_Scroll.cs:29, inside the Parallel.ForEach over
+     landblock groups (LandblockManager.cs:329).
 
-     After /clearcache weenie sets weenieSpecificCachesPopulated = false (line
-     90), GetScrollWeenie begins writing scrollsBySpellID[spellID] (line 243)
-     from LootGenerationFactory_Scroll.cs:29 - which runs inside the
-     Parallel.ForEach over landblock groups (LandblockManager.cs:318).
+     FAILURE: concurrent inserts during a resize can lose entries or corrupt
+     the bucket chain.
+     REACH: with WorldDatabasePrecaching = true the cache is filled at startup
+     and that write never runs, not even after /clearcache weenie, which leaves
+     this dictionary filled (D.6). With precaching off (the default), writes
+     are one per key, in the first minutes of uptime, and a lost entry is
+     filled again on the next miss.
 
-     FAILURE: concurrent inserts during a resize corrupt the bucket chain,
-     giving either lost entries or a spinning read - 100% CPU pegged on a
-     landblock thread. The sibling caches in the same file already use
-     ConcurrentDictionary.
-
-     FIX: ConcurrentDictionary.
+     FIX: ConcurrentDictionary, as the two sibling caches in this file.
 
 
 
 SECTION B - MEDIUM SEVERITY
 ================================================================================
 
-D.6  ClearWeenieCache does not evict the derived caches
+D.6  [LOW] ClearWeenieCache does not evict the derived caches
      WorldDatabaseWithEntityCache.cs:85-91
 
      It clears weenieCache and weenieClassNameToClassIdCache but leaves
@@ -176,11 +171,14 @@ D.6  ClearWeenieCache does not evict the derived caches
      FAILURE: after deleting a wcid from the world DB and running
      /clearcache weenie, GetRandomWeeniesOfType (line 172) still finds the
      stale type list, calls GetCachedWeenie(deletedWcid), and appends NULL to
-     the result list - producing an NRE inside loot generation. GetScrollWeenie
-     likewise keeps returning the pre-reload object.
+     the result list. GetScrollWeenie likewise keeps returning the pre-reload
+     object.
+     REACH: the NRE is in CreateRandomObjectsOfType
+     (LootGenerationFactory.cs:860), which only the developer command /cirand
+     calls. No loot generation goes through it.
 
-     FIX: clear both collections. ClearCachedWeenie should also drop the
-     class-name mapping.
+     FIX: clear both collections (scrollsBySpellID only together with D.4).
+     ClearCachedWeenie should also drop the class-name mapping.
 
 D.7  Quest cache keyed case-sensitively against a case-insensitive database
      WorldDatabaseWithEntityCache.cs:712-729
@@ -209,15 +207,20 @@ D.8  FixNullFields rewrites text inside string literals
      FIX: build the line as a field list and null-fill per field before
      joining.
 
-D.9  Culture-dependent float formatting corrupts exports on non-English hosts
+D.9  [LOW] Culture-dependent float formatting in the SQL writers
      SQLFormatters/World/LandblockInstanceWriter.cs:52-58,
      HousePortalSQLWriter.cs:32 (also SpellSQLWriter, TreasureDeathSQLWriter,
-     RecipeSQLWriter - none reference InvariantCulture)
+     RecipeSQLWriter, and BiotaSQLWriter.cs:260, 526, 556, 632, 641, 692)
 
-     FAILURE: on a de-DE or fr-FR host, /exportsql landblock emits 12,5 instead
-     of 12.5. The INSERT gains phantom columns and either fails outright or
-     silently shifts values on import. BiotaSQLWriter.cs:224 already does this
-     correctly, so the fix pattern is in-tree.
+     FAILURE: in a process whose culture writes a decimal comma, 12.5 becomes
+     12,5. The INSERT gains phantom columns and either fails outright or
+     silently shifts values on import. BiotaSQLWriter.cs:224 already formats
+     with the invariant culture, so the fix pattern is in-tree.
+     REACH: not the server. It sets en-US before anything starts
+     (Program.cs:57), and .NET carries that into the threads and tasks started
+     afterwards (read, not run on such a host). Other programs that use the
+     library are open to it: aclogview's player exporters use BiotaSQLWriter
+     and set no culture.
 
      FIX: format with CultureInfo.InvariantCulture everywhere.
 
@@ -231,29 +234,22 @@ D.10 Float export truncated to three decimals
 
      FIX: use the full round-trippable format used by the shard writer.
 
-D.11 NaN guard covers rotation but not origin
-     Adapter/BiotaUpdater.cs:120-128, Adapter/BiotaConverter.cs:530-538
+D.11 [LOW] NaN guard covers rotation but not origin
+     Adapter/BiotaUpdater.cs:120-128, Adapter/BiotaConverter.cs:537-545
 
      The comment states EF cannot store NaN, yet only AnglesW/X/Y/Z are
      sanitised.
 
-     FAILURE: a physics glitch producing PositionX = NaN makes SaveChanges
-     throw `Unknown column 'NaN' in 'field list'`. Because the save is retried
-     every heartbeat, that object - often a player - never persists again for
-     the rest of the session.
+     FAILURE: a saved position with PositionX = NaN makes SaveChanges throw
+     `Unknown column 'NaN' in 'field list'` and the save returns false. A
+     player is disconnected on the next tick (BiotaSaveFailed) and loses what
+     changed since the last good save. Any other object is not saved for as
+     long as it keeps that position. `/teledist NaN` is one way there
+     (bugs-command.txt).
 
      FIX: apply the same check to OriginX/Y/Z and fall back to the last valid
      position.
 
-D.12 New ReaderWriterLockSlim per call defeats the lock and leaks
-     OfflineTools/Shard/BiotaGuidConsolidator.cs:197, 285
-
-     A fresh lock instance is handed to SaveBiota on every iteration, so inside
-     the phase-1 Parallel.ForEach it provides no mutual exclusion whatsoever
-     against concurrent access to the same biota. Each instance is also an
-     undisposed IDisposable - thousands leaked per run.
-
-     FIX: pass the biota's real lock, or one shared lock.
 
 D.13 Purge reports success after a failed SaveChanges
      ShardDatabaseOfflineTools.cs:136-143
@@ -269,21 +265,33 @@ D.13 Purge reports success after a failed SaveChanges
 SECTION C - LOW SEVERITY
 ================================================================================
 
-D.14 Double NRE in GetListofBannedAccounts
+D.14 NRE in GetListofBannedAccounts
      AuthenticationDatabase.cs:163-180
-     Line 174 dereferences account.BannedByAccountId.Value (nullable - console
-     bans leave it NULL) and then GetAccountById(...).AccountName (null if the
-     banning admin's account was since deleted). /banlist throws instead of
-     listing.
+     Line 174 dereferences GetAccountById(...).AccountName, which is null if
+     the banning admin's account was since deleted, so /banlist throws instead
+     of listing. AdminCommands.cs:213 has the same lookup.
+     (BannedByAccountId.Value on the same line is safe for bans made by the
+     server: the console stores 0, not NULL, SentinelCommands.cs:397-405.)
      Related: UpdateAccountAccessLevel (line 134) uses .First(), so the
      `if (account == null) return false` below it is dead code and a bad
      account id throws InvalidOperationException instead of returning false.
+     Its caller checks the id first (AccountCommands.cs:116).
 
 
 SECTION D - INVESTIGATED, NOT A BUG
 ================================================================================
 Recorded so a later pass does not re-investigate.
 
+D.0c Contexts without `using` in the character path (ShardDatabase.cs:614,
+     653, 663, 710, 886) - they leak no database connection: EF Core closes a
+     connection that it opened itself as soon as the query's reader or the save
+     is done (read in EF Core 10.0.16), so an undisposed context holds none.
+     Those in CharacterContexts are kept on purpose. The others cost an object
+     for the garbage collector.
+D.12 BiotaGuidConsolidator.cs:197 and 285, a new ReaderWriterLockSlim per call -
+     each biota there is converted in the same iteration and seen by nobody
+     else, so there is nothing to exclude. The tool's calls are commented out
+     (Program.cs:180-181).
 E.1  ShardDatabaseOfflineTools.cs:457/495 ToDictionary(i => i.ObjectId, ...) -
      safe: the PK is (ObjectId, Type) and the query filters a single Type.
 E.2  ShardDatabase.cs:84-126, 139-159 hand-built SQL - parameters are uint and
@@ -295,32 +303,30 @@ E.5  ACE.Common/ThreadSafeRandom - ThreadLocal<Random>, correct.
 E.6  BCrypt path - work factor clamped to 4-31 and BCryptProvider.Verify used
      for comparison. Only the legacy SHA512 migration branch
      (AccountExtensions.cs:47) uses ==, and it compares hashes, not secrets.
-E.7  cookbookCache / recipeCache locking, and the lazy cachedTreasureMaterialBase
-     /Color/Groups init - worst case is duplicated work; the field is assigned
-     only after the table is fully built.
-E.8  BiotaUpdater / BiotaConverter IndexOf-based ordering - the entity types are
-     plain classes (reference equality), so the indices are correct. O(n^2) but
-     not incorrect; see perf-database.txt.
-E.9  Extensions/QueryableExtensions.ToSql - the enumerator is never advanced, so
-     no reader or connection is opened.
+E.7  cookbookCache / recipeCache locking, and the lazy init of
+     cachedTreasureMaterialBase/Color/Groups - worst case is duplicated work;
+     the field is assigned only after the table is fully built.
+E.8  BiotaConverter IndexOf-based ordering (lines 660 and 857) - the entity
+     types are plain classes (reference equality), so the indices are correct.
+     O(n^2) but not incorrect.
+E.9  Extensions/QueryableExtensions.ToSql - no reader or connection is opened.
+     It has no caller, and it would throw: it reads EF Core's private
+     `_selectExpression` field, which EF Core 10.0.16 does not have.
 
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  2. D.4  scrollsBySpellID -> ConcurrentDictionary. Matches the sibling caches
-          in the same file.
-  4. D.3  Unique index on character.name. Requires a schema migration, so plan
-          it, but the current state allows duplicate live characters.
-  5. D.2  Account lost updates - silently un-bans players.
-  6. D.11 NaN origin guard - one player permanently ceasing to persist is
-          severe and hard to diagnose.
-  7. D.6, D.7 cache eviction correctness; D.8-D.10 export fidelity; then the
-          remaining items.
+  1. D.0a Call the save callbacks with false when the save throws: the one
+          finding here that lets a player go on playing unsaved.
+  2. D.11 NaN origin guard, the same check as for the rotation.
+  3. D.4  scrollsBySpellID -> ConcurrentDictionary. One line.
+  4. D.7  quest cache keys; D.8 and D.10 export fidelity; D.13 purge report.
+  5. The LOW ones as the code is touched: D.0b, D.2, D.3, D.6, D.9, D.14.
 
 NOTE ON THE SQLFormatters CLUSTER: D.8, D.9 and D.10 are all in the export
-writers and all corrupt content round-trips in different ways. If content
-export/import is part of your workflow, treat them as a single work item rather
-than three separate fixes.
+writers. D.8 and D.10 corrupt content round-trips from the server's own export
+commands; D.9 only reaches other programs that use the writers. Treat them as
+a single work item.
 
 ================================================================================
 END OF REPORT

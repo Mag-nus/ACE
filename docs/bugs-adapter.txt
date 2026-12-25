@@ -1,7 +1,7 @@
 ================================================================================
 ACE.Adapter - BUG REPORT
 ================================================================================
-Scope   : Source/ACE.Adapter  (78 files, ~6,400 lines)
+Scope   : Source/ACE.Adapter  (74 files, ~6,300 lines)
           GDLE/ (GDLE emulator format), Lifestoned/ (Lifestoned content editor
           format), Enum/, top-level converters
 Date    : 2026-07-25
@@ -11,7 +11,8 @@ STATUS  : open findings only. Numbering is non-contiguous because resolved
           findings have been removed.
 
 VERIFICATION
-  TRACED BUT NOT RE-VERIFIED : all findings. Spot-check before fixing.
+  Every finding was traced again at master 6c95d9667 on 2026-12-24. No code of
+  ACE.Adapter has changed since #4551. Nothing was run for this.
 
 
 THEME: this code is almost entirely mechanical field-by-field mapping, which
@@ -26,65 +27,57 @@ but not the other is a data-loss bug. Most findings below came from that.
 ================================================================================
 
 
-SECTION A - HIGH SEVERITY
+SECTION A - OPEN FINDINGS, ALL LOW
 ================================================================================
 
-A.5  Fractional spell fields typed as uint?, breaking the entire spell file
-     GDLE/Models/Spell.cs:69, 72, 81, 108, 111, 117, 150
+A.5  [LOW] Fractional spell fields typed as uint?, breaking the whole spell file
+     GDLE/Models/Spell.cs:69, 72, 75, 81, 108, 111, 117, 150
 
      CritFreq, CritMultiplier, ElementalModifier, SlayerDamageBonus,
      SpreadAngle, VerticalAngle, DefaultLaunchAngle and PowerVariance are
      double? or float? in ACE's Spell table - CritFreq is typically 0.03.
 
-     The auditor verified that JsonSerializer.Deserialize THROWS JsonException
-     on `"critFreq": 0.03` into a uint?. Because the loader catches and returns
-     false, GDLELoader.TryLoadSpells / TryLoadSpellsConverted fails for the
+     REACH: nothing in the repository loads GDLE spells: TryLoadSpells and
+     TryLoadSpellsConverted (GDLELoader.cs:319, 336) have no caller. It matters
+     only to a tool that uses the adapter library.
+
+     JsonSerializer.Deserialize THROWS JsonException on `"critFreq": 0.03` into
+     a uint?. The loader catches it and returns false, so both fail for the
      ENTIRE spell file with no error surfaced.
 
      FIX: type them double?.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: 8 lines, the eight fields' types. The converter assigns them
-     straight through (GDLEConverter.cs:286-288, 321-325, 370), and ACE's
-     Spell.CritFreq is double?. Whether the other seven need a cast was not
-     checked: up to 8 lines more.
+     SIZE, not built: 13 lines. The eight fields' types, and a cast to float?
+     in GDLEConverter.cs:286, 287, 288, 321 and 370, because ACE's SpreadAngle,
+     VerticalAngle, DefaultLaunchAngle, SlayerDamageBonus and PowerVariance are
+     float?. The other three are double? there too.
 
-
-SECTION B - MEDIUM SEVERITY
-================================================================================
-
-A.9  Unresolvable link endpoints are rewritten to 0 rather than dropped
+A.9  [LOW] Unresolvable link endpoints are rewritten to 0 rather than dropped
      GDLE/GDLELoader.cs:133-144
 
      A links entry referencing a weenie not present in the same landblock file
      yields LandblockInstanceLink { ParentGuid = 0, ChildGuid = 0 }, which is
-     STILL ADDED to the output list at lines 170-176 and inserted into the
-     database as a dangling or self-referential link.
+     STILL ADDED to the output list at lines 170-172: a dangling link for
+     whoever writes it to a database.
+
+     REACH: only TryLoadLandblocksConverted (:76) and
+     TryLoadWorldSpawnsConverted (:185) come here, and nothing in the
+     repository calls them. The import-json command converts one file itself,
+     keeps the guids, and prints a parent or child it cannot find
+     (DeveloperContentCommands.cs:780-797).
 
      FIX: skip the link when either lookup fails.
 
-
-A.14 Missing JsonPropertyName attributes silently zero all body-part damage
-     GDLE/Models/Zones.cs
-     This is the ONLY model in the tree with no [JsonPropertyName] annotations.
-     Its sibling ArmorValues is fully snake_case-annotated (base_armor,
-     armor_vs_slash), so the bpsd sub-damage keys are almost certainly
-     lower-case in the real format.
-     System.Text.Json is CASE-SENSITIVE by default and LifestonedLoader passes
-     no options (verified: `{"hlf":0.5}` deserialises to null), so all 12
-     body-part damage zones import as 0 - LifestonedConverter.cs:130-144
-     coerces null to 0. Creatures import with NO hit-location weighting.
-
-A.15 A weenie with attributes but no vitals imports three zero-valued vitals
-     GDLE/Models/AttributeSet.cs:26-34, Lifestoned/LifestonedConverter.cs:98-103
+A.15 [LOW] A weenie without vitals imports three zero-valued vitals
+     GDLE/Models/AttributeSet.cs:26, 30, 34,
+     Lifestoned/LifestonedConverter.cs:98-103
      AttributeSet initialises Health, Stamina and Mana to `new Vital()`.
      Import creates a MaxHealth/MaxStamina/MaxMana row for each non-null vital,
      so any file whose "attributes" object omits health, stamina or mana gets
      that vital as a row of zeros, because the omitted key deserialises to the
-     default object, not null. Export has the same shape: a weenie with
-     attributes and no vitals writes all three as zeros.
-     NOT VERIFIED: whether a zero-valued vital row behaves differently from no
-     row at runtime. Removing the initialisers changes how every existing file
-     without vitals imports, so check that first.
+     default object, not null. Export leaves a missing vital out, so a weenie
+     without one gains the row on the way back.
+     HARMLESS at runtime: CreatureVital.cs:29-32 makes the same zero entry when
+     there is no row. The cost is up to three extra database rows a weenie.
 
 A.1  [LOW] Combined recipes loaded from a folder all get Id = 0
      GDLE/GDLELoader.cs:421-452
@@ -124,7 +117,7 @@ G.3  WeeniePropertiesCreateList.Palette is sbyte in ACE but uint? in
      (line 647).
 G.5  GDLE Spell.School (dispel school) is never written to Spell.DispelSchool -
      there is a TODO at GDLEConverter.cs:371 - so imported dispels lose their
-     school filter.
+     school filter. (Nothing in the repository converts GDLE spells, see A.5.)
 
 
 SECTION D - INVESTIGATED, NOT A BUG
@@ -138,35 +131,37 @@ I.3  LifestonedConverter.cs:852 result.FloatStats.Add without initialising the
      list - LSDWeenie's stat lists all have field initialisers.
 I.4  Emote Min/Max int?<->uint? casts - unchecked two's-complement round-trips
      exactly; only the intermediate JSON looks odd for negatives.
-I.5  TreasureWielded (GDLEConverter.cs:1082) - all 19 columns mapped, and there
+I.5  TreasureWielded (GDLEConverter.cs:1082) - all 18 columns mapped, and there
      is no ACE -> GDLE direction to be asymmetric with.
-I.6  Event, Quest, RecipePrecursor and CookBook mappings are complete in both
-     directions (Quest.MinDelta uint->int->uint round-trips unchecked).
+I.6  Quest, RecipePrecursor and CookBook mappings are complete in both
+     directions (Quest.MinDelta uint->int->uint round-trips unchecked). Event
+     is complete in the one direction it has, GDLE -> ACE.
 I.7  Landblock re-guid logic runs twice (GDLELoader.cs:116 then
      GDLEConverter.cs:169) - the second pass is a no-op because the guids are
      already in range.
 I.8  IsLinkChild is not set by GDLEConverter.TryConvert(Models.Landblock), but
-     GDLELoader.TryConvertLandblocks:174-176 sets it for all callers that
-     matter.
+     both callers do: GDLELoader.TryConvertLandblocks (:174-176) and the
+     import-json command (DeveloperContentCommands.cs:780-797).
+I.9  GDLE/Models/Zones.cs has no [JsonPropertyName] (earlier A.14: "all
+     body-part damage imports as 0") - it needs none. The format's keys are the
+     property names, HLF to LRB: the Lifestoned data model that the class
+     replaced (Source/lib/Lifestoned.DataModel.dll) names the keys of its
+     neighbours (bpsd, acache, base_armor) and none of these. Only a file with
+     lower-case keys would import zeros, and none is known.
 
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. A.5  uint? on fractional spell fields. It fails the ENTIRE spell file with
-          no error surfaced, so a user importing spells gets silence and no
-          spells. Highest impact-to-effort ratio here.
-  2. A.14 Zones.cs missing annotations - every imported creature silently loses
-          hit-location weighting, which would be extremely hard to diagnose
-          from gameplay.
-  3. A.15 after checking how zero-valued vitals behave.
-  4. A.9 as robustness.
-  5. Section C gaps as a separate piece of work.
-  Not on the list: A.1 (nothing in the repository calls it).
+  Nothing here is urgent: A.1, A.5 and A.9 sit in methods that nothing in the
+  repository calls, and A.15 is harmless.
+  1. A.5 and G.5, if GDLE spells are ever imported.
+  2. A.9, A.1 with the next change to GDLELoader.
+  3. The other Section C gaps as a separate piece of work.
 
 RECOMMENDATION: the round-trip asymmetry technique found most of these, and it
 is now mechanised - see roundtrip-adapter-tests.txt. Its remaining gaps are a
-real content corpus, the JSON layer for the GDLE pairs (where A.5 and A.14
-live) and the three one-way converters, including spells.
+real content corpus, the JSON layer for the GDLE pairs (where A.5 lives) and
+the three one-way converters, including spells.
 
 ================================================================================
 END OF REPORT

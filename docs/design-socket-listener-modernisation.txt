@@ -22,7 +22,7 @@ Pipelines exists to solve STREAM FRAMING:
   - backpressure on a continuous byte stream
 Those are TCP problems.
 
-ACE is UDP end to end (SocketType.Dgram, ConnectionListener.cs:46). A datagram
+ACE is UDP end to end (SocketType.Dgram, ConnectionListener.cs:50). A datagram
 is ALREADY FRAMED: one ReceiveFrom returns exactly one complete message with a
 known length. There is no partial-read problem and no boundary problem, so
 PipeReader/PipeWriter would add an abstraction layer, an extra copy, and a
@@ -34,14 +34,18 @@ It is not appropriate for the game protocol.
 THE CODE IS STILL WORTH MODERNISING - just with a different set of APIs. The
 rest of this document is that plan.
 
-[STATUS 2026-12-13 - READ THIS FIRST. #4600 rewrote the listener as ONE
+[STATUS 2026-12-24 - READ THIS FIRST. #4600 rewrote the listener as ONE
  BACKGROUND THREAD PER LISTENER, blocked in
  ReceiveFrom(Span, SocketFlags, SocketAddress). Sections 1 and 2 describe
  that code. Of section 3: M1's receive half is done, and what is left of
  it (an IPEndPoint for each datagram, 72 B) is section 5b and
- perf-network.txt NT.2. M5 is open. M2 (several receives in flight) and M3
- (ReceiveFromAsync) are retracted, and the sketch in section 4 implements
- them: do not build it.
+ perf-network.txt NT.2. M2 (several receives in flight) and M3
+ (ReceiveFromAsync) are retracted.
+ THE LIBRARY HAS THIS DESIGN: ACE.Networking's NetworkServer (#4608) has one
+ blocked thread per port, one buffer, Span parsing and no IPEndPoint per
+ datagram (NetworkServer.cs:255-312, 523-526). Branch server-migration (not
+ merged) replaces ConnectionListener with it. If it is merged, what is left
+ here is done or gone, but for D6 and D7.
  WHY NOT AN ASYNCHRONOUS RECEIVE. Measured on vm8 (8 vCPU, Linux, .NET
  10.0.16, 2026-12-13), process CPU per SendTo, by how the SAME socket is
  received on:
@@ -49,7 +53,7 @@ rest of this document is that plan.
      thread blocked in ReceiveFrom            2.7 us
      BeginReceiveFrom pending                11.4-12.3 us
      ReceiveFromAsync pending                10.6-11.7 us
- Every send of the server is the SendTo at NetworkSession.cs:910, on a
+ Every send of the server is the SendTo at NetworkSession.cs:952, on a
  listener's socket.
  The real receive path, a datagram: 568-1,080 B, and 1.5-1.7 us of
  receive-side CPU with the sender flat out (perf-network.txt NT.2).
@@ -72,9 +76,9 @@ Per datagram, the current path allocates:
 
     1 x IPEndPoint      Listen() line 95
     1 x ClientPacket
-    1 x MemoryStream    ClientPacket.cs:71
-    1 x BinaryReader    ClientPacket.cs:72
     N x ClientPacketFragment + a byte[] per fragment
+    (+ a MemoryStream and a BinaryReader for the three packets of the
+       handshake, ClientPacket.cs:71-72)
     (+ 1 x byte[dataSize] when packet logging is enabled,
        ConnectionListener.cs:132)
 
@@ -94,19 +98,20 @@ D1. INBOUND PROCESSING IS SERIALISED PER PORT   [by design, not a defect]
 
 D5. REDUNDANT DEBUG COPY
     ConnectionListener.cs:132 allocates `new byte[dataSize]` purely to hex-dump,
-    although BuildPacketString already accepts (startPosition, bytesToOutput)
-    and is called that way at NetworkSession.cs:904.
-    Filed as perf-network.txt P.0e.
+    although BuildPacketString already accepts (startPosition, bytesToOutput).
+    The send side copies as well (NetworkSession.cs:946). Both only when packet
+    logging is on. Filed as perf-network.txt P.0e.
 
 D6. SIO_UDP_CONNRESET IS COMMENTED OUT
     ConnectionListener.cs:53-59. On Windows a UDP socket receives spurious
     ConnectionReset errors after an ICMP port-unreachable from a previous send.
     The current code swallows the SYMPTOM in the catch at 101-111; the ioctl
     disables the behaviour at source. Re-enable it (guarded by the existing
-    OSPlatform check).
+    OSPlatform check). ACE.Networking's server only swallows it too
+    (NetworkServer.cs:273-279).
 
 D7. THE SEND PATH IS SYNCHRONOUS
-    NetworkSession.cs:910 - Socket.SendTo on the calling thread, which during
+    NetworkSession.cs:952 - Socket.SendTo on the calling thread, which during
     NetworkManager.DoSessionWork is a world-loop Parallel.ForEach worker.
     For UDP this normally just copies into the kernel buffer and returns, so it
     is a syscall rather than a stall - but it is a syscall per packet on the
@@ -171,199 +176,13 @@ M3. ReceiveFromAsync returning ValueTask instead of APM   [RETRACTED]
 
 M4. Pooled buffers
     ArrayPool<byte>.Shared, or simply one pre-allocated buffer per receive loop
-    since N is small and fixed. The send path already uses ArrayPool
-    (NetworkSession.cs:886), so the pattern is in-tree.
+    since N is small and fixed.
     [Nothing to do: the listener has one buffer and one receive loop.]
-
-M5. Span-based packet parsing
-    Replace MemoryStream + BinaryReader in ClientPacket.Unpack with
-    ReadOnlySpan<byte> + BinaryPrimitives. Already the in-tree pattern:
-    PacketHeader.Pack uses stackalloc + BinaryPrimitives, and
-    PacketFragmentHeader.Unpack has a byte[]-offset overload.
-    This is a SEPARATE, LARGER change - do it after the listener rewrite lands.
-
-
---------------------------------------------------------------------------------
-4. IMPLEMENTATION SKETCH   [SUPERSEDED - DO NOT BUILD; see the status note]
---------------------------------------------------------------------------------
-Illustrative, not compile-tested. Preserves the existing public surface
-(Socket, ListenerEndpoint, Start, Shutdown) so SocketManager and
-NetworkSession need no changes.
-
-    using System;
-    using System.Buffers;
-    using System.Net;
-    using System.Net.Sockets;
-    using System.Runtime.InteropServices;
-    using System.Threading;
-    using System.Threading.Tasks;
-
-    public class ConnectionListener
-    {
-        private static readonly ILogger log = ...;
-        private static readonly ILogger packetLog = ...;
-
-        // Number of receives kept in flight. Fixes D1.
-        private const int ConcurrentReceives = 4;
-
-        public Socket Socket { get; private set; }
-        public IPEndPoint ListenerEndpoint { get; private set; }
-
-        private readonly IPAddress listeningHost;
-        private readonly uint listeningPort;
-        private readonly CancellationTokenSource shutdown = new();
-        private Task[] receiveLoops;
-
-        public ConnectionListener(IPAddress host, uint port)
-        {
-            listeningHost = host;
-            listeningPort = port;
-        }
-
-        public void Start()
-        {
-            try
-            {
-                ListenerEndpoint = new IPEndPoint(listeningHost, (int)listeningPort);
-                Socket = new Socket(AddressFamily.InterNetwork,
-                                    SocketType.Dgram, ProtocolType.Udp);
-                Socket.SetSocketOption(SocketOptionLevel.Socket,
-                                       SocketOptionName.ReuseAddress, true);
-
-                // D6: suppress spurious ConnectionReset on Windows.
-                if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-                {
-                    const int SIO_UDP_CONNRESET = -1744830452;
-                    Socket.IOControl(SIO_UDP_CONNRESET, new byte[] { 0 }, null);
-                }
-
-                Socket.Bind(ListenerEndpoint);
-
-                // M2: N independent loops, each with its own buffer.
-                receiveLoops = new Task[ConcurrentReceives];
-                for (var i = 0; i < ConcurrentReceives; i++)
-                    receiveLoops[i] = Task.Run(() => ReceiveLoopAsync(shutdown.Token));
-            }
-            catch (Exception ex)
-            {
-                log.LogCritical(ex, "Network socket failed to start on {ListeningHost}:{ListeningPort}",
-                                listeningHost, listeningPort);
-            }
-        }
-
-        private async Task ReceiveLoopAsync(CancellationToken ct)
-        {
-            // M4: one buffer per loop, never shared. Fixes D1.
-            var buffer = GC.AllocateUninitializedArray<byte>(
-                             ClientPacket.MaxPacketSize, pinned: true);
-
-            // M1: reused across every receive - no per-datagram allocation.
-            var receivedAddress = new SocketAddress(AddressFamily.InterNetwork);
-
-            // Reusable template; only used when an IPEndPoint is required.
-            var endPointTemplate = new IPEndPoint(IPAddress.Any, 0);
-
-            while (!ct.IsCancellationRequested)
-            {
-                int dataSize;
-
-                try
-                {
-                    // M3: no IAsyncResult, no delegate, no recursion.
-                    dataSize = await Socket.ReceiveFromAsync(
-                        buffer, SocketFlags.None, receivedAddress, ct)
-                        .ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;                      // clean shutdown
-                }
-                catch (ObjectDisposedException)
-                {
-                    return;                      // socket closed under us
-                }
-                catch (SocketException se) when (
-                    se.SocketErrorCode is SocketError.MessageSize
-                                       or SocketError.NetworkReset
-                                       or SocketError.ConnectionReset)
-                {
-                    // Expected/benign - keep listening (matches current
-                    // behaviour at ConnectionListener.cs:128-130).
-                    continue;
-                }
-                catch (SocketException se)
-                {
-                    log.LogError(se, "ReceiveFromAsync failed on {ListeningHost}:{ListeningPort}: {SocketErrorCode}",
-                                 listeningHost, listeningPort, se.SocketErrorCode);
-                    continue;                    // do NOT recurse
-                }
-
-                // *** The containment boundary. Nothing below may escape. ***
-                try
-                {
-                    ProcessDatagram(buffer.AsSpan(0, dataSize),
-                                    receivedAddress, endPointTemplate);
-                }
-                catch (Exception ex)
-                {
-                    // Drop the packet, keep the listener alive. This is the
-                    // boundary the current listener has around ProcessPacket.
-                    log.LogError(ex, "Unhandled exception processing inbound packet from {ReceivedAddress}; packet dropped.",
-                                 receivedAddress);
-                }
-            }
-        }
-
-        private void ProcessDatagram(ReadOnlySpan<byte> data,
-                                     SocketAddress from,
-                                     IPEndPoint endPointTemplate)
-        {
-            if (packetLog.IsEnabled(LogLevel.Debug))
-            {
-                // D5: no byte[] copy - BuildPacketString already takes a range.
-                packetLog.LogDebug(
-                    "Received Packet (Len: {Length}) [{From} => {ListenerEndpoint}]\n{Packet:l}",
-                    data.Length, from, ListenerEndpoint,
-                    buffer.BuildPacketString(0, data.Length));
-            }
-
-            var packet = new ClientPacket();
-
-            if (!packet.Unpack(data))            // M5 (see section 5)
-                return;
-
-            // M1: materialise an IPEndPoint only now, and only because the
-            // existing ProcessPacket signature requires one. See section 5.
-            var ipEndPoint = (IPEndPoint)endPointTemplate.Create(from);
-
-            NetworkManager.ProcessPacket(this, packet, ipEndPoint);
-        }
-
-        public void Shutdown()
-        {
-            shutdown.Cancel();
-            if (Socket is { IsBound: true })
-                Socket.Close();
-            try { Task.WaitAll(receiveLoops ?? Array.Empty<Task>(), 2000); }
-            catch { /* best effort */ }
-            shutdown.Dispose();
-        }
-    }
 
 
 --------------------------------------------------------------------------------
 5. WHAT ELSE HAS TO CHANGE
 --------------------------------------------------------------------------------
-The sketch above is deliberately self-contained, but two things limit how much
-of M1 and M5 it can actually realise:
-
-a) ClientPacket.Unpack currently takes (byte[] buffer, int bufferSize) and
-   builds a MemoryStream over it (ClientPacket.cs:23-72). To pass a Span you
-   need a Span-based overload. That is M5 and it cascades into
-   PacketHeaderOptional.Unpack and ClientPacketFragment.Unpack, both of which
-   take a BinaryReader today.
-   #4600 kept the byte[] overload and passes (buffer, dataSize).
-
 b) NetworkManager.ProcessPacket(ConnectionListener, ClientPacket, IPEndPoint)
    forces an IPEndPoint to be materialised per datagram, which partially
    defeats M1. Two options:
@@ -385,10 +204,8 @@ b) NetworkManager.ProcessPacket(ConnectionListener, ClientPacket, IPEndPoint)
 --------------------------------------------------------------------------------
 1. Section 5b: compare SocketAddress, to take the IPEndPoint off each
    datagram (72 B; perf-network.txt NT.2). Check it on Windows first.
-2. M5 (Span parsing) as a separate change, since it touches ClientPacket,
-   PacketHeaderOptional and ClientPacketFragment.
-3. D6 (SIO_UDP_CONNRESET) and D5 (debug copy), each on its own.
-4. D7 (synchronous SendTo) separately, and only if measurement justifies it.
+2. D6 (SIO_UDP_CONNRESET) and D5 (debug copy), each on its own.
+3. D7 (synchronous SendTo) separately, and only if measurement justifies it.
 
 
 --------------------------------------------------------------------------------
@@ -401,14 +218,14 @@ not load-tested at full size and not measured on Windows.
 CONCURRENCY CAUTION, should several receives in flight come up again: it
 genuinely changes threading. Inbound processing is serialised per port, and
 downstream code relies on that without documenting it -
-NetworkSession.ProcessPacket has a class comment (NetworkSession.cs:61-65)
-acknowledging it can be entered from multiple threads, and a later audit
+the comment on NetworkSession's cachedPackets (NetworkSession.cs:83-87)
+says the packet path can come from any client's thread, and a later audit
 pass concluded fragment processing is serial BECAUSE one thread receives
 for a port (bugs-network.txt I.3). CryptoSystem is not safe for it either
 (M2).
 
     => Before any such change, re-examine MessageBuffer.AddFragment /
-       TryGetMessage (MessageBuffer.cs:22-53) and the reorder-then-mutate
+       TryGetMessage (MessageBuffer.cs:22-59) and the reorder-then-mutate
        sequence in NetworkSession.ProcessPacket.
 
 That caveat is the single most important line in this document.

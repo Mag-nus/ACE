@@ -59,7 +59,7 @@ namespace NetE2E
             plain.Bind(new IPEndPoint(IPAddress.Loopback, 0));
             var c = Env.NewClient(smallRcv: true);
             var dst = c.S.EndPointS2C; var buf = new byte[1024];
-            var socks = new (string name, Socket s)[] { ("plain blocking UDP socket (never used async)", plain), ("REAL S2C ConnectionListener socket (BeginReceiveFrom pending)", Env.L1.Socket) };
+            var socks = new (string name, Socket s)[] { ("plain blocking UDP socket (never used async)", plain), ("REAL S2C ConnectionListener socket", Env.L1.Socket) };
 
             bool quick = U.Arg(args, "quick", 0) != 0;
             Console.WriteLine("  tight loop:");

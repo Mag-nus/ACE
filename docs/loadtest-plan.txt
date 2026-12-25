@@ -3,10 +3,15 @@ LOAD-TEST RUN PLAN AND RESULTS (vm8)
 ================================================================================
 Scope   : whole-server load tests of ACE.Server on a Linux VM, with the
           /loadtest command (branch LoadTest), and A/B tests of code changes
-Date    : 2026-11-27 (pass 1 ran 2026-11-26)
-Status  : RUNNING. Sections B and E are updated after each run and analysis.
-Companion: perf-physics.txt Section S (the findings), vm8-README.txt and
-           vm8-summary.tsv in .ace-traces/Local (the raw data)
+Date    : 2026-11-26 (pass 1) to 2026-12-22 (queue38b)
+Status  : nothing is running or queued (24 December 2026). A queue starts
+          only on the user's word.
+Companion: perf-physics.txt Section S (the findings). Raw data: one folder
+           a run in .ace-traces/Local ("<date> vm8 <label>": run.txt,
+           counters.csv, serverstatus, serverperformance, CPU summary),
+           heap dumps and type counts in vm8-diag-dumps there. Do not use
+           vm8-README.txt (29 November) and vm8-summary.tsv (broken since
+           1 December) there.
 
 The runs measure where ACE spends CPU and memory under a whole-server load,
 then A/B-test code changes against that baseline. A change counts only if it
@@ -19,28 +24,36 @@ that.
 SECTION A - SETUP
 ================================================================================
 
-  Machine    Linux VM, 8 vCPU, 16 GB RAM, .NET 10.0.15
+  Machine    Linux VM, 8 vCPU, 16 GB RAM, .NET 10.0.15 (10.0.16 from run
+             168 on)
   Server     LoadTest bbb196a plus the harness that adds
              `/loadtest on <pct> [dungeons|outdoor]`; 8 world threads
-             (Config.js multiplier 1); Server GC with DATAS, as the csproj
-             sets it
+             (Config.js multiplier 1) in runs 1-106, 4 (multiplier 0.6)
+             from run 107 on; ShardNonPlayerBiotaCacheTime 0 from 6
+             December on; Server GC with DATAS, as the csproj sets it
   Loads      dungeons  `/loadtest on 25 dungeons`: 429 landblocks, one group
                        each, ~12,100 creatures, ~49,500 objects. Steady.
              outdoor   `/loadtest on 30 outdoor`: 5,500-8,400 loaded
                        landblocks, 50,000-80,000 creatures. Varies by up to
                        30% between runs.
+             Those are runs 1-52. Runs 53-106: 50% of the dungeons (859
+             landblocks). From run 107 on, clients that play as well
+             (C.18): 500 with 15% (run 107) or 20% (108-152), 1,000 with
+             20% (153-159) or 27% (165 on).
   One run    start, load, 15 min warm-up, `serverperformance reset`, then a
-             measured window (30 min for the A/B runs, 45 min otherwise):
+             measured window (30 min for the A/B runs, 45 min otherwise;
+             with clients 25 min of warm-up, 30 from run 153 on):
              dotnet-counters every 5 s, process CPU from /proc every minute.
              After the window: serverperformance, serverstatus and a 1 min
              CPU trace, so the trace never disturbs the measured numbers.
   Noise      two base dungeon runs a day apart: 1.600 vs 1.606 cores, world
              update 6.05 vs 6.13 ms, Monster_Tick 15.16 vs 15.21 ms; q5pa
              a day apart: 1.449 and 1.452 vs 1.435 cores
-  Not tested no players: Player_Tick, networking, broadcast and spellbooks
-             are not exercised.
-  Scripts    /home/user/ace-lt/scripts on the VM (run.sh one run, matrix.sh a
-             plan file, queue2.sh / queue3.sh the chained queues)
+  Not tested runs 1-106 have no players: Player_Tick, networking, broadcast
+             and spellbooks are not exercised in them.
+  Scripts    /home/user/ace-lt/scripts on the VM: run.sh one run, matrix.sh
+             a plan file, queueN.sh the chained queues; with clients runc.sh
+             and matrixc.sh
 
 BUILDS (all Release; the finding IDs are the ones perf-physics.txt had
         then: a finding that master has fixed has left that report)
@@ -135,7 +148,7 @@ BUILDS (all Release; the finding IDs are the ones perf-physics.txt had
            ids (D.20 j) (pq-parts)
   pqrw     pq + a context does not track the spell book's rows, and
            BiotaUpdater writes their changes (D.20 c, perf-database.txt
-           Q.13) (pq-rows)
+           Q.13) (pq-rows; the later branch is spell-rows)
   pqm3     pq + pqsb's, pqpp's and pqrw's changes: the next base if all
            three hold in queue22 (pq-m3)
   pqtr     pq + a pooled transition keeps its spheres and positions,
@@ -159,6 +172,10 @@ BUILDS (all Release; the finding IDs are the ones perf-physics.txt had
   pqm3v2   pqm3v + Distinct's set in GetVisibleObjects kept for each
            thread (D.21) (pq-vis2 on pq-vis, pq-m3-vis2 merged; md5
            65edaa44). Built and checked on 6 December; in no queue
+  Later builds are described where they are used, C.22 on. Still on disk
+  on 24 December: abm2 to abm5 (master at four dates), base, the q30, q33
+  and q34w-q37d builds, mig* and pl*. The others are deleted; their
+  branches are in /home/user/ace-nb.
 
 
 ================================================================================
@@ -340,7 +357,7 @@ measured window.
   --- the design with clients (C.18): the first baseline (C.19) ----------
   107  2nd 09:57      c5-base-5                 pq       dungeons  done
                       Run 107: 500 clients and `/loadtest on 15
-                      dungeons`, 4 world threads. Runs 51-106: no
+                      dungeons`, 4 world threads. Runs 53-106: no
                       clients, 8 world threads,
                       all at `/loadtest on 50 dungeons`: 859 landblocks.
                       From run 51 on there is no wait for a quiet VM: the
@@ -437,7 +454,9 @@ measured window.
                       124-136 ARE HELD. The user, 17:39 on the 6th:
                       "ok, stop after all the first runs are done".
                       Nothing starts after 123 without the user's
-                      word (C.22, 17:39 on the 6th)
+                      word (C.22, 17:39 on the 6th). THEY NEVER RAN:
+                      137-140 (queue26, C.23) took the place of
+                      132-135
                       Runs 108-136: 500 clients and `/loadtest on 20
                       dungeons`, 4 world threads. Heap dumps end
                       108-111, 114, 115, 118, 119, 121 and 122. 114
@@ -559,7 +578,7 @@ measured window.
                       older .NET runtime; C.26, RUN 168)
   169  13th 11:51     q33-pos-1                 q33p     dungeons  done
                       169 counts: allocation 125.2 MB/s against
-                      168's 133.3, with 3.1% fewer creatures; no
+                      168's 133.3, with 3.8% fewer creatures; no
                       difference in CPU a creature (C.26, RUN 169)
   170  13th 13:09     q33-r1-1                  q33r     dungeons  stopped
                       170 DOES NOT COUNT: stopped on the user's
@@ -575,8 +594,45 @@ measured window.
                       168-178: queue33h (C.26), started 10:32 and
                       STOPPED 13:45 on the user's word ("stop the
                       queue"). Two runs count, 168 and 169. No
-                      heap dump was taken. Nothing is running or
-                      waiting.
+                      heap dump was taken.
+  --- queue37 and queue37s: ACE.DatLoader's memory (C.27) ----------------
+  179  17th 23:03     q37-base-1                abm5     dungeons  ended
+  180  17th 23:25     q37-dat-1                 q37d     dungeons  ended
+  181  17th 23:55     q37-base-2                abm5     dungeons  stopped
+                      179 and 180 were ended by the swap guard before
+                      their window; no figures, no dump
+  182  18th 00:00     q37s-base-1               abm5     dungeons  done
+                      182 is short: a heap dump, no timings
+  183  18th 07:03     q37s-dat-1                q37d     dungeons  stopped
+  --- queue38 and queue38b: ACE.Server on the libraries (C.28) -----------
+  184  21st 00:36     q38-old-1                 migold   dungeons  stopped
+  185  21st 00:50     q38b-old-1                migold   dungeons  stopped
+  186  21st 01:15     q38b-old-1                migold   dungeons  ended
+  187  21st 01:32     q38b-new-1                mignew   dungeons  done
+                      187 counts, but for its longest update
+  188  21st 03:08     q38b-old-1                migold   dungeons  done
+  189  21st 04:32     q38b-full-1               migfull  dungeons  done
+  190  21st 05:58     q38b-msg-1                migmsg   dungeons  done
+  191  21st 07:21     q38b-out-1                migout2  dungeons  failed
+  192  21st 08:44     q38b-out-1                migout2  dungeons  done
+                      192 DOES NOT COUNT: another session's build
+                      ran in its window
+  193  21st 10:04     q38b-old-2                migold   dungeons  ended
+  194  21st 10:27     q38b-out-2                migout2  dungeons  done
+  195  21st 11:48     q38b-old-2                migold   dungeons  done
+  196  21st 13:09     q38b-msg-2                migmsg   dungeons  done
+  197  21st 14:30     q38b-new-2                mignew   dungeons  done
+  198  21st 15:51     q38b-full-2               migfull  dungeons  failed
+  199  21st 20:22     q38b-full-2               migfull  dungeons  done
+                      199 is uncertain and does not count
+  200  21st 21:46     q38b-out-1-r              migout2  dungeons  ended
+  201  21st 22:10     q38b-out-1-r              migout2  dungeons  ended
+  202  21st 22:33     q38b-full-2-r             migfull  dungeons  done
+  203  21st 23:51     q38b-out-1-r              migout2  dungeons  done
+                      184-203: queue38 and queue38b (C.28), on
+                      the user's word. Two runs of each of the
+                      five builds count: 187-190, 194-197, 202
+                      and 203. Nothing is running or waiting.
 
 WORK BETWEEN RUNS
   10:06   done: GC pause breakdown from the existing CPU traces (C.4), in the
@@ -953,7 +1009,7 @@ C.4  Why each young GC stops the world for ~25 ms (analysis only)
      RESULT (10:06): card marking is 8-13 ms of each gen0 pause and moving the
      survivors most of the rest; see D.4 and perf-physics.txt S.4.
 
-C.5  Colour-phase landblock ticking (runs 31-35)
+C.5  Colour-phase landblock ticking (runs 31-35, 45-48)
      QUESTION: can the surface reach its 60 Hz target? Today one landblock
      group holds most surface landblocks, so the "multi-threaded" tick runs on
      about one thread: 39 updates a second on 1.45 of 8 cores
@@ -1345,12 +1401,13 @@ C.8  Next memory work
      and setting it needs sudo. Not queued yet:
      - ObjectMaint's 6 dictionaries per PhysicsObj created on first use
        (on 160,000 objects: 800,000 Dictionary<uint, PhysicsObj>, 64 MB,
-       most of them empty, plus 160,000 destruction queues);
+       most of them empty, plus 160,000 destruction queues) [done:
+       MEM-1, C.15, merged as #4576];
      - GC settings (DATAS off, GCConserveMemory, a floor on the DATAS heap
        count from D.10), only after the code-level memory work, judged on
        worst pause and worst tick, not averages.
 
-C.9  Drift check and the A/B of the two PRs (runs 37-44)
+C.9  Drift check and the A/B of the two PRs (runs 37-44, 49)
      QUESTION: what does each PR, built on master, save against master?
      PR A (memory): the CellStruct cache, VisibleCellMap, the GUID queue as
      value tuples and the enchantment caches created on first use (q5pacs +
@@ -1505,7 +1562,7 @@ C.9  Drift check and the A/B of the two PRs (runs 37-44)
      uncertain anyway. MemAvailable at least 2,482 MiB and 524-535 MB per
      collection, so no gen0 trim. The stall cost ~3,140 of ~160,900
      world updates and is in every per-tick time: world update 6.61 ms,
-     1.607 cores, 39.1 ms mean pause, 83.7 s total pause. Not rerun:
+     1.607 cores, 39.1 ms mean pause, 87.9 s total pause. Not rerun:
      runs 38, 39 and 44 (1.611-1.629 cores, all clean) already show that
      master has not drifted, which is what run 37 was for.
 
@@ -1902,7 +1959,7 @@ C.11 The two locks (runs 62-69)
      - The probe showed half of what the real design gives: it left one
        reader on the lock, and the wait moved to it.
      WHAT THIS DOES NOT SHOW:
-     - FrostfACE. The local server runs 32 world threads against 6
+     - FrostfACE. The local server runs 8 world threads against 6
        there, and more threads queue longer on one lock, so the local
        gain overstates the production one. How much is not measured.
      - Players. The load test has none: KnownPlayers is always empty, so
@@ -1911,18 +1968,13 @@ C.11 The two locks (runs 62-69)
        Untested, and it needs a client on Windows.
      - A second pass. Both nbvs builds agree, but each ran once.
      [The second pass is C.12.]
-     NEXT, not started: a mirrored second pass of nb and nbvs; the next
+     NEXT, then: a mirrored second pass of nb and nbvs; the next
      readers in line (GetVisibleTargetsValuesOfTypeCreature 4.8% and
      enter_cell_server 3.0% of run 67's samples); nbvs with a client.
-
-
-================================================================================
-SECTION D - FINDINGS SO FAR
-================================================================================
-Detail and evidence for D.1-D.5 are in perf-physics.txt Section S.
+     [Done in C.12 and C.13; merged as #4573.]
 
 C.12 F.1 for reads again, on the new baseline, and what follows it
-     (runs 70-77)
+     (runs 70-78)
      QUESTION: does the gain of C.11 (world update -6%, cores -4%) hold in
      a mirrored A/B, on a baseline that is master with every pending PR
      but the ACE.Networking move?
@@ -2052,7 +2104,7 @@ C.12 F.1 for reads again, on the new baseline, and what follows it
      70.
      With runs 67 and 68: four runs of the change on two baselines, all
      between -6.0% and -6.3% in the update.
-     STILL NOT SHOWN: FrostfACE (6 world threads against 32 here); the
+     STILL NOT SHOWN: FrostfACE (6 world threads against 8 here); the
      change with players connected (untested, needs a client on Windows).
      RUN 74 (nm2-pos-1, mbpos): 2.948 cores, world update 10.14 ms
      (physics tick 2.66, multi-threaded 5.75, single-threaded 1.71),
@@ -2220,12 +2272,13 @@ C.12 F.1 for reads again, on the new baseline, and what follows it
        Animation table, list node reuse: in the stack only; their part
                               of the allocation is not separated
        NM.4                   no gain in four runs: dropped
-     NEXT, not started: a second pass of the stack against mbvs2 and of
+     NEXT, then: a second pass of the stack against mbvs2 and of
      mbpos; R.2, P.4 and D.18 one at a time on mbvs2; the Sphere and
      Transition.Reset allocation sites (30% of what mbpos still
      allocates), after an audit of who keeps their references.
+     [Done: C.13; C.14; D.21, merged as #4583.]
 
-C.13 The PR A/Bs of O.4a and of the ObjectMaint copies (runs 79-85)
+C.13 The PR A/Bs of O.4a and of the ObjectMaint copies (runs 79-87)
      WHY: the user asked for two PRs on 2026-11-30, on branches made
      from master 8c006611f: one-line-position-fix (O.4a) and
      objmaint-lock-improvement (the three copies of mbvs2 and the
@@ -2308,7 +2361,7 @@ C.13 The PR A/Bs of O.4a and of the ObjectMaint copies (runs 79-85)
      collection figures hold.
      NEXT BASELINE: master with #4572, plus the lock PR. R.2, P.4 and
      D.18 are to be tried one at a time on it (they paid only after the
-     lock work, C.12).
+     lock work, C.12). [Done in C.14.]
      RUN 81 (diag-pm-dungeons): the dump was taken at minute 20 after a
      forced gen2 and is 8,286 MB (diag-pm-dungeons-1.dmp on the host
      share, with heapowners-pm-1.txt and heapstat-pm-1.txt). 72 s to
@@ -2455,8 +2508,8 @@ C.14 R.2, P.4 and D.18 one at a time on master + the lock PR (runs 88-92)
      the update, -4.8% and -4.1% in cores. The three baselines span 1.4%
      in the update.
      NOT SHOWN: FrostfACE's 6 world threads (R.2 removes a lock wait, so
-     the same caution as for the ObjectMaint copies); a client. Its PR
-     would rest on PR #4573, which it needs to show a gain.
+     the same caution as for the ObjectMaint copies); a client. R.2 was
+     merged as #4575, after #4573, which it needs to show a gain.
      DISK at 18:48: 2.6 GB free. Deleted the three cpu.nettrace.etlx of
      runs 92, 97 and 98; 2.9 GB free. The runs folder is 14 GB of raw
      traces and console logs; freeing more means deleting some of those,
@@ -2530,8 +2583,9 @@ C.15 Three memory candidates from D.19 (runs 93-96)
        position caches are never made; the 249,169 that remain each
        hold an entry.
      - Together 194 MB of 5,271 (3.7%), 2.36 million objects fewer.
-     NOT DONE: a tick-time run of any of them; a run with a client.
-     MEM-1 is in the file of PR #4573 and has to wait for it.
+     NOT DONE: a tick-time run of MEM-2 and of MEM-3 alone.
+     MEM-1's is in C.17; it was merged as #4576. MEM-2 and MEM-3 were
+     not.
 
 C.16 What has held up, combined, and the two small allocation cuts
      (runs 99-102)
@@ -2608,7 +2662,8 @@ C.17 MEM-1's tick time for its PR, then the allocation cuts and the
        the window. The process used 26.5 s of CPU in the 14 s around
        it, about two cores, where eight GC threads at work would use
        far more, so it may be the wait for one thread to reach a safe
-       point. That is a guess.
+       point. That is a guess. [Wrong for the two of the kind that a
+       GC trace caught: C.25, run 156.]
        IS IT MEM-1? Not shown either way. Against: the same kind of
        stall (one young collection, seconds long, nothing outside) is
        in two runs of nb on 29 November, before MEM-1 existed: 1.10 s
@@ -2634,7 +2689,9 @@ C.17 MEM-1's tick time for its PR, then the allocation cuts and the
      the whole window (dotnet-trace, GC keyword only), so that the next
      such stall says whether it is the suspension or the collection;
      and with it MEM-1's A/B again, if a pair without a stall is wanted
-     for #4576.
+     for #4576. [Every window that counts has the trace since run 107
+     (scripts/gcwatch.sh). #4576 was merged on 2 December without the
+     second A/B; the allocation cuts were merged as #4577.]
 
 C.18 The new test design: 1,000 clients and /loadtest (2 December)
      THE USER, 2 December: "Your new load tests should include 1000
@@ -2672,7 +2729,7 @@ C.18 The new test design: 1,000 clients and /loadtest (2 December)
      45); server 1.1 cores and 7.9 GB RSS, still rising; the client
      process 0.27 cores and 538 MiB. So the players alone are far under
      the 10-15 ms target and /loadtest has to add the rest.
-     OPEN:
+     OPEN on that day (the loads found since: Section A):
      - Memory. The server held 7.9 GB with the players alone, and the
        old 50% dungeon load peaked at 8.7 GB on its own. The VM has 16
        GB. The /loadtest share has to be found by trying, with the
@@ -2777,7 +2834,7 @@ C.19 The first baseline with clients (run 107) and the plan from it
      either: this load peaks at 10.0 GB with 2.9 GB left. The old runs
      put each further 10% of the dungeons at about 1.5 GB, and this one
      at about 2.9 ms (estimates: neither is measured with clients).
-     THE PLAN (proposed to the user 2 December; nothing is queued):
+     THE PLAN (proposed to the user 2 December; what ran is C.20 on):
      1. ONE RUN is 80 min: start, 500 logins (4.2 min), /loadtest after
         them, 25 min warm-up in all (memory and the update level off 12
         to 15 min after the logins), 45 min window, traces after it.
@@ -3204,8 +3261,8 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
      NOT DONE BEFORE IT: no server was started with pqsb, pqpp or pqrw.
      All three pass the solution's tests and their rigs (D.20 c, e, j);
      their first start is runs 109, 110 and 111.
-     AFTER IT (to be built during the queues, builds only in warm-ups;
-     none of it is written yet, so the times are run time only). A
+     AFTER IT (as planned on 2 December; what became of it is in C.21
+     to C.23). A
      queue of three candidates is base, X, Y, Z, Z, Y, X, base: 8 runs,
      10 hours.
        queue22  this one                          10 h    to ~23:30, 2nd
@@ -3224,10 +3281,9 @@ C.20 queue22: two baselines at 20% and the first three memory candidates
      new dumps show. A candidate that fails its check before a run
      leaves its queue shorter.
 
-C.21 queue23: the new base and three more candidates (2 December; ready,
-     chained: queue23.sh waits for queue22's end marker and reads its
-     plan then; it does not start if the spell-row guard stopped
-     queue22). The user, 12:55: "you'll have 3 days. Learn from what you
+C.21 queue23: the new base and three more candidates (2 December; it
+     ran as queue24, C.22). The user, 12:55: "you'll have 3 days. Learn
+     from what you
      discover and try more runs and new things if needed".
        117 q23-base-1  pqm3    + dump   pq + queue22's three
        118 q23-tr-1    pqm3tr           transitions keep their spheres
@@ -4475,7 +4531,8 @@ C.22 queue24: every option once, then the second runs (5 December)
        TIME. The base's own four windows span 1.673 to 1.751 cores,
        4.5%, and the candidates' first runs sit inside that span
        (1.715-1.745) but for 120 (1.775, with the most creatures). A
-       difference under about 5% needs second runs (124-129, held).
+       difference under about 5% needs second runs (124-129, never
+       run).
      - ALLOCATION HOLDS ACROSS THE RESTARTS AND CAN BE READ: 151.6 MB/s
        here, 151-152 in the three partial windows.
        tr: 112, 26% less (by creature 24% less: 6.42 against 8.43
@@ -4503,8 +4560,8 @@ C.22 queue24: every option once, then the second runs (5 December)
        gen2 7.45-7.54 GB, peak RSS 8,393 MiB, MemAvailable at least
        2,894 MiB (with the other session's build).
      - THE DUMP (17:09, after the window): 59.1 million objects, 3,444
-       MB reachable from the roots (118 su 3,398; 119 np0 3,306; 121
-       mx 3,371; 115 with its spread 3,997). Cache: 639 entries, 500
+       MB reachable from the roots (118 su 3,398; 119 np0 3,508; 121
+       mx 3,371; 115 with its spread 4,528). Cache: 639 entries, 500
        players and 139 others, last pass 16:56:54. 243,915 world
        objects, 70,032 of them on a landblock and 117,730 in corpses.
        Mana: the players' wielded items hold 45,447 of 2,738,306
@@ -4543,7 +4600,8 @@ C.22 queue24: every option once, then the second runs (5 December)
        Started at 17:16, with a gcwarm and a gcwatch for its labels.
      - NOT DONE: the change on a branch from origin/master in the
        repository (it is in the scratch clone only), the solution's
-       tests on it, and the PR's text, which waits for the A/B.
+       tests on it, and the PR's text, which waits for the A/B. [Done
+       since: C.23, merged as #4583.]
      17:39, THE USER: "ok, stop after all the first runs are done".
      - plan-q24c.txt is cut in place after 123's line, where matrixc
        had read to (17:40; the second runs' lines are kept in
@@ -5302,7 +5360,7 @@ C.23 queue26: the A/B of the four PRs of the 6th against master (6
          update, ms     7.45        7.46  (0.0%)    7.54  (-1.1%)
          physics, ms    2.233       2.213 (+0.9%)   2.216 (+0.8%)
          alloc, MB/s    149.9       161.2 (-7.0%)   162.0 (-7.5%)
-         collections    1,022       1,107 (-7.7%)   1,108 (-7.8%)
+         collections    1,022       1,109 (-7.8%)   1,108 (-7.8%)
        (Collections as counted, not moved.) NO CPU COST SHOWS:
        cores and update are within a run's scatter of both
        master runs. ALLOCATION 7.0 TO 7.5% LOWER, and the
@@ -6643,9 +6701,9 @@ C.25 queue28 and queue29: the first runs with 1,000 clients, one run
      run 164; speed probe 62.6 ms in both (max 64.2 and 76.3).
      The VM's disk has 439 MB free.
 
-C.26 queue30 and queue31: the physics tick's walk and the position
-     update's intermediate objects (12-13 December; armed for 22:00
-     on the user's word)
+C.26 queue30, queue31 and queue33h: the physics tick's walk and the
+     position update's intermediate objects (12-14 December; armed for
+     22:00 on the user's word)
      THE USER, 21:27 on the 12th: "We will defer spell-rows and
      thread-pool for now. The architecture changes are too large. At
      10 pm, start a new run that tests the following: physics tick
@@ -6763,7 +6821,7 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      that 27% adds; 8 logins moved to a free spot and 4 creature
      teleports, the usual kinds; one other portal and one corpse
      that could not be placed.
-     THE LOAD: 21,399 creatures (20,880-22,418), 533 dungeons and
+     THE LOAD: 21,245 creatures (20,880-21,660), 533 dungeons and
      34-46 outdoor landblocks active, 4-277 dormant; about 86,000
      objects.
      THE WINDOW:
@@ -6827,12 +6885,12 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      83,601 objects, which master walks. This build walks 21,150
      creatures and 440 others: 25.8% of them (30.7% in the warm-up).
      41 wake-ups a second.
-     THE LOAD: 20,976 creatures (20,802-21,132; 2.0% under 165's),
+     THE LOAD: 21,084 creatures (20,802-21,606; 0.8% under 165's),
      528 dungeons and 23-41 outdoor landblocks active.
      THE WINDOW, with run 165 (master):
                                     165       166
        cores                      2.227     1.899    -14.7%
-       cores a creature, millionths 104.1    90.5    -13.1%
+       cores a creature, millionths 104.8    90.1    -14.1%
        world update, ms            9.07      7.70    -15.1%
          physics tick              2.67      1.23    -53.8%
          multi-threaded            4.41      4.50
@@ -7002,7 +7060,7 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      queue was stopped; 100 clients, 10% of the dungeons, 2 minutes
      of warm-up, a 2-minute window, a 60 s allocation trace;
      /home/user/ace-wire, results/wp-*.txt). For the send-path
-     change, perf-network.txt NT.3, upstream PR #4603 (open):
+     change, PR #4603 (merged on the 15th; was perf-network.txt NT.3):
      abm4 (ab-master4: c19a46bc6 + the three harness commits)
      against q34w (abm4 + the branch's files), alternated twice.
                                 abm4    q34w    abm4    q34w
@@ -7033,8 +7091,8 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      SMALL RUNS OF THE 13TH, evening (16:56-17:24; the afternoon's
      recipe; /home/user/ace-msg, results/gm2-*.txt). For the
      messages built before their constructor, perf-network.txt
-     NM.3, upstream PR #4604 (open): abm4 against q35m (abm4 + the
-     branch's files), alternated twice.
+     NM.3, PR #4604 (merged on the 15th): abm4 against q35m (abm4 +
+     the branch's files), alternated twice.
                                     abm4    q35m    abm4    q35m
        MemoryStream, kB/s            691      53     646      62
        BinaryWriter, kB/s            455      29     382      27
@@ -7070,9 +7128,9 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      before faults are planted.
      SMALL RUNS OF THE 13TH, night (19:46-20:14; the afternoon's
      recipe; /home/user/ace-phys, results/pa-*.txt). For the five
-     small physics changes, perf-physics.txt S.6, upstream PR #4605
-     (open): abm4 against q36p (abm4 + the branch's four files),
-     alternated twice. The sites in kB/s:
+     small physics changes, PR #4605 (merged on the 15th; P.9 and
+     PC.6 were its findings in perf-physics.txt): abm4 against q36p (abm4
+     + the branch's four files), alternated twice. The sites in kB/s:
                                     abm4    q36p    abm4    q36p
        MovementParameters (P.9)      753      39     760      54
        find_cell_list's list copy    667       0     699       0
@@ -7143,7 +7201,7 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      cores: the client process (0.347). Outside RAM 2,414 MiB at
      most. Speed probe 65.5 ms (max 83.7; 67.0 in run 165). 77
      server errors of run 165's kinds (61 the portal).
-     THE LOAD: 21,337 creatures (21,108-21,706), 534 dungeons and
+     THE LOAD: 21,491 creatures (21,108-22,184), 534 dungeons and
      40-61 outdoor landblocks active, 39-112 dormant; about 86,000
      objects.
      THE WINDOW, with run 165 (the same build the evening before,
@@ -7194,21 +7252,21 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      the command thread walks while the world thread changes it).
      Runs 156 and 157 had the same one on other builds: not this
      build's code.
-     THE LOAD WAS LIGHTER THAN 168'S: 20,668 creatures (20,416-
+     THE LOAD WAS LIGHTER THAN 168'S: 20,679 creatures (20,416-
      20,982), 531 dungeons and 24-73 outdoor landblocks active
      (168: 40-61), 0-48 dormant.
      THE WINDOW, with run 168 (master):
                                     168       169
-       creatures                 21,337    20,668     -3.1%
+       creatures                 21,491    20,679     -3.8%
        cores                      2.288     2.203     -3.7%
-       cores a creature, millionths 107.2   106.6     -0.6%
+       cores a creature, millionths 106.5   106.5      0.1%
        world update, ms            9.51      8.96     -5.7%
          physics tick              2.75      2.59
          multi-threaded            4.60      4.38
          single-threaded           2.13      1.98
        Monster_Tick, ms           12.11     11.54
        allocation, MB/s           133.3     125.2     -6.1%
-       allocation a creature, kB/s 6.247    6.058     -3.0%
+       allocation a creature, kB/s 6.203    6.054     -2.4%
        collections                  954       848    -11.1%
        pause each, ms              60.9      60.8
        pause in all, s             58.1      51.6
@@ -7216,11 +7274,11 @@ C.26 queue30 and queue31: the physics tick's walk and the position
        peak RSS, MiB             10,510    10,360
        least MemAvailable, MiB    2,572     2,679
        heap in use after full GCs 6.2-6.5   6.1-6.3 GB
-     WHAT IT SAYS: with 3% fewer creatures the CPU figures say
+     WHAT IT SAYS: with 4% fewer creatures the CPU figures say
      nothing for or against. Every phase fell by 5-7%, and by the
      rig the change saves about 25 ns a message at about 22,700
      messages a second: under a millisecond of CPU a second.
-     Allocation fell by 8.1 MB/s, 6.1%, and 3.0% for each creature.
+     Allocation fell by 8.1 MB/s, 6.1%, and 2.4% for each creature.
      By the traces (30 s after each window): PositionPack 1.65% of
      143.1 MB/s in 168 and none in 169; the Byte[] that
      Creature.Movement allocates 3.27% (4.7 MB/s) against 1.40% of
@@ -7237,8 +7295,8 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      - Physics frames 35.9 MB/s, 26.6%: ObjectMaint 8.55,
        PhysicsObj 7.89, MoveToManager 5.90, TargetManager 5.47,
        ObjCell 2.84 (perf-physics.txt S.6). Five small changes
-       sit on about 9 MB/s of it: built the same night, upstream
-       PR #4605, open (the small runs of the night, above). Target
+       sit on about 9 MB/s of it: built the same night, PR #4605,
+       merged on the 15th (the small runs of the night, above). Target
        tracking and the collision reports had no finding (S.7,
        S.8).
      - Networking: the send path 12.3 MB/s, the messages' streams
@@ -7265,8 +7323,8 @@ C.26 queue30 and queue31: the physics tick's walk and the position
                                              4.1 (the setting),
                                              SaveBiota 2.1.
                                              spell-rows: deferred
-       the send path                   12.3  #4603, open
-       physics, five small changes      9.1  #4605, open
+       the send path                   12.3  #4603, merged since
+       physics, five small changes      9.1  #4605, merged since
                                              (perf-physics.txt S.6)
        ObjectMaint's lists              8.6  no small fix (S.6)
        enchantment lookups              6.6  GroupBy chains in
@@ -7274,7 +7332,7 @@ C.26 queue30 and queue31: the physics tick's walk and the position
                                              not built
        inventory and equipment scans    4.5  perf-worldobjects.txt
                                              O.1, O.7; not built
-       messages' streams and writers    4.4  #4604, open
+       messages' streams and writers    4.4  #4604, merged since
        LandblockManager, every tick     4.1  a sort, a partitioner
                                              and a boxed enumerator
                                              for each group; not
@@ -7303,7 +7361,8 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      THE SAME LIST SIZED, 14 December 06:25-06:50, against master
      11fb77938: lines of code for each fix, and how much of the
      group's MB/s the fix reaches. #4603, #4604 and #4605 were still
-     open (06:27) and are left out. COUNTED from their commits:
+     open (06:27; merged on the 15th) and are left out. COUNTED from
+     their commits:
      spell-rows and q28-small. The rest are ESTIMATES from reading
      the code. None of those is built, and what a fix reaches is the
      trace's bytes of the types it takes out, not a measurement of
@@ -7349,14 +7408,14 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      - Enchantment lookups: perf-worldobjects.txt O.6. Inventory and
        equipment: O.1 and O.7 there. Emote lookups: O.9. The target
        search: P.8.
-     - Target tracking: perf-physics.txt S.7 d. ShadowObj: P.4 there
+     - Target tracking: perf-physics.txt S.7. ShadowObj: P.4 there
        (an object that keeps its shadows; who can still hold one
        that was taken out of a cell is not checked, and the build
        that left the shadows alone gained no tick time).
      - Melee: perf-entity-server.txt E.4 (the DamageEvent and the
        swing's delayed action stay). GameMessage[]: perf-network.txt
        NT.5.
-     - Not sized: ObjectMaint's lists (perf-physics.txt S.6: 18 call
+     - Not sized: ObjectMaint's lists (perf-physics.txt S.6: 17 call
        sites take them) and ConvertToBiota (D.20 b). The motion
        structures are public classes that their owners keep
        (perf-network.txt NM.11); its four-line scalar fix takes
@@ -7374,13 +7433,133 @@ C.26 queue30 and queue31: the physics tick's walk and the position
      AT THE STOP UPSTREAM HAD MERGED ALL FOUR (seen 13:46 in
      upstream/master): #4599 high-bugs, #4600 the listener, #4601
      the physics tick list, #4602 the position update. So the
-     queue's A/Bs are of merged code, abm3 is no longer master, and
-     the next queue needs a master build of its own.
+     queue's A/Bs are of merged code and abm3 is no longer master.
      WHAT THE DAY'S FULL-SIZE RUNS GIVE: one pair for #4602 (168,
-     169): allocation -3.0% a creature, CPU the same. Nothing for
+     169): allocation -2.4% a creature, CPU the same. Nothing for
      #4600 and #4599. For #4601 only run 166 of the 12th, on the
      older build and the older runtime (7.70 ms a world update
      against 9.07).
+
+C.27 queue37 and queue37s: does ACE.DatLoader's branch cost memory? (17
+     and 18 December; started 23:00 on the user's word)
+     THE USER, 21:42 on the 17th: "at 11 pm run a load test to see if
+     this causes any additional memory consumption". Branch
+     datloader-improvements, merged as #4617 on the 22nd.
+     THE LOAD: as queue33h (1,000 clients, 27% of the dungeons).
+     THE BUILDS:
+       abm5   ab-master5: master 63424128a + the harness
+       q37d   abm5 + the branch's ACE.DatLoader
+     NO FULL-SIZE RUN: the swap guard ended 179 after 20 minutes
+     (+587 MB of swap) and 180 after 28 (+453 MB), both in the
+     warm-up. queue37s made them shorter: 10 minutes of warm-up, 5 of
+     window, then the dump.
+     RUN 182 (q37s-base-1, abm5): the dump has 105.1 million objects,
+     8,082 MB. The classes of ACE.DatLoader hold 235 MB of it, 348 MB
+     with the collections of them (4.3%).
+     THE ANSWER IS RECKONED, NOT MEASURED: 5 of the 189 classes have
+     another size in the branch, and with run 182's counts that is
+     +3,072 bytes. There is no dump of the branch: the database host
+     was away from 00:19 to 07:01, and the user stopped 183 at 07:09
+     ("stop the queue we have enough info").
+
+C.28 queue38 and queue38b: ACE.Server on ACE.Physics and
+     ACE.Networking against the server before (21-22 December)
+     THE USER, on the 20th: "Rewrite the server code and migrate fully to
+     the new physics and networking libraries. Run load tests against
+     current ACE.Server and the new migrated server code."
+     The branch is server-migration. NOT MERGED as of 2026-12-24.
+     THE LOAD: as C.26 (1,000 clients, 27% of the dungeons, 30 minutes of
+     warm-up, a 45 minute window). The client is the build of 12
+     December, from before it took the rewritten library.
+     THE BUILDS, each with the harness and one step on top of the one
+     before:
+       migold   the server before the migration (56f735409: master
+                63424128a and the three library branches). Its old
+                physics has the one line that #4607 changed in it, the
+                forward loop over a cell's objects
+       mignew   + ACE.Server on ACE.Physics
+       migfull  + ACE.Networking's transport in place of the listener,
+                NetworkSession's protocol and the packet classes
+       migmsg   + the inbound handlers on the library's definitions
+       migout2  + 114 of the outbound messages on them. Its server is
+                the committed code, a280e6ecb
+     RESULT, the mean of two runs (% against migold):
+                    migold   mignew    migfull    migmsg    migout2
+       cores        1.867    1.724     1.541      1.544     1.550
+                             -7.7%     -17.5%     -17.3%    -17.0%
+       update, ms   7.74     7.23      7.07       7.16      7.12
+                             -6.6%     -8.6%      -7.5%     -8.0%
+       MB/s         106.3    88.1      83.2       82.9      82.0
+                             -17.1%    -21.7%     -22.0%    -22.9%
+       collections  1,404    895       700        805       726
+       paused       1.98%    2.16%     1.40%      1.73%     1.44%
+       heap, GB     9.67     9.01      8.97       8.96      9.09
+       clients'
+        cores       0.342    0.339     0.380      0.380     0.380
+     - THE TRANSPORT IS THE LARGER HALF OF THE CPU: thread-pool work
+       items fall from about 1,450 a second to 834-844. THE PHYSICS IS
+       THE LARGER PART OF THE BYTES.
+     - The message definitions show nothing here: the last three builds
+       are within 0.6% of each other in CPU. Two runs of one build differ
+       by 0.3-3.1% in CPU and 0.2-2.5% in the world update.
+     - THE PAUSES FOLLOW DATAS'S HEAP COUNT, not the build (D.10): 8
+       heaps in both migold runs, 6, 5 or 4 in the others. Median pause
+       33 and 35 ms at 8 heaps, 44-50 at 6, 58 at 4; time paused 2.0%,
+       1.4% and 2.0-2.2%. The longest single pause is about the same (98
+       and 158 ms against 116-160). No migold run had fewer than 8, so
+       the builds are not compared at one heap count.
+     - THE CLIENTS USE 11% MORE CPU with the new transport, cause not
+       known. It is not more datagrams (10,703 and 10,457 a second on the
+       VM with the old transport, 10,061-10,526 with the new) and not
+       more play (the clients' own counters agree). /netstats at both
+       ends of a window would show what each side sent.
+     - The old listener dropped 1,258 and 1,665 datagrams for a full
+       receive buffer in its two windows, the new transport none.
+     - Lock contentions are the same in all ten runs, 173-179 a second (4
+       world threads).
+     - The heap at the end of the second runs, by dump: migold 6.54 GB in
+       97.1 million objects, mignew 6.01 in 86.9, migfull 6.37 in 92.2 (a
+       run that does not count), migmsg 6.23 in 90.7, migout2 6.20 in
+       90.1. The physics types fall from 1,330 MB to 867-904: Position
+       objects (141 MB) are values in the library, and vertices, polygons
+       and BSP nodes take 18 MB, not 116.
+     - NO RUN'S LOG has a malformed or unhandled message, a "Collection
+       was modified" or a lock recursion error. All 1,000 clients were in
+       the world at minutes 30 and 60 of each counted run.
+     NOT COMPARABLE WITH C.26: migold has what was merged after abm3
+     (#4599-#4606) and uses 1.87 cores where abm3 used 2.23 and 2.29. No
+     run here splits that difference by PR.
+     THE RUNS THAT DO NOT COUNT, 9 of queue38b's 19 starts:
+     - q38b-old-1 twice in its warm-up: stopped for the place test's
+       walks, then ended by the swap guard (builds of mine took the
+       memory).
+     - q38b-out-1 and q38b-full-2, once each: THE DATABASE HOST WENT AWAY
+       (07:31-08:42 and 17:00-20:20) AND THE SERVER DIED. A quest lookup
+       (GetCachedQuest) threw on the world thread, once from a death
+       emote and once from a heartbeat emote. It is bugs-managers.txt
+       M.0a, in game code that the migration does not touch.
+     - q38b-out-1 again: another session's build in its window (0.52
+       cores and up to 5.4 GB beside the server).
+     - q38b-old-2 and q38b-out-1-r, once each: the fight spread over the
+       mainland (712 and 979 outdoor landblocks), and the spread guard
+       ended them. One on the old build, one on the new.
+     - q38b-full-2 again: uncertain, 1.65-1.87 cores for the first 20
+       minutes and 1.55-1.60 after. Branches were switched and commits
+       made on the share in those minutes. Rerun: -r.
+     - q38b-out-1-r, once more: the swap guard. The build tools' files
+       filled the file cache (2.7 GB), and the kernel swapped the run's
+       memory first. Dropping that cache before the next try helped.
+     q38b-new-1's longest update (2.6 s) does not count: the whole VM
+     stood still for 6.7 s at 02:41.
+     EVIDENCE: the run folders of 20261221 in runs/, the dumps'
+     typestat-q38b-*.txt beside them in vm8-diag-dumps, and
+     PR-server-migration.md (not in git) for the per-run table.
+
+
+================================================================================
+SECTION D - FINDINGS SO FAR
+================================================================================
+Detail and evidence for D.1-D.5 are in perf-physics.txt Section S.
 
 D.1  On the surface one landblock group holds 3,756-5,345 of the ~5,500-6,800
      loaded landblocks. The server manages 39 updates a second on 1.45 of 8
@@ -7644,8 +7823,8 @@ D.18 Where the landblock tick's threads wait, on q5pacsm2 (run 28's 60 s
      3.7 KB), the only Dictionary<uint, ObjCell> on the heap over 192
      (tools/pooldict). So Reset zeroes up to 3.7 KB per transition on
      the threads that own those two. A fix: replace a Cells dictionary
-     that has grown past a small capacity instead of clearing it. Not
-     built or measured. Creature.
+     that has grown past a small capacity instead of clearing it. Built
+     and measured twice, no gain (C.10; C.14, run 91). Creature.
      AttackReady is 5.2% in its own code, likely inlined callees (the
      attack-range test); not looked into yet.
 
@@ -7688,17 +7867,19 @@ D.19 What is in the heap of master at 50% of the dungeons (run 81's dump,
        position tables           52   655,288 Dictionary<PositionType,
                                       Position>, two per world object
      WHERE THE CHEAP ONES ARE MADE (all in field initializers or the
-     constructor, for every object): ObjectMaint.cs:46-80 (five
-     Dictionary<uint, PhysicsObj> and the DestructionQueue);
+     constructor, for every object): ObjectMaint's five
+     Dictionary<uint, PhysicsObj> and its DestructionQueue (on first
+     use since #4576);
      WorldObject.cs:252 (EnchantmentManager); WorldObject_Database.cs:38
      (BiotaDatabaseLock); WorldObject_Properties.cs:762 and 768
-     (ephemeralPositions, positionCache); ObjCell.cs:53 (the cell's
+     (ephemeralPositions, positionCache); ObjCell.cs:52 (the cell's
      lock).
      HOW TO MEASURE ONE: no A/B is needed. diag-short.sh gives the heap
      after a forced gen2 at minute 20 (5,168 MB on pm) in 25 minutes per
      build.
-     WHAT LOOKS CHEAP TO TAKE (not verified; each needs its readers
-     checked before it is touched):
+     WHAT LOOKED CHEAP TO TAKE (the first two are measured in C.15:
+     142 MB, merged as #4576; 22 MB for the managers and 30 MB for the
+     position tables, not merged. The two locks are not tried):
      - ObjectMaint's five dictionaries, made on first use: about 120 MB
        and 1.5 million objects. Items in a pack never track anything.
      - EnchantmentManager, the per-object lock and the two position
@@ -7725,7 +7906,7 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
                                      of it reachable: D.21)
        free space in gen2   3.3 GB   1.7 GB at the window's start
        the rest             1.3 GB   gen1, LOH, gen0's budget, native
-     THE LIVE 5.1 GB by groups of types (MB):
+     THE LIVE 5.1 GB by groups of types (MiB):
        physics                          1,079   16.9 million objects
        biota and weenie models and
          their property tables            912
@@ -7820,7 +8001,8 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
      nothing that refers to them. The totals of short-lived types
      overstate what is live.
      THE CANDIDATES NOW. "Built" means a scratch branch and a test
-     build. None is measured under load yet (C.20).
+     build. Since then e (#4585), j (#4592) and l (#4586) were merged;
+     c is measured (runs 111 and 154) and deferred by the user.
      a. RETRACTED: contained items without physics. They have none (the
         census). The 104,000 PhysicsObj this item counted to them are
         the static ones and the corpses.
@@ -8124,7 +8306,8 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
           6th); its attempt of 10:41, with no pass in 70 minutes,
           7.1-7.3 GB and 8,272 MiB (C.22, 11:42). So peak RSS does
           not say what the change does; what is alive in the window
-          does (3.5 GB against 3.5 to 5.4). 124 is the second run.
+          does (3.5 GB against 3.5 to 5.4). There is no second run,
+          and the change is not in master.
         WHAT ONE CACHED BIOTA COSTS, from those three dumps:
         - 30.6 KB that does not depend on the biota (30,605, 30,616
           and 30,640 B): 270 types that come a whole number of times
@@ -8219,7 +8402,7 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
           every character's book has the same hash as before.
         - NOT SEEN in it: an offline save of a character whose book is
           not loaded (how many the stop saved is not logged).
-        NOT DONE: a load test of master against the branch.
+        Under load: runs 145 and 149 (C.23). Merged as #4586.
         EXPECTED on a shard like FrostfACE (P.14: 30,719 books, 2.49
         GB): the server starts without them, and a character that logs
         in adds its 81 KB. Not measured there.
@@ -8235,7 +8418,9 @@ D.20 Where 9.7 GB goes with 500 clients and 15% of the dungeons (run 107,
      totals), and the window's peak RSS and gen2 size.
 
 D.21 The physics allocations that still lead, and the first cut (2
-     December, before queue22; built, not measured under load)
+     December, before queue22; measured in C.22 and C.23, and merged:
+     the transition #4583, the enchantment heartbeat #4584, the visible
+     objects with Distinct's set #4587)
      RUN 107's ALLOCATION TRACE by call site (alloc-report.txt in the run
      folder; % of allocated bytes, 132 MB/s in the 30 s):
        BSPTree.find_collisions    Sphere 5.57, Position 1.51
@@ -8289,7 +8474,7 @@ D.21 The physics allocations that still lead, and the first cut (2
      only). The solution's tests are as on the base.
      EXPECTED under load: the sites above that it covers are about 22%
      of run 107's allocation (find_collisions, Reset, TransitionalInsert,
-     the two caches, transition). Not measured.
+     the two caches, transition).
      THE ENCHANTMENT HEARTBEAT (branch pq-ench, builds pqen and pqm3en;
      2 files, 33 lines added, 2 removed). EnchantmentManager.HeartBeat
      runs every 5 s for an object that has enchantments. It grouped and
@@ -8373,7 +8558,7 @@ D.21 The physics allocations that still lead, and the first cut (2
      NOT DONE: the list that GetVisibleObjects returns and Distinct's
      set (run 120's trace: 5.5 MB/s, 3.6% of the allocation; C.22);
      GetKnownPlayersValues' copy for every cell entry.
-     DISTINCT'S SET, BUILT AND NOT QUEUED (6 December, after run 120;
+     DISTINCT'S SET (built 6 December, after run 120; in #4587;
      branch pq-vis2 on pq-vis, build pqm3v2 = pqm3v + it; 1 file, 25
      lines added, 1 removed). GetVisibleObjects(EnvCell) ended in
      ApplyFilter(...).Where(...).Distinct().ToList(). It now walks the
@@ -8389,9 +8574,6 @@ D.21 The physics allocations that still lead, and the first cut (2
        buckets, 4.2 MB/s, and a part of LINQ's 0.6: nearly 3% of the
        allocation. The rig understates it: it has no monsters, so
        the monsters' filter gives empty results there.
-     - NOT IN QUEUE24: the trace and the rig say what it cuts, and a
-       PR's numbers come from a fresh A/B anyway. For the
-       reassessment.
      RETRACTED: that the creatures and corpses that are nowhere (D.20's
      census) might be held by something. A reachability pass over the
      same dump (heapcensus REACH=1, 44 s) follows the roots: of the 1,521
@@ -8449,7 +8631,7 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            of gen1's objects).
            Landblock.InsertWorldObjectIntoSortedHeartbeatList makes
            a node for every heartbeat of every object
-           (Landblock.cs:694; 0.64% of the allocation). The creature
+           (Landblock.cs:767; 0.64% of the allocation). The creature
            tick list reuses its node since #4577.
         c. 19,350 each of Motion, InterpretedMotionState and
            MoveToParameters (3.4 MB): a creature's
@@ -8498,9 +8680,9 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            PositionPack is still a public field of the message
            (mods), [Obsolete] and null. What is left is the
            message's stream, writer and buffer, which every
-           GameMessage makes (perf-network.txt NM.3). Built away
-           for this message and three more: upstream PR #4604,
-           open (C.26, the small runs of the 13th's evening).
+           GameMessage makes (perf-network.txt NM.3). Gone for this
+           message and three more since #4604 (C.26, the small runs
+           of the 13th's evening).
         c. Saves, 8.6 (SaveBiota, inclusive; DoSaveBiota 5.5 as a
            first frame, LoadPopulatedCollections 1.9). The user's
            branch spell-rows (D.20 c, C.25) takes the tracked spell
@@ -8511,8 +8693,7 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
         d. Target tracking, 3.4: SendVoyeurUpdate (Position 1.19,
            TargetInfo 0.72), CheckAndUpdateVoyeur (0.71, 0.45),
            HandleUpdateTarget (Position 0.34). Three of an update's
-           copies are built away: upstream PR #4605, open
-           (perf-physics.txt S.7 a to c).
+           copies are gone since #4605 (perf-physics.txt S.7).
         e. SelectTargetingTactic, 2.4: EnumHelper.GetFlags builds
            the flag list with LINQ and boxing for every target
            search (EnumHelper.cs:17). BUILT in q28-small (C.25, run
@@ -8520,19 +8701,16 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            code's). No PR yet.
         f. ShadowObj, 2.28 (P.4, built: cand-p4).
         g. MoveToManager.HandleMoveToPosition, 2.05: a new
-           MovementParameters for every call (MoveToManager.cs:416).
-           No callee keeps it (perf-physics.txt P.9). Built to be
-           made at its first use in the call: upstream PR #4605,
-           open.
+           MovementParameters for every call. Made at its first use
+           in the call since #4605.
         h. None built, each about 2: boxed dictionary enumerators
            and LINQ over an object's inventory (Inventory_Tick,
            Container.Heartbeat, GetEquippedWeapon); the emote
            lookups' closures and iterators (Func<PropertiesEmote,
            bool> alone 1.30); LandblockManager's sort and
            partitioner arrays and a boxed enumerator, every tick;
-           track_object_collision 1.8; find_cell_list 1.8 (the
-           last two: upstream PR #4605, open; perf-physics.txt
-           PC.6, P.10).
+           track_object_collision 1.8; find_cell_list 1.8 (for the
+           last two see #4605).
         FOR READING IT: a first frame moves between builds (C.22),
         and every share here is of one 30 s trace.
      3. THE MEMORY: 4,799 MB in the dump (5,232 in 151), by groups
@@ -8602,26 +8780,38 @@ D.22 After the four PRs: what is left in the pauses, the allocation,
            (perf-network.txt NT.2). Not measured again.
         d. Outside the tick: sending 7.1% of the managed samples,
            saves 4.3 (with the database driver's reads).
-     WHAT TO DO NEXT, by what is known (as of 12 December, 22:00):
+     WHAT TO DO NEXT, by what is known (as of 24 December):
+     - Branch server-migration (not merged; load-tested as queue38b)
+       moves the server onto ACE.Physics and ACE.Networking. By its
+       code it makes these pointless: the send path, the messages'
+       streams for most messages, GameMessage[] (NT.5), the copies of
+       target tracking (2d), ShadowObj (2f), and the physics
+       allocations of #4605. Still as they are there: the
+       LandblockManager tick, SelectTargetingTactic, the heartbeat
+       list's node, ObjectMaint's lists, the enchantment, emote,
+       inventory and melee lists, the property and position tables,
+       the saves, the spell projectile.
      - DEFERRED BY THE USER on the 12th ("The architecture changes
        are too large"): spell-rows (3a: 1.4 GB of live heap at 1,000
        players) and thread-pool (4c: 7% of the CPU). Each has a PR
        doc from one run of each build (C.25) and would need a fresh
-       A/B on master before a PR.
+       A/B on master before a PR. server-migration has one
+       Parallel.ForEach a tick less, so 4c's 7% would be another
+       figure there.
      - MERGED UPSTREAM on 13 December: the physics tick's walk (4b,
        #4601; one full-size run of an older build, 166) and the
        position update's intermediate objects (2a, #4602; one pair,
        168 and 169). Not measured on master since the merge.
      - Built, one run, no branch for a PR: q28-small (the heartbeat
        list's node and SelectTargetingTactic, run 157).
-     - OPEN UPSTREAM since 13 December, each with small runs of 100
-       clients and no full-size run (C.26): the send path (#4603),
+     - MERGED UPSTREAM on 15 December, each with small runs of 100
+       clients and no full-size A/B (C.26): the send path (#4603),
        the messages built before their constructor (#4604: the
        stream and the writer of 2a), and five small physics changes
        (#4605: 2g, three copies of 2d, and of 2h the collision
        record and find_cell_list's copy).
      - To measure before building: the spell projectile (1), what
-       is left of target tracking (2d; perf-physics.txt S.7 d).
+       is left of target tracking (2d; perf-physics.txt S.7).
      - SIZED on 14 December, not built (C.26, the list of run 169):
        ten small fixes, about 295 lines for about 28 MB/s of the
        134.8. Most for a line: the LandblockManager tick
@@ -8645,27 +8835,53 @@ worst    = longest single world update in the window, ms
 lb       = loaded landblocks, window average (surface only)
 
   run                         cores  update  monster  alloc  GC/min  pause  worst   lb
+  2026-12-21/22, queue38b: the server before the migration (migold)
+  against the migration's four steps. 1,000 clients, 27% dungeons, 30
+  min warm-up, .NET runtime 10.0.16 (C.28)
+  q38b-old-1                  1.859   7.68    11.55    106    31.7   37.0    263
+  q38b-old-2                  1.876   7.80    11.82    107    30.8   39.1    200
+    (migold: ACE.Server on its own physics and network code. 8 GC
+    heaps. 21,200 and 21,400 creatures)
+  q38b-new-1                  1.736   7.31    10.37     88    19.8   65.4   2636
+  q38b-new-2                  1.711   7.15    10.30     88    19.9   64.5    167
+    (mignew: + ACE.Physics. 4 GC heaps in the second. 21,600 and
+    21,700 creatures. The first's worst does not count: the VM stood
+    still)
+  q38b-full-1                 1.554   7.16    10.61     84    16.9   49.6    152
+  q38b-full-2-r               1.528   6.98    10.49     82    14.2   58.6    166
+    (migfull: + ACE.Networking's transport. 6 GC heaps in the first.
+    21,300 and 20,800 creatures)
+  q38b-msg-1                  1.568   7.24    10.62     83    17.2   50.1    159
+  q38b-msg-2                  1.520   7.07    10.67     83    18.6   65.2    172
+    (migmsg: + the inbound handlers. 6 and 4 GC heaps. 21,800 and
+    20,800 creatures)
+  q38b-out-2                  1.552   7.12    10.51     82    14.8   57.6    181
+  q38b-out-1-r                1.548   7.13    10.27     82    17.5   49.7    144
+    (migout2: + 114 outbound messages, the committed code. 6 GC heaps,
+    then 5. 21,500 and 21,900 creatures)
   2026-12-13, queue33h: master fc77a7caf (abm3) against one build
   for each branch. 1,000 clients, 27% dungeons, 30 min warm-up,
   .NET runtime 10.0.16 (C.26). Not comparable with queue30
   q33-base-1                  2.288   9.51    12.11    133    21.2   60.9    168
-    (q33-base-1: master. 6 GC heaps. 21,300 creatures)
+    (q33-base-1: master. 6 GC heaps. 21,500 creatures)
   q33-pos-1                   2.203   8.96    11.54    125    18.8   60.8    168
     (q33-pos-1: build q33p, the position update without a
-    PositionPack, PR #4602. 6 GC heaps. 20,700 creatures, 3% fewer
+    PositionPack, PR #4602. 6 GC heaps. 20,700 creatures, 4% fewer
     than q33-base-1's)
   2026-12-12/13, queue30: master fc77a7caf and one run of the
   physics tick list as it then was. 1,000 clients, 27% dungeons,
   .NET runtime 10.0.15 (C.26). Its third run was killed
   q30-base-1                  2.227   9.07    11.64    132    20.2   60.3    183
-    (q30-base-1: master. 6 GC heaps. 21,400 creatures)
+    (q30-base-1: master. 6 GC heaps. 21,200 creatures)
   q30-r1-1                    1.899   7.70    11.83    133    20.2   60.3   1478
     (q30-r1-1: build q30r, the physics tick walks a list. 6 GC
-    heaps. 21,000 creatures. The server stood still for 4.3 s at
+    heaps. 21,100 creatures. The server stood still for 4.3 s at
     00:10, cause not known: its worst does not compare)
   2026-12-07/08, queue28 and 29: master a3e62c01f and one run for
   each idea on it. 1,000 clients, 20% dungeons, 30 min warm-up
-  (C.25). Not comparable with the 500-client runs below
+  (C.25). Not comparable with the 500-client runs below. The creature
+  counts of these runs, here and in C.25, are up to 0.8% off: the
+  average took the window's first status line twice and not its last
   q28-base-1                  2.090   8.39    10.02    132    19.8   55.6    144
     (q28-base-1: master. 6 GC heaps. 17,500 creatures, busy
     surface. Heap dump)

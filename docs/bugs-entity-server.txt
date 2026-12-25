@@ -1,7 +1,7 @@
 ================================================================================
 ACE.Server/Entity - BUG REPORT
 ================================================================================
-Scope   : Source/ACE.Server/Entity  (143 files, ~32,900 lines)
+Scope   : Source/ACE.Server/Entity  (143 files, ~33,100 lines)
           Landblock, Actions/ (ActionChain/ActionQueue/DelayManager), combat
           value objects (DamageEvent, DamageHistory, AttackList, BaseDamageMod,
           BodyPartTable), Fellowship, ExperienceSystem, Proficiency,
@@ -12,97 +12,51 @@ Date    : 2026-07-25
 Companion document: perf-entity-server.txt
 
 VERIFICATION
-  TRACED BUT NOT RE-VERIFIED : all findings below. Spot-check before fixing.
+  Every finding was read again on 2026-12-24 against master 6c95d9667; line
+  numbers are of that master. Nothing was run. In Section D, N.7 to N.15
+  were traced again; of N.1 to N.6 only the lines were checked.
 
 SECTION 0 - FINDINGS FROM THE INITIAL SWEEP (folded in)
 ================================================================================
 
-E.0a [MEDIUM] Integer division and uint underflow corrupt kill-credit tracking
-     AttackList.cs:59-62
-
-         var scalar = 1.0f - healAmount / missingHealth;
-
-     Both operands are int, so the division TRUNCATES before being subtracted
-     from 1.0f. For any partial heal - the overwhelmingly common case - the
-     result is 0, so scalar is always exactly 1.0 and heals never scale down
-     attacker damage credit as intended. The feature silently does nothing.
-
-     Worse, on an overheal where healAmount > missingHealth*2 (for example
-     healing 250 when only 100 was missing), the integer division yields 2 or
-     more, making scalar negative. The next line does
-
-         Damagers[damager] *= (uint)Math.Round(scalar);
-
-     and casting a negative float to uint wraps to 4294967295, multiplying the
-     tracked damage by that value and corrupting kill-credit and loot-rights
-     attribution for that attacker.
-
-     (See also E.5 below - DamageHistory.cs:143-145 has a closely related uint
-     underflow in the same subsystem.)
-
-E.0b [MEDIUM] Double-destroy on duplicate removal calls
-     Landblock.cs:941-984 (RemoveWorldObjectInternal)
-
-     The actual dictionary removal is deferred to pendingRemovals - a List, not
-     deduplicated - but the real side effects run SYNCHRONOUSLY and
-     unconditionally on every call: wo.EnqueueActionBroadcast(p =>
-     p.RemoveTrackedObject(...)) and wo.PhysicsObj.DestroyObject(). They are
-     gated only by worldObjects.TryGetValue, which still succeeds on a second
-     call because the dictionary entry is not actually removed until
-     ProcessPendingWorldObjectAdditionsAndRemovals() runs later.
-
-     FAILURE: if two independent code paths - for example a pickup in
-     Player_Inventory.cs and a missile hit in ProjectileCollisionHelper.cs -
-     call RemoveWorldObject for the same GUID within the same tick, then
-     DestroyObject() and the client broadcast both fire twice for one object.
-
-E.0c [MEDIUM] Missing null check on Adjacents, inconsistent with the whole file
-     Landblock.cs:1314-1315 (SetFogColor), 1330-1331 (SendEnvironSound)
-
-     `foreach (var lb in Adjacents)` with no null guard - unlike EVERY other
-     consumer of Adjacents in the same file: GetObject (line 1056), SetActive
-     (1122), GetWieldedObject (1098) and EnqueueBroadcast (1237) all check
-     `!= null`. That consistent defensive pattern strongly implies entries can
-     be null, and these two methods will throw NullReferenceException when that
-     happens.
+E.0a, E.0b, E.0c: not bugs, now N.12 to N.14 in Section D.
 
 E.0d [HIGH] ActionQueue has no exception isolation
      Actions/ActionQueue.cs:22-60
 
      Neither ActionQueue.RunActions() - which calls result.Act() on every
      queued action - nor DelayManager.RunActions, nor any caller up through
-     Landblock.TickMultiThreadedWork (Landblock.cs:446), wraps action execution
+     Landblock.TickMultiThreadedWork (Landblock.cs:480), wraps action execution
      in try/catch. LandblockManager.TickMultiThreadedWork
-     (LandblockManager.cs:387-388) then ticks every landblock in a group via a
-     plain foreach inside a Parallel.ForEach lambda with no per-landblock
-     guard.
+     (LandblockManager.cs:398-399) ticks every landblock of a group in a
+     foreach inside a Parallel.ForEach lambda, with no guard either.
 
      FAILURE: an unhandled exception thrown by any single queued action - for
-     example an NRE on a WorldObject destroyed mid-chain - propagates out and
-     skips ticking every REMAINING landblock in that same group for that cycle,
-     not just the offending one.
+     example an NRE on a WorldObject destroyed mid-chain - leaves the loop,
+     then UpdateWorld, and ends the process.
 
-     This is the defect of bugs-managers.txt M.0a, seen from the queue.
-     Note E.8 below documents
-     a worse variant in DelayManager, where the dequeued actions are lost
-     entirely rather than merely skipped.
-     SIZED 2026-12-14 on master 11fb77938 (RunActions still has no try,
-     ActionQueue.cs:37), not built: with bugs-managers.txt M.0a, about 60 lines
+     This is the defect of bugs-managers.txt M.0a, seen from the queue; that
+     entry lists what is guarded and what is not. E.8 below says where the
+     catch has to go in DelayManager.
+     SIZED 2026-12-14, not built: with bugs-managers.txt M.0a, about 60 lines
      in all.
 
-E.0e [MEDIUM] Unsynchronised Fellowship dictionary across parallel threads
-     Fellowship.cs:41 (and 109, 158, 218, 314, 347, 772)
+E.0e [LOW] Unsynchronised Fellowship dictionary across parallel threads
+     Fellowship.cs:41, 739-762, 764-779
 
      FellowshipMembers is a plain (non-concurrent)
-     Dictionary<uint, WeakReference<Player>>, mutated via Add/Remove/TryAdd
-     from AddConfirmedMember, RemoveFellowshipMember, QuitFellowship and
-     ProcessDropList, and enumerated in GetFellowshipMembers() from many
-     gameplay paths (XP grants, deaths, level-ups).
+     Dictionary<uint, WeakReference<Player>>. GetFellowshipMembers()
+     enumerates it from many gameplay paths, some of them on landblock
+     threads (death, spells on a fellowship), so two threads can be in it at
+     once. That is safe as long as neither writes.
 
-     FAILURE: fellows can be on landblocks owned by different LandblockGroups
-     that are ticked in parallel, so a member joining or leaving on one thread
-     while another thread iterates for XP splitting can corrupt the dictionary
-     or throw "collection was modified".
+     FAILURE: when GetFellowshipMembers finds a member whose player, session
+     or fellowship is gone, it removes the entry itself (ProcessDropList:772).
+     On a landblock thread that can happen while another one enumerates:
+     "collection was modified", or a corrupt dictionary.
+     REACH: rare. Joining, leaving, dismissal and logout all run on the world
+     thread while no landblock group ticks, and a logout quits the fellowship
+     first (Player.cs:534-535), so a dropped member is itself an exception.
 ================================================================================
 
 
@@ -115,35 +69,29 @@ None open.
 SECTION B - MEDIUM SEVERITY
 ================================================================================
 
-E.4  Generator permanently stuck, never respawns
-     GeneratorProfile.cs:559-560
+E.4  A profile that waits for a death fills up and never spawns again
+     GeneratorProfile.cs:527-565
 
-     NotifyGenerator returns early when adjWhenCreate != adjEventType WITHOUT
-     removing the entry from Spawned - and line 562 is the only Spawned.Remove
-     in the entire codebase.
+     NotifyGenerator removes an object from Spawned (562) only when the event
+     matches the profile's WhenCreate. Destruction and PickUp stand in for
+     each other (539-543), but nothing in the server ever raises
+     RegenerationType.Death: the notifications are Destruction
+     (WorldObject.cs:885) and PickUp (Player_Inventory.cs:1094, 1630;
+     Landblock.cs:969).
 
-     FAILURE: a profile with WhenCreate = Death whose object is picked up or
-     destroyed keeps a dead entry forever. CurrentCreate (line 70) counts it,
-     so IsMaxed stays true and that spawn point never produces another object
-     for the remaining uptime.
+     FAILURE: a profile with WhenCreate = Death keeps the entry of every
+     object it made, however that object went. CurrentCreate (line 65) counts
+     them, so once the profile is full that spawn point makes nothing more
+     until the generator is reset or its landblock is loaded again.
+     REACH: 98 rows of the world database (v0.9.287; 21,586 rows in all) have
+     when_Create = 4, on 78 weenies, nearly all creatures that bring one to
+     three others or an item with them. So each such creature brings them once
+     in its life. Whether retail made them again is not known.
 
      FIX: remove from Spawned whenever the object is confirmed gone; gate only
      the NextAvailable delay on the event match.
 
-E.5  uint underflow wipes damage history on an overheal
-     DamageHistory.cs:143-145
-
-         missingHealth = maxHealth - (currentHealth - healAmount)   // all uint
-
-     FAILURE: callers pass unclamped heal amounts (Hotspot.cs:206,
-     EnchantmentManager.cs:1299). If healAmount > currentHealth the inner
-     subtraction wraps to ~4e9 and missingHealth wraps again, so scalar is
-     garbage or negative and every TotalDamage entry goes negative or zero.
-     GetTopDamager() (line 64) then returns the wrong player or none - kill
-     credit and corpse looting rights are lost. Only missingHealth == 0 is
-     guarded.
-
-     FIX: compute in long and clamp scalar to [0,1].
+E.5: not a bug, now N.15 in Section D.
 
 E.6  A player can hold membership in two fellowships simultaneously
      Fellowship.cs:152-159 and :751
@@ -161,82 +109,81 @@ E.6  A player can hold membership in two fellowships simultaneously
      FIX: reject when player.Fellowship != null in AddConfirmedMember, and test
      `player.Fellowship == this` at line 751.
 
+E.8  A throwing delayed action takes the rest of that pass with it
+     Actions/DelayManager.cs:40, 49-55
+
+     Actions are removed from delayHeap under lock (line 40) BEFORE
+     action.Act() runs unguarded at line 51.
+
+     FAILURE: today the throw ends the process (E.0d). Once something further
+     out catches it, every action already dequeued behind the throwing one is
+     gone for good: respawns, attack follow-ups, portal recalls.
+
+     FIX: the try/catch of bugs-managers.txt M.0a goes inside this foreach,
+     around each Act(), with a log.
+     NOTE: checkNeeded (lines 19-23) is set false and never re-set, so the
+     outer while is dead code.
+
+
+SECTION C - LOW
+================================================================================
+
 E.7  DivideByZeroException in SplitXp
      Fellowship.cs:514
 
      `(long)amount / fellowshipMembers.Count` with no count check - unlike
      SplitLuminance, which guards at line 586.
 
-     FAILURE: GetFellowshipMembers() drops any member whose Session or
-     Session.Player is null, so a quest turn-in landing in the same tick as the
-     last fellow's logout throws out of the quest-completion path.
+     REACH: none found. SplitXp is called only for a player who is in a
+     fellowship (Player_Xp.cs:65-71), and that player is one of the members
+     GetFellowshipMembers returns: a logout quits the fellowship long before
+     it clears Session.Player (Player.cs:534-535, Session.cs:266).
 
      FIX: `if (fellowshipMembers.Count == 0) return;` after line 507.
-     Lines 546-550 have the same shape: a levelXPSum of 0 yields NaN, then
-     (ulong)Math.Round(NaN).
-
-E.8  One throwing action silently loses every remaining delayed action
-     Actions/DelayManager.cs:49-55
-
-     Actions are removed from delayHeap under lock (line 40) BEFORE
-     action.Act() runs unguarded at line 51.
-
-     FAILURE: one throwing continuation aborts the foreach, and every action
-     already dequeued behind it is gone - unlike ActionQueue, they cannot be
-     retried because they no longer exist anywhere. Every delayed game action
-     for that tick is silently dropped: respawns, attack follow-ups, portal
-     recalls.
-
-     FIX: wrap each Act() in try/catch and log.
-     NOTE: checkNeeded (lines 19-23) is set false and never re-set, so the
-     outer while is dead code.
 
 E.9  Unguarded null deref on a one-sided conditional branch
      Actions/ConditionalAction.cs:29-31 (also RunOnFinish:20-21)
 
      Act() dereferences TrueChain.FirstElement.Actor and
-     FalseChain.FirstElement.Actor with no null checks.
-
-     FAILURE: ActionChain.AddBranch(actor, cond, trueBranch, null) - the
-     natural spelling of "do X only if cond" - compiles and enqueues fine, then
-     throws NRE inside ActionQueue.RunActions, taking down the rest of that
-     actor's queue.
+     FalseChain.FirstElement.Actor with no null checks, so
+     ActionChain.AddBranch(actor, cond, trueBranch, null) - the natural
+     spelling of "do X only if cond" - compiles and then throws.
+     REACH: none. Nothing in the server calls AddBranch or AddLoop; a mod
+     could.
 
      FIX: null-check both chains and fall through to the continuation.
 
 E.10 Start() mutates the SortedSet sort key
-     Actions/DelayAction.cs:26-28
+     Actions/DelayAction.cs:25-28
 
      EndTime is the CompareTo key, yet DelayManager.EnqueueAction:69 calls
      Start() on every enqueue.
 
-     FAILURE: re-enqueuing an ActionChain held in a field (there are 165
-     EnqueueChain() sites) re-runs Start() on a DelayAction already inside
-     delayHeap. The second Add compares equal (same sequence) and is silently
-     dropped, and the in-place key mutation breaks the tree ordering so
-     delayHeap.Remove(min) at line 40 can fail - leaving the action in the set
-     while it is also in toAct, so it re-fires every tick forever.
+     FAILURE: enqueuing an ActionChain a second time while its DelayAction is
+     still in delayHeap changes the key of an entry in the tree.
+     delayHeap.Remove(min) at line 40 can then fail, and the loop at 29-46
+     never ends, with the lock held.
+     REACH: none found. None of the 164 EnqueueChain() calls enqueues the same
+     chain twice.
 
      FIX: guard against a double Start(), or make DelayAction single-use.
 
 E.11 HouseList: KeyNotFoundException plus an unsynchronised static cache
-     HouseList.cs:88, 104, 115
+     HouseList.cs:88, 97, 104-108, 115-128
 
-     Available is populated with exactly four HouseType keys (lines 78-81), but
-     line 88 and the Available[houseType] indexers at 106/117/128 accept
-     whatever house.HouseType or `slumLord.House?.HouseType ?? houseToRemove.HouseType`
-     yields - and HouseType.Undef (from a null slumLord.House on an unloaded
-     landblock) throws.
+     Available has exactly four HouseType keys (lines 78-81), and the
+     indexers take whatever type the house has. A house whose biota lacks
+     HouseType gives Undef and throws (the same hole as bugs-managers.txt
+     M.6, which says what is not known about it).
 
-     Separately, AddToAvailable/RemoveFromAvailable are called from player
-     house purchase and abandon on landblock threads (Player_House.cs:518, 666)
-     while GetAvailableLocations:97 LINQ-enumerates the same lists with no
-     lock - "Collection was modified", plus a double DB rebuild race at line 95.
+     Separately, the lists have no lock. Buying, abandoning and listing houses
+     all run on the world thread (Player_House.cs:518, 666, 1452). An eviction
+     can run on a landblock thread (HouseManager.cs:498, through
+     bugs-managers.txt M.4), and two of those can meet.
 
-     FIX: TryGetValue plus a lock (or ConcurrentDictionary) around the static
-     state.
+     FIX: TryGetValue here; M.4's fix covers the threads.
 
-E.12 Null deref on a deleted or offline vassal
+E.12 Null deref on a vassal that PlayerManager no longer has
      AllegianceNode.cs:110-119
 
      Player => PlayerManager.FindByGuid(PlayerGuid) can return null, but
@@ -244,16 +191,11 @@ E.12 Null deref on a deleted or offline vassal
      i.Player.ExistedBeforeAllegianceXpChanges inside the Where at line 113
      with no guard.
 
-     FAILURE: a character deleted while its node is still in the cached tree
-     makes EVERY level-up by its patron throw. ShowInfo:102 and
-     TotalFollowers/Walk on a node whose Vassals is still null pre-BuildChain
-     share the shape.
+     REACH: none found. FindByGuid finds offline characters too, and deleting
+     a character rebuilds the allegiance tree at once (AllegianceManager.cs:
+     414-487), before the character leaves PlayerManager.
 
      FIX: null-check Player and skip.
-
-
-SECTION C - LOW / MEDIUM
-================================================================================
 
 E.13 MinDamage is not clamped, so damage can go negative
      BaseDamageMod.cs:33
@@ -261,18 +203,19 @@ E.13 MinDamage is not clamped, so damage can go negative
      MaxDamage is explicitly clamped to the sign of the base (lines 24-27);
      MinDamage is not.
 
-     FAILURE: Variance * VarianceMod > 1 - reachable via a stacked variance
-     enchantment (lines 50, 58) - makes MinDamage negative, so
-     DamageEvent.cs:432 can roll a negative BaseDamage and therefore negative
-     Damage. Player_Combat.cs:162 then does (uint)Math.Round(damageEvent.Damage),
-     which wraps to ~4e9 in the client notification - the player sees a
-     four-billion damage hit.
+     FAILURE: Variance * VarianceMod > 1 makes MinDamage negative, so
+     DamageEvent.cs:432 and 448 can roll a negative BaseDamage and therefore a
+     negative Damage. Player_Combat.cs:162 casts it to uint, which gives 0 on
+     .NET 10 (the cast was run, the hit was not): a hit for 0, and a "negative
+     damage" warning in the log (Player_Combat.cs:490).
+     REACH: custom content. In the world database no spell changes
+     DamageVariance (lines 50, 58) and no weenie has one above 1.
 
      FIX: Math.Max(0, ...) mirroring MaxDamage.
 
 E.14  Advocate item grants ignore the inventory add result after the quest flag
      has already been set
-     Advocate.cs:28-35, 68-79; WorldObjects/AdvocateFane.cs:122-127
+     Advocate.cs:28-35, 68-79; WorldObjects/AdvocateFane.cs:122-131
 
      AdvocateQuest = true is set at line 28, then the Advocate tome is created
      and added with player.TryCreateInInventoryWithNetworking(useCreateItem),
@@ -281,8 +224,8 @@ E.14  Advocate item grants ignore the inventory add result after the quest flag
 
      FAILURE: promote a player whose pack is full. The flag is set, the created
      book or shield is orphaned (never added, never destroyed - GUID leak), and
-     the grant is one-shot, so there is no retry path. Admin-driven and rare,
-     hence Low.
+     the grant is one-shot, so there is no retry path. Rare: an admin promotes,
+     or the player uses the Advocate Fane.
 
      FIX: pre-check with ItemsToReceive, or Destroy() on add failure and leave
      the flag unset.
@@ -294,6 +237,9 @@ E.15  ItemLevelToTotalXP doubles levelXP with no overflow check
      arithmetic. With a large ItemBaseXp and a high ItemMaxLevel the running
      total wraps silently, so the XP reported for a high item level comes out
      smaller than for a lower one.
+     REACH: custom content. A base of 2 billion needs about 33 levels. In the
+     world database the 127 items with 50 levels use the fixed style, which does
+     not double, and no item that doubles has more than 4 levels.
 
      FIX: clamp at ulong.MaxValue, or validate ItemBaseXp * 2^(maxLevel-1) at
      content load.
@@ -333,18 +279,39 @@ N.10 DamageHistory.BuildTotalDamage:209-237 - AddInternal's silent drop at line
      114 is unreachable because guids is seeded from the same Log.
 N.11 LoopAction.cs - re-entry goes through EnqueueAction and
      ActionQueue.RunActions snapshots Queue.Count, so a true-forever condition
-     cannot spin within a single tick.
+     cannot spin within a single tick. (Nothing calls AddLoop today.)
+N.12 (was E.0a) AttackList.OnHeal (AttackList.cs:59-62) divides int by int and
+     casts a negative float to uint, so it scales nothing or garbage. It is
+     dead code: nothing calls it, and AttackList is only built in
+     AttackDamage.GetTopDamager (AttackDamage.cs:62), which nothing calls
+     either. Kill credit and looting rights come from DamageHistory.
+N.13 (was E.0b) RemoveWorldObjectInternal runs its side effects on every call
+     (broadcast, PhysicsObj.DestroyObject) although the object leaves the
+     dictionary later. A second call for the same object does not happen:
+     every caller goes through the object's CurrentLandblock, and the first
+     removal sets that to null (Landblock.cs:1063). A second pass is possible
+     only while a landblock unloads (1246-1252, 1282-1288), and finds the
+     object's lists already empty.
+N.14 (was E.0c) SetFogColor (Landblock.cs:1430-1431) and SendEnvironSound
+     (1446-1447) walk Adjacents without the null check that the other loops
+     have. Adjacents never holds a null: LandblockManager adds only
+     landblocks that are loaded (585-599, 690-702), and an unload takes them
+     out (Landblock.cs:1269-1273).
+N.15 (was E.5) DamageHistory.cs:143, `maxHealth - (currentHealth - healAmount)`
+     in uint, looks as if it underflows. Unsigned subtraction wraps back, so
+     the result is exactly max - current + heal, and current is never above
+     max (Creature_Vitals.cs:52-57). So scalar stays in [0,1], whatever amount
+     the caller passes.
 
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  3. E.5  DamageHistory underflow - silently reassigns kill credit and loot
-          rights.
-  5. E.6  Dual fellowship membership - a duplicate-XP exploit reachable by
+  1. E.0d, E.8  Exception isolation, with bugs-managers.txt M.0a.
+  2. E.6  Dual fellowship membership - a duplicate-XP exploit reachable by
           ordinary players through normal UI actions.
-  6. E.8, E.9, E.10 - the Actions/ cluster. All three cause silently lost or
-          infinitely repeating game actions; fix them together.
-  7. E.4, E.7, E.11, E.12, E.13, E.14, E.15 as remaining work.
+  3. E.4  Find out first what retail did with these rows.
+  4. E.14, E.0e, E.11, E.13, E.15 as remaining work. E.7, E.9, E.10 and E.12
+          have no known way to happen.
 
 ================================================================================
 END OF REPORT

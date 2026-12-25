@@ -1,58 +1,66 @@
 ================================================================================
 ACE.Server/Network - BUG REPORT
 ================================================================================
-Scope   : Source/ACE.Server/Network  (426 files, 19,020 lines)
+Scope   : Source/ACE.Server/Network  (428 files, 19,574 lines)
           UDP transport, reliability layer, Handlers/, GameMessages/,
           GameAction/, GameEvent/, Structure/, Sequence/, Motion/
 Date    : 2026-07-25
 Companion document: perf-network.txt
 
-VERIFICATION (pass of 2026-12-12, master fc77a7caf; line numbers are that
-master's)
+VERIFICATION (pass of 2026-12-24, master 6c95d9667; all line numbers are
+that master's)
   Every finding's code was read again on that master.
-  LINES MOVED on 13 December: NetworkSession.cs +4 after line 417 (#4599).
-        ConnectionListener.cs is rewritten (#4600); its line numbers here
-        are the new ones. Grep for the code.
   RUN : F.2 was observed on the real NetworkSession on 2026-11-25;
         perf-network.txt H.3 has master's figures. F.7 and I.11-I.13
-        were observed on c19a46bc6's on 2026-12-13 (benchmarks/net-wire);
-        their line numbers are that master's.
+        were observed on 2026-12-13 (benchmarks/net-wire), before #4603
+        rewrote the send path. By reading, they are the same in it.
   BY READING : everything else. Spot-check before fixing.
-  RETRACTED this pass : N.10, now I.10 in Section D.
+
+THE LIBRARY Source/ACE.Networking (#4608). ACE.Server does not use it yet.
+Where a finding says "In ACE.Networking", its code was read for the same
+defect. N.4-N.9, N.12, N.13, F.3, F.5 and F.6 are in handlers, sessions
+and appraisal, which the library does not have.
+Branch server-migration (not merged) puts the server on the library.
+NetworkSession's protocol, the listener and the packet classes go, and
+N.0c, F.1, F.2, F.4, F.7 and I.11-I.13 with them. N.0d moves to Session.cs
+as it is.
 
 SECTION 0 - FINDINGS FROM THE INITIAL SWEEP (folded in; all VERIFIED DIRECTLY)
 ================================================================================
 
-N.0c [MEDIUM] TailSize miscalculated for exact multiples of 448 bytes
-     MessageFragment.cs:38
+N.0c [LOW] TailSize miscalculated for exact multiples of 448 bytes
+     FragmentCursor.cs:40
 
-         public int TailSize => PacketFragmentHeader.HeaderSize
-                  + (DataLength % PacketFragment.MaxFragmentDataSize);
+         public readonly int TailSize => PacketFragmentHeader.HeaderSize
+                  + (dataLength % PacketFragment.MaxFragmentDataSize);
 
-     When a multi-fragment message's DataLength is an exact multiple of
+     When a multi-fragment message's length is an exact multiple of
      MaxFragmentDataSize (448), the modulo is 0, so this reports 16 bytes
      instead of the true 464 (16-byte header plus a full 448-byte chunk).
 
-     NetworkSession.SendBundle (NetworkSession.cs:1004) uses TailSize to decide
-     whether the tail fragment fits in the packet's remaining space. With this
-     bug it always believes there is room, so it packs a full 464-byte fragment
-     into a packet budgeted for 16 bytes, silently exceeding
-     ServerPacket.MaxPacketSize (464).
+     NetworkSession.SendBundle (NetworkSession.cs:1070) uses TailSize to decide
+     whether the tail fragment fits in the packet's remaining space. It then
+     puts a full 464-byte fragment into any packet with 16 bytes left, and the
+     packet exceeds ServerPacket.MaxPacketSize (464). That limit is retail's
+     (ACE.Networking, WireFormat.cs:11-14).
 
-     Triggered by any outbound message whose payload lands on a 448-byte
-     boundary. Note the standing TODO at ServerPacket.cs:10 ("I don't know why
-     this value is 464") sits on the very constant this overflows.
-
-     FIX: when the remainder is 0 and DataLength > 0, the tail is a full
-     448-byte chunk, so TailSize is 464. Upstream PR #4506 (open as of
-     2026-12-12) contains this exact change, with a test at 448 and 896 bytes.
      OBSERVED 2026-12-13 (benchmarks/net-wire): the server sends datagrams
      of up to 932 bytes this way, a 20-byte header and 912 where 464 is the
-     limit. The send-path change (upstream PR #4603, open) keeps that byte
-     for byte and sizes its buffer for it, so this fix stays separate.
+     limit. #4603 kept it on purpose and sizes its buffer for it
+     (NetworkSession.cs:975).
+     REACH: no known failure. By reading, the retail client takes such a
+     datagram: it receives up to 65,504 bytes (ClientNet.c:942) and checks
+     each fragment against 464 (BlobFrag.c:77), not the packet.
+
+     FIX: when the remainder is 0 and the length is over 0, the tail is a
+     full 448-byte chunk, so TailSize is 464. Upstream PR #4506 makes this
+     change in MessageFragment.cs:38, which nothing uses since #4603. It
+     has to go into FragmentCursor. Not in master as of 2026-12-24.
+     In ACE.Networking: gone (ServerConnection.Flush checks each fragment's
+     real size, ServerConnection.cs:633-651).
 
 N.0d [MEDIUM, SECURITY] Anti-speedhack check is fully bypassable by the client
-     NetworkSession.cs:717-722
+     NetworkSession.cs:749-754
 
          if (lastClientTime == 0)
          {
@@ -67,7 +75,9 @@ N.0d [MEDIUM, SECURITY] Anti-speedhack check is fully bypassable by the client
      always send. A modified client reporting clientTime = 0 on every echo
      causes the server to re-arm its baseline every time instead of ever
      measuring drift, permanently bypassing the speedhack-disconnect logic at
-     lines 729-755.
+     lines 756-787.
+     In ACE.Networking: no such check. The library hands the client's time
+     to its host (OnEchoRequest, ServerConnection.cs:300).
 
 N.0f [WITHDRAWN] A suspected handshake-window race was later RESOLVED
      The initial sweep flagged the reorder-check-then-mutate sequence in
@@ -79,7 +89,9 @@ N.0f [WITHDRAWN] A suspected handshake-window race was later RESOLVED
      Section D item I.3 below.
 
 THREAT NOTE: unlike most subsystems, this one processes UNAUTHENTICATED remote
-input. Several findings below are reachable before login. A throw on the
+input. Of the findings below only F.1 is reachable before the account is
+logged in. N.4, N.5, N.11-N.13 and F.3 need an account at character select,
+and the others a character in the world. A throw on the
 receive thread is caught and the packet dropped (ConnectionListener.cs:149),
 and so is a throw in a message or game-action handler
 (InboundMessageManager.cs:104, :136). Work that a handler queues for later
@@ -96,21 +108,6 @@ None open.
 SECTION B - MEDIUM SEVERITY
 ================================================================================
 
-N.4  Unvalidated character slot index; the null check is dead code
-     Handlers/CharacterHandler.cs:298, 305
-
-     `session.Characters[(int)characterSlot]` indexes with an unvalidated
-     client uint, and the `character == null` check on line 299 can never fire -
-     a List<T> indexer throws rather than returning null.
-
-     FAILURE: a CharacterDelete with a matching account string and
-     characterSlot = 99 (or 0xFFFFFFFF, which casts to a negative int) throws
-     ArgumentOutOfRangeException. It is swallowed by InboundMessageManager, so
-     the client receives no CharacterError and hangs on the delete dialog.
-
-     FIX: `if (characterSlot >= session.Characters.Count)
-           { SendCharacterError(Delete); return; }`
-
 N.5  SessionState is validated at enqueue time but not at execution time
      Managers/InboundMessageManager.cs:95
 
@@ -118,61 +115,39 @@ N.5  SessionState is validated at enqueue time but not at execution time
      the queued delegate (line 101) covers session.Player == null but never
      re-validates State.
 
-     FAILURE: a packet carrying CharacterDelete followed by
-     CharacterEnterWorld - both pass the AuthConnected check at enqueue, then
-     both run on the world thread. The delete handler executes after State has
-     already become WorldConnected, marking for deletion the very character the
-     player is entering the world with.
+     FAILURE: CharacterEnterWorld followed by CharacterDelete, both received
+     before the world thread runs the first. Both pass the AuthConnected check
+     at enqueue. The first sets State to WorldConnected
+     (CharacterHandler.cs:261) and starts to load the character. The second
+     still finds it offline (:305-307) and marks for deletion the very
+     character that is entering the world (:316). In the other order nothing
+     happens: EnterWorld refuses a character with a DeleteTime (:225).
 
      FIX: re-check `messageHandlerInfo.Attribute.State == session.State` inside
      the delegate.
-     REACH (checked 2026-12-09): CharacterDelete takes the character from
+     REACH: CharacterDelete takes the character from
      session.Characters and compares the account name
      (CharacterHandler.cs:292-298), so a client can do this only to a
      character of its own account, and the deletion can be restored for
      char_delete_time (1 hour). Nobody else's data is at risk.
 
-N.6  Unguarded ParentLink dereference in appraisal
-     Structure/AppraiseInfo.cs:244, :259
+N.8  A contract that the dat does not have is dereferenced at login
+     WorldObjects/Managers/ContractManager.cs:59-64;
+     Structure/ContractTracker.cs:23, 73, 100
 
-     wo.ParentLink.HouseOwnerName and wo.ParentLink.HouseOwner are dereferenced
-     with no null guard, even though the adjacent wo.HouseOwner.HasValue IS
-     guarded.
-
-     FAILURE: appraising a Hook or Storage object not linked to a loaded House -
-     admin-spawned via /ci, or a house landblock mid-load - throws NRE inside
-     GameEventIdentifyObjectResponse, so the appraisal silently never arrives.
-
-     FIX: `if (wo.ParentLink?.HouseOwner != null)`
-
-N.7  GetCachedWeenie result dereferenced without a null check
-     Structure/AppraiseInfo.cs:236
-
-     `DatabaseManager.World.GetCachedWeenie(wo.WeenieClassId).GetValue()` -
-     GetCachedWeenie can return null, as acknowledged at
-     CharacterHandler.cs:110-118.
-
-     FAILURE: appraising any Container whose weenie row was removed from the
-     world DB throws NRE and the appraisal is lost.
-
-     FIX: null-check and fall back to the existing PropertyInt.Value.
-
-N.8  Contract tracker dereferences a null contract
-     Structure/ContractTracker.cs:23, 30-41, 73
-
-     Contract returns null when ContractId is absent from
-     DatManager.PortalDat.ContractTable, then Contract.QuestflagFinished and
-     Contract.Version are dereferenced unguarded.
+     RefreshMonitoredQuestFlags uses GetContractFromDat's result without a
+     null check, and ContractTracker does the same with its Contract.
 
      FAILURE: a character row in CharacterPropertiesContractRegistry with a
-     stale contract id - after a DAT downgrade, or an admin insert - throws NRE
-     while building the contract tracker ON LOGIN (Player_Networking.cs:230
-     -> ContractManager.cs:27-34 -> ContractTracker.cs:71, :100), and again
-     at serialisation time in Write. What the login does after the throw
-     was not traced; pass 1 said the character cannot log in.
+     contract id that is not in the portal dat's ContractTable throws NRE
+     while the Player is constructed (Player.cs:190 -> ContractManager.cs:48
+     -> :64), so the character does not enter the world. The contract tracker
+     that is sent at login (Player_Networking.cs:230) would throw next.
+     REACH: ContractManager.Add checks the dat (:120-128), so such a row
+     comes only from a change of the dat or an edit of the database.
 
-     FIX: `if (Contract == null) return;` in Init, and skip such trackers when
-     writing.
+     FIX: skip contracts that the dat does not have, in both
+     RefreshMonitoredQuestFlags and ContractTrackerTable (:27-35).
 
 N.9  Self-echo emitted once per squelching member
      GameAction/Actions/GameActionChatChannel.cs:102-106
@@ -187,47 +162,75 @@ N.9  Self-echo emitted once per squelching member
 
      FIX: move the self-echo EnqueueSend outside the loop.
 
-N.11 Loop bound uses inequality against a signed client-supplied value
-     Structure/CMostlyConsecutiveIntSet.cs:35-49
-
-     The loop condition is `iterations != newObj.Iterations` (inequality, not
-     >=), Iterations is a signed client-supplied int, and Math.Abs(x) is
-     unguarded.
-
-     FAILURE: a DDD_InterrogationResponse with Iterations = -1 makes the
-     counter increment forever without ever equalling the target, so the loop
-     reads to EOF while appending every int to Ints. Sending x = int.MinValue
-     throws OverflowException from Math.Abs. Contained by the handler's catch,
-     but each malformed message does full-payload work, and the
-     CAllIterationList element count (CAllIterationList.cs:19) is likewise
-     unbounded.
-
-     FIX: use `iterations >= Iterations`, reject negative Iterations, and bound
-     the element and int counts.
-
 
 SECTION C - LOW SEVERITY
 ================================================================================
+
+N.4  Unvalidated character slot index; the null check is dead code
+     Handlers/CharacterHandler.cs:298, 305
+     `session.Characters[(int)characterSlot]` indexes with an unvalidated
+     client uint, and the `character == null` check on line 299 can never fire:
+     a List<T> indexer throws rather than returning null. The throw is caught
+     by InboundMessageManager, and the client gets no CharacterError.
+     REACH: the client is sent session.Characters in the same order, so only a
+     hand-made client sends a bad slot, and it harms only itself.
+     FIX: `if (characterSlot >= session.Characters.Count)
+           { SendCharacterError(Delete); return; }`
+
+N.6  Unguarded ParentLink dereference in appraisal
+     Structure/AppraiseInfo.cs:244, 259-272
+     A Hook or Storage without a ParentLink throws NRE inside
+     GameEventIdentifyObjectResponse, so the appraisal never arrives.
+     REACH: a hook spawned with /create, or world content without the link. A
+     house's own objects get it before they are appraised
+     (WorldObject_Links.cs:53).
+     FIX: `wo.ParentLink?.` at 244 and in the condition at 259.
+
+N.7  GetCachedWeenie result dereferenced without a null check
+     Structure/AppraiseInfo.cs:236
+     `DatabaseManager.World.GetCachedWeenie(wo.WeenieClassId).GetValue()`:
+     GetCachedWeenie can return null, as acknowledged at
+     CharacterHandler.cs:110-118, and GetValue then throws NRE.
+     REACH: appraising a Container whose weenie was removed from the world
+     database. The appraisal is lost.
+     FIX: null-check and fall back to the existing PropertyInt.Value.
+
+N.11 Loop bound uses inequality against a signed client-supplied value
+     Structure/CMostlyConsecutiveIntSet.cs:35-49
+     The loop condition is `iterations != newObj.Iterations`, with Iterations
+     from the client. With Iterations = -1 it never becomes equal, and the loop
+     reads to the end of the message and appends every int to Ints. x =
+     int.MinValue throws OverflowException from Math.Abs. The element count at
+     CAllIterationList.cs:19 is not checked either.
+     REACH: a hand-made client at character select. Each turn reads 4 bytes, so
+     the work ends with the message (EndOfStreamException, caught).
+     FIX: use `iterations >= Iterations` and reject negative Iterations.
+     In ACE.Networking: gone (Common/Messages/Structures/DatIterationList.cs).
+     SWEPT 2026-12-24 for the same pattern, Handlers/, GameAction/, Structure/
+     and Motion/: every loop over a client's count reads the message each turn
+     and so ends with it, and the one array sized by a count is checked first
+     (GameActionSetCharacterOptions.cs:68).
 
 N.12 Range operator throws on an empty configured string
      Handlers/DDDHandler.cs:158
      `msg[..^1]` throws ArgumentOutOfRangeException on an empty string, and is
      inconsistent with the `msg.TrimEnd('.')` used for the same purpose at
      lines 222 and 280. An operator setting dat_newer_warning_msg to "" makes a
-     client with newer DATs hit an exception instead of a clean termination,
-     leaving the session in limbo until timeout.
+     client with newer DATs hit an exception (caught) instead of a clean
+     termination: it gets no answer, and its session stays.
      FIX: use msg.TrimEnd('.') for consistency.
 
 N.13 Throwaway ReaderWriterLockSlim passed to SaveCharacter
      Session.cs:205; Handlers/CharacterHandler.cs:319, 370
      `SaveCharacter(character, new ReaderWriterLockSlim(), ...)` passes a
-     freshly constructed lock. It is never disposed, and - more importantly -
-     it provides no mutual exclusion with the character's real
-     CharacterDatabaseLock, so the async save can race a concurrent mutation of
-     the same Character entity.
-     FIX: pass the owning CharacterDatabaseLock.
-     NOTE: the same anti-pattern appears in ACE.Database - see bugs-database.txt
-     D.12. Worth fixing as one sweep.
+     freshly constructed lock. It is never disposed, and it excludes nobody, so
+     the save on the database thread can race the next message that changes the
+     same Character entity (a second delete, for example).
+     FIX: a lock that belongs to the session or the Character. There is no
+     owner's lock to pass here: CharacterDatabaseLock is a field of Player
+     (Player_Database.cs:57), and at character select there is no Player.
+     (BiotaGuidConsolidator in ACE.Database does the same, where it is
+     harmless: bugs-database.txt D.12.)
 
 
 SECTION D - INVESTIGATED, NOT A BUG
@@ -260,8 +263,10 @@ I.6  Channel.Help in GameActionChatChannel.cs:84 has no access-level check
      that on ChannelsAllowed plus access level. Only the stray
      "TellHelp Needs work." message reaches unprivileged senders.
 I.7  GameEventChannelIndex's three non-exclusive if blocks - IsAdmin/IsArch/
-     IsAdvocate are independent PropertyBools, so setting two would emit two
-     lists. A data-configuration error, not a reachable code path.
+     IsAdvocate are independent PropertyBools, so with two set it writes two
+     lists, one behind the other. Only staff can have two, for example an
+     Admin's character that did the advocate quest and so keeps IsAdvocate
+     (Player.cs:166-169).
 I.8  AppraiseInfo.Write field order differs from IdentifyResponseFlags bit
      order (Int64/DID hoisted, Armor/Weapon/Resist bitfields reordered). This
      matches the retail client's documented read order.
@@ -283,42 +288,31 @@ I.10 (was N.10, retracted 2026-12-12) AppraiseInfo.cs:126-129 does
 
 I.11 A packet with the BlobFragments flag and no fragment (2026-12-13).
      SendBundle sets the flag when the bundle has messages
-     (NetworkSession.cs:967), before it knows that one fits. When the
+     (NetworkSession.cs:1021), before it knows that one fits. When the
      first message is under 464 bytes and does not fit beside the optional
      headers, the packet leaves with the headers and the flag alone. Only
      group 0's bundle has optional headers, and no ACE message uses group
      0 (InvalidQueue), so the server does not send one. Observed with a
-     group-0 test message. PR #4603 keeps it.
+     group-0 test message.
 I.12 PruneCachedPackets adds ushort.MaxValue, 65,535, where the 16-bit
-     time has wrapped (NetworkSession.cs:314), and the wrap is 65,536.
+     time has wrapped (NetworkSession.cs:342), and the wrap is 65,536.
      Across it, once in 18.2 hours, a packet is kept 121 seconds and not
-     120. Observed. Harmless. PR #4603 keeps it.
+     120. Observed. Harmless.
 I.13 A message of no bytes makes SendBundle throw
      (ArgumentOutOfRangeException, "Passed index is greater then computed
-     count", MessageFragment.cs:72: its fragment count is 0 and the tail's
+     count", FragmentCursor.cs:81: its fragment count is 0 and the tail's
      index is 65,535). The exception leaves Update, and the bundle's other
      messages are lost with it. Observed. No ACE message is empty: none
      is made with GameMessageOpcode.None, so each has its 4-byte opcode.
-     PR #4603 throws the same exception.
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. N.8  Contract tracker null check - a stale contract id makes a character
-          permanently unable to log in.
-  2. N.5  Re-validate SessionState at execution time - the delete-during-
-          enter-world window marks the sender's own character for
-          deletion.
-  3. N.4, N.6, N.7 - the appraisal/character-handler null and bounds
-          cluster. All are "one bad object silently kills a client-visible
-          response".
-  4. N.11, N.9, N.12, N.13 as follow-up.
-
-NOTE: N.11 is an unvalidated client-supplied number used as a loop bound.
-This pattern dominates bugs-datloader.txt, but here the input is REMOTE
-rather than operator-supplied, which raises the severity considerably. A
-sweep for
-`new T[clientValue]` and `for (i < clientValue)` across the Handlers/,
-GameAction/ and Structure/ directories would likely find more.
+  1. N.8  Contract null checks - a contract that the dat no longer has keeps
+          its character out of the world.
+  2. N.5  Re-validate SessionState at execution time.
+  3. F.5  GetServerVersion's database query on the world thread.
+  4. N.0d The speedhack check.
+  5. N.9, then the LOW ones as they come up.
 
 ================================================================================
 SECTION F - FOUND WHILE MEASURING (perf-network.txt Section G, 2026-11-25)
@@ -326,21 +320,23 @@ SECTION F - FOUND WHILE MEASURING (perf-network.txt Section G, 2026-11-25)
 
 F.1  NetworkSession.Update can run on two threads for one session
      [VERIFIED by reading]
-     NetworkSession.cs:286 says "Sending is single threaded", but:
+     NetworkSession.cs:302 says "Sending is single threaded", but:
          AuthenticationHandler.cs:41 (account name over 50 characters)
          -> NetworkManager.SendLoginRequestReject
          -> session.Network.Update()             (NetworkManager.cs:198)
      runs on the RECEIVE thread for a session that is already in sessionMap,
      so it can race the world tick's Update for the same session. The window
-     is small (a session being rejected at login), but it breaks the stated
-     invariant that bundle swaps and packet sequencing rely on.
+     is small (a session being rejected at login). The bundles and the send
+     buffers are safe since #4603. FragmentSequence++ (:1007),
+     PacketSequence (:874-886) and IssacServer.Next() (:911) are not.
      FIX: enqueue the reject and let the tick send it, or Terminate without
-     calling Update. Any buffer-reuse change (perf-network.txt NT.3) must
-     survive this path until it is fixed.
+     calling Update.
+     In ACE.Networking: gone (one lock around OnPacket and Update,
+     ServerConnection.cs:199, 388).
 
 F.2  Only one group's bundle is sent per ~6 ms window per session, lowest
      group first   [OBSERVED on the real NetworkSession, 2026-11-25]
-     NetworkSession.cs:263/274/291
+     NetworkSession.cs:277/289/309
      nextSend is per session, but the loop runs over 12 groups. After the
      lowest-index group with data sends, nextSend moves 5 ms ahead, and every
      later group waits for another window.
@@ -358,6 +354,9 @@ F.2  Only one group's bundle is sent per ~6 ms window per session, lowest
      perf-network.txt NT.1 deliberately keeps this behaviour; H.3 there lists
      the options. Changing it is a separate decision, and client acceptance of
      the alternatives is not verified.
+     In ACE.Networking: gone (one queue, in the order of sending; an
+     acknowledgement, time or echo goes in the same packet,
+     ServerConnection.cs:549-656).
 
 F.3  ProcessDDDQueue's rate limiter is static and shared by every session
      [VERIFIED by reading]
@@ -379,11 +378,13 @@ F.4  The NT.7 acknowledgement walk depends on I.9's client-supplied ack
      Observed again on 2026-12-13 (benchmarks/net-wire): a request for
      that sequence is then answered with the ack packet, marked as a
      retransmission.
+     In ACE.Networking: done safely (SentPacketStore.Acknowledge ends where
+     its packets end, and pure acks are not kept).
 
 F.5  GetServerVersion runs a database query on the world thread for any
      logged-in client, with no access check, cache or limit
      [VERIFIED by reading; not measured - no database on the test machine]
-     Network/Handlers/GetServerVersionHandler.cs:10-21;
+     Network/Handlers/GetServerVersionHandler.cs:10-23;
      ServerBuildInfo_Static.cs:17; ACE.Database/WorldDatabase.cs:578-585
 
          [GameMessage(GameMessageOpcode.GetServerVersion,
@@ -413,11 +414,11 @@ F.6  A Console.WriteLine per BookPageData request   [VERIFIED by reading]
 
 F.7  [LOW] In the UI queue a small message overtakes a large one queued
      before it   [OBSERVED on the real NetworkSession, 2026-12-13]
-     NetworkSession.cs:1008, 1032-1033
+     NetworkSession.cs:1070-1077, 1094-1102
      SendBundle stops filling a UI-queue packet at a message that does not
      fit ("UIQueue messages must go out in order"). A message of more
      than one fragment is not such a message: its tail goes into the
-     packet (line 1008) and the loop goes on. The messages behind it that
+     packet (line 1070) and the loop goes on. The messages behind it that
      fit are sent whole in that packet, ahead of the large one's other
      fragments.
      Observed with messages of 449, 20, 460, 600 and 8 bytes enqueued in
@@ -430,15 +431,19 @@ F.7  [LOW] In the UI queue a small message overtakes a large one queued
      The 8-byte message is complete three packets before the 600-byte one
      that was queued ahead of it. Small messages keep their order among
      themselves.
-     NOT VERIFIED: whether the client hands a queue's messages on as they
-     complete or in the order of their fragment sequences. Only in the
-     first case does a tell or an event show before a UI message of more
-     than 448 bytes that was queued earlier.
+     REACH, from reading the 2013 client: it takes the queue's messages in
+     the order in which they complete (Indicator::AcceptFrag, CIndicator.c;
+     UIQueueManager::UseTime), but puts the game events (0xF7B0) of one
+     object back in the order of their numbers (HandleOrderingForBlob,
+     UIQueueManager.c). So tells and other events keep their order. Other
+     UI messages, such as chat lines and property updates, can be handled
+     before a message of more than 448 bytes that was queued earlier.
      FIX (not built): in the UI queue, end the packet at the first message
      that is not complete after its turn. It changes how packets are
      filled, so check it with benchmarks/net-wire, whose dumps will differ
-     in the UI-queue scenarios and nowhere else. PR #4603 keeps today's
-     behaviour.
+     in the UI-queue scenarios and nowhere else.
+     In ACE.Networking: gone (messages stay in their order,
+     ServerConnection.cs:633-651).
 
 ================================================================================
 END OF REPORT

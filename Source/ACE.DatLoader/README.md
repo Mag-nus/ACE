@@ -12,8 +12,8 @@ Keep this file current: a change to what it describes changes it in the same com
 
 - Reference `ACE.DatLoader.csproj` (net10.0). It brings in ACE.Entity and ACE.Common.
 - Call `Encoding.RegisterProvider(CodePagesEncodingProvider.Instance)` once, before a dat is opened.
-  The strings are in code page 1252. Without the provider, opening the portal dat throws
-  `NotSupportedException`.
+  The obfuscated strings are in code page 1252 (the others are read as UTF-8). Without the provider,
+  opening the portal dat throws `NotSupportedException`.
 - Log messages go to `ACE.Common.Logging.LogManager.Factory`. Add a provider to see them.
 
 ### Open the dat files
@@ -27,7 +27,8 @@ DatManager.LanguageDat  // client_local_English.dat
 DatManager.HighResDat   // client_highres.dat, null when the file is not there
 ```
 
-- A file that is not there is logged, not thrown. Its property stays null.
+- A file that is not there is logged (`client_highres.dat` is not), not thrown. Its property stays
+  null.
 - `keepOpen: true` holds one handle for each dat. Any number of threads read from it at a time, and
   nothing closes it. With `false`, every read opens the file.
 - One dat without `DatManager`: `new DatDatabase(path, keepOpen)`, or `PortalDatDatabase`,
@@ -54,8 +55,10 @@ using (var reader = new BinaryReader(new MemoryStream(bytes)))
 - `ReadFromDat` is thread safe. It unpacks a file once and keeps the object in `FileCache` for good.
   Every caller gets that one object, so a change to it is a change for all of them. `FileCache` is
   public: take entries out of it to free memory.
-- An id that the dat does not have: `ReadFromDat` logs it and returns an empty object, which it
-  keeps. `GetReaderForFile` returns null. Ask `AllFiles.ContainsKey(id)` first.
+- An id that the dat does not have: `ReadFromDat` logs it (not for a `LandblockInfo`, which many
+  landblocks lack) and returns an empty object, which it keeps. `GetReaderForFile` returns null. Ask
+  `AllFiles.ContainsKey(id)` first.
+- The files of `Surface`, `LanguageInfo` and `Iteration` hold no id, so their `Id` stays 0.
 - Nothing checks the class against the id. The wrong class throws (`InvalidCastException` for an id
   that is in the cache) or reads nonsense.
 - `AllFiles` is the dat's directory, id to `DatFile`: size, offset, iteration, and
@@ -68,7 +71,7 @@ using (var reader = new BinaryReader(new MemoryStream(bytes)))
 - `DatManager.Initialize` adds the ten retired weapon skills to `SkillTable` where the dat does not
   have them. A `PortalDatDatabase` that is opened by hand does not get them.
 - `Texture.GetBitmap`, and `ExportTexture` for all but JPEG, need System.Drawing: Windows only.
-  `SourceData`, `Width`, `Height`, `Format` and `DxtUtil` work everywhere.
+  `SourceData`, `Width`, `Height` and `Format` work everywhere.
 
 ### Which class reads which id
 

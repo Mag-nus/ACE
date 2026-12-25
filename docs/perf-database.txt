@@ -1,13 +1,14 @@
 ================================================================================
 ACE.Database - PERFORMANCE REPORT
 ================================================================================
-Scope   : Source/ACE.Database  (139 files, ~20,000 lines)
+Scope   : Source/ACE.Database  (134 files, ~19,700 lines)
 Date    : 2026-07-25
 Companion document: bugs-database.txt
 
-UNPROFILED. Round-trip COUNTS below are exact (derived by reading the queries);
-timings are estimates.
-Exception: Section F (Q.13) was measured on a live shard, 2026-11-26.
+UNPROFILED. Round-trip COUNTS below are derived by reading the queries (re-read
+2026-12-24, master 6c95d9667); timings are estimates.
+Exceptions: Section F (Q.13) was measured on a live shard, 2026-11-26, and
+under load, 2026-12-07; the shares in Q.1 and Q.7 come from the same load tests.
 
 CALL-FREQUENCY MODEL
   SerializedShardDatabase funnels ALL shard work onto ONE worker thread. That
@@ -16,19 +17,13 @@ CALL-FREQUENCY MODEL
   Login path latency is directly user-visible.
   WorldDatabaseWithEntityCache serves content from memory after first load.
 
-ALSO FILED AS CORRECTNESS DEFECTS (full detail in bugs-database.txt Section 0)
-  ShardDatabase.cs:622-643  GetCharacterList issues 8xN redundant queries -
+ALSO FILED IN bugs-database.txt
+  ShardDatabase.cs:625-646  GetCharacterList issues 8xN redundant queries -
                             for each UNCACHED character it re-runs the entire
                             account-filtered query through eight separate
                             .Include(...).Load() calls, so three new characters
                             costs 24 round trips instead of 8, on the login
                             path. Filed as bugs-database.txt D.0d.
-  ShardDatabase.cs:611/707/851  Undisposed DbContext across GetCharacterList,
-                            GetCharacterStubByName, GetCharacterStubByGuid,
-                            SaveCharacter and RenameCharacter - connections
-                            return to the pool only on GC finalisation rather
-                            than promptly. Filed as bugs-database.txt D.0c.
-  Both are simultaneously performance and correctness problems; fix them once.
 ================================================================================
 
 
@@ -36,120 +31,138 @@ SECTION A - ROUND-TRIP AMPLIFICATION (the dominant cost)
 ================================================================================
 
 Q.1  GetBiota issues up to 26 round-trips PER OBJECT
-     ShardDatabase.cs:225-262
+     ShardDatabase.cs:225-265
 
      One SELECT per populated child table, each a separate command. Called from
-     login (WorldManager.cs:105 -> GetPossessedBiotasInParallel), container
-     open (Container.cs:93), landblock load, and startup player load.
+     login (WorldManager.cs:106 -> GetPossessedBiotasInParallel), landblock
+     load, loading a container that no player holds (Container.cs:93), and
+     startup player load.
 
-     A player with 200 possessions costs roughly 200 x 26 = 5,200 ROUND-TRIPS,
-     all queued on the single serialized thread - so every other player's save
-     waits behind that one login. This is pure latency, not CPU.
+     A player with 200 possessions costs at most 200 x 26 = 5,200 ROUND-TRIPS
+     (an item fills far fewer tables than 25), in one task on the serialized
+     queue - so every other player's save waits behind that login. The loads
+     inside the task run in parallel (GetInventoryInParallel). This is
+     latency, not CPU.
+     MEASURED under load with a local database: the login read takes 159-191
+     ms at the median, with up to 1,000 clients (loadtest-plan.txt C.25). The
+     test characters know ~3,660 spells; their possessions were not counted.
 
      FIX: for the multi-object paths, batch by parent set - one query per child
      table with `WHERE object_Id IN (...)` (or a join against the IID query),
-     then group in memory. That turns 26N round-trips into 26.
+     then group in memory. That turns 26N round-trips into 26. A biota that
+     goes into the cache needs a tracked context of its own (Q.2), so this
+     fits only biotas that are not cached; unverified.
 
 Q.2  A new tracked context is opened per object, and the NoTracking hint is
      dead code
-     ShardDatabase.cs:264-268
+     ShardDatabase.cs:267-271, ShardDatabaseWithCaching.cs:112-135
 
-     GetInventoryInParallel:454, GetWieldedItemsInParallel:488,
-     GetStaticObjectsByLandblock:517, GetDynamicObjectsByLandblock:540,
-     GetBiotasByWcid:274 and GetBiotasByType:294 all set
+     GetInventoryInParallel:457, GetWieldedItemsInParallel:491,
+     GetStaticObjectsByLandblock:520, GetDynamicObjectsByLandblock:543,
+     GetBiotasByWcid:277 and GetBiotasByType:297 all set
      QueryTrackingBehavior.NoTracking on a context they then NEVER USE for the
      biota load - the nested GetBiota(id) builds its own default-tracking
      context.
 
-     So the NoTracking lines have no effect and every child row is snapshotted
-     for change tracking. Add to that the cost of `new ShardDbContext()` per
-     item: OnConfiguring re-interpolates the connection string and rebuilds the
-     options every time (ShardDbContext.cs:98-115).
+     So the NoTracking lines have no effect on the biotas, and every child row
+     is snapshotted for change tracking. Add to that the cost of
+     `new ShardDbContext()` per item: OnConfiguring re-interpolates the
+     connection string and rebuilds the options every time
+     (ShardDbContext.cs:98-117).
 
-     FIX: pass the caller's context down - the GetBiota(context, id) overload
-     already exists; cache DbContextOptions in a static; use AsNoTracking() on
-     the queries inside GetBiota for read-only paths.
+     FIX: cache DbContextOptions in a static. Load without tracking only where
+     the biota does not go into the cache (ShardNonPlayerBiotaCacheTime 0, as
+     the larger servers run, or doNotAddToCache): a cached biota needs its
+     tracked context for the next save. Do not pass the caller's context down:
+     the parallel loads would share one, which EF Core does not support.
 
 Q.3  Landblock loading fetches rows and then discards them
-     ShardDatabase.cs:506-563
+     ShardDatabase.cs:509-566
 
-     GetStaticObjectsByLandblock:519 selects whole Biota rows and then calls
+     GetStaticObjectsByLandblock:522 selects whole Biota rows and then calls
      GetBiota(result.Id), RE-READING the same row - SELECT * twice per object.
-     GetDynamicObjectsByLandblock:546-557 loads a FULL 26-query biota and then
-     discards it if it turns out to be contained or wielded (lines 551, 555).
+     GetDynamicObjectsByLandblock:549-562 loads a full biota (Q.1) and then
+     discards it if it turns out to be contained or wielded (lines 554, 558).
 
-     This is the dominant cost of a landblock coming online.
+     Most of the database time of a landblock coming online, by reading.
 
      FIX: select only Id; pre-filter contained and wielded objects with one
      BiotaPropertiesIID query over the candidate id set before loading any
      biotas.
 
-Q.4  GetWeenie - 20 round-trips per cache miss
+Q.4  GetWeenie - 17 to 21 round-trips per cache miss
      WorldDatabase.cs:55-115
 
-     Same fan-out shape as Q.1. Harmless when CacheAllWeenies ran at boot, but
-     if pre-caching is disabled this is 20 serialized round-trips on the FIRST
-     SPAWN OF EVERY WCID, on whatever thread requested it.
+     Same fan-out shape as Q.1: 17 queries for an item, 19 for a book, 21 for a
+     creature. Harmless when CacheAllWeenies ran at boot, but if pre-caching is
+     disabled this is paid on the FIRST SPAWN OF EVERY WCID, on whatever thread
+     requested it.
 
      Also GetCachedWeenie(string) (WorldDatabaseWithEntityCache.cs:111-121)
-     allocates two ToLower() strings per call and never negatively caches a
-     missing class name.
+     allocates a ToLower() string per call (two on a miss) and never negatively
+     caches a missing class name.
 
 Q.5  Per-property-read DB queries on the login path
-     ShardDatabase.cs:658-666
+     ShardDatabase.cs:661-669
 
-     OfflinePlayer.IsDeleted / IsPendingDeletion hit the database on every
-     property read. GetCharacterStubByGuid runs a query on an UNDISPOSED
-     ShardDbContext (a distinct site from the known 611/707/851 leaks), and
-     IsPendingDeletion evaluates it twice (once via IsDeleted).
+     OfflinePlayer.IsDeleted / IsPendingDeletion (OfflinePlayer.cs:43-44) hit
+     the database on every property read, and IsPendingDeletion reads twice when
+     the character has a delete time.
 
-     CharacterHandler.cs:247, 307 reads both on the login path: 3 queries plus
-     3 leaked contexts and connections PER LOGIN, for data already present on
-     Character.
+     CharacterHandler.cs:247 reads both on the login path: 2 queries per login,
+     on the world thread, for data already present on the session's Character,
+     which line 225 has just checked. Line 307 does the same for a character
+     delete. The OfflinePlayer constructor (lines 37-40) also runs 2 queries
+     for every character at startup.
 
      FIX: read from the already-loaded Character, as Player.cs:238-239 does.
 
 Q.6  N+1 plus caller-side full scans
-     ShardDatabase.cs:270-309
+     ShardDatabase.cs:273-312
 
      GetBiotasByWcid / GetBiotasByType return whole entities and then issue one
-     GetBiota (26 queries, new context) per row. HouseManager.cs:117, 224 calls
-     GetBiotasByType(SlumLord) - every house on the shard. House.cs:224 loads
-     EVERY biota of a wcid and then filters client-side on
-     BiotaPropertiesPosition.
+     GetBiota (Q.1, new context) per row. HouseManager.cs:117 and 224 each call
+     GetBiotasByType(SlumLord) - every house on the shard, read twice while the
+     rent queue is built at startup. House.cs:224 loads EVERY biota of a wcid
+     and then filters client-side on BiotaPropertiesPosition; it runs only for
+     houses with a dungeon.
 
      Note the `// warning: this query is currently unindexed!` comment at line
-     291 is STALE - biota_type_idx exists (ShardDbContext.cs:131).
+     294 is STALE - biota_type_idx exists (ShardDbContext.cs:131).
 
 
 SECTION B - CPU AND ALLOCATION
 ================================================================================
 
 Q.7  SetProperty linear scan makes every biota save O(n^2)
-     Models/Shard/BiotaExtensions.cs:71-200, driven by
+     Models/Shard/BiotaExtensions.cs:72-191, driven by
      Adapter/BiotaUpdater.cs:19-94
 
      UpdateDatabaseBiota calls SetProperty once per source property, and each
      does FirstOrDefault over the target collection. A player with ~100
-     PropertiesInt gives 10,000 comparisons for that table alone, plus a
-     closure, display class and enumerator allocated PER PROPERTY - roughly 250
-     allocations per biota.
+     PropertiesInt gives about 5,000 comparisons for that table alone, plus a
+     closure and an enumerator allocated PER PROPERTY.
 
      Runs on every periodic save and every logout, per player.
+     MEASURED at 1,000 clients (loadtest-plan.txt C.25, run 153): SaveBiota
+     with everything it calls is 7.2% of the managed CPU samples and 14% of the
+     allocated bytes. How much of that is these scans was not split out.
 
      FIX: build one Dictionary<type, entity> per collection up front - the
-     pattern already used for the spellbook at BiotaUpdater.cs:141.
+     pattern already used for the spellbook at BiotaUpdater.cs:144.
 
 Q.8  Emote reconciliation is O(n^3)
-     Adapter/BiotaUpdater.cs:331
+     Adapter/BiotaUpdater.cs:335
 
      `targetBiota.BiotaPropertiesEmote.FirstOrDefault(r => !emoteMap.Values.Contains(r))`
      - Dictionary.ValueCollection.Contains is a LINEAR scan, inside a
-     FirstOrDefault, inside a foreach. Line 349 is O(n^2). The same O(n^2)
-     shape appears for CreateList (line 278) and Generator (line 427) via
-     HashSet-in-FirstOrDefault, and for enchantments (lines 657, 686).
+     FirstOrDefault, inside a foreach. Line 353 is O(n^2). The same O(n^2)
+     shape appears for CreateList (line 282) and Generator (line 431) via
+     HashSet-in-FirstOrDefault, and for enchantments (lines 661, 690).
 
-     Hits saving emote-bearing NPCs and vendors with large create lists.
+     Hits only biotas that are saved to the shard, so not the emotes and create
+     lists of ordinary NPCs and vendors, which are never saved. Which saved
+     objects have many emotes was not checked.
 
      FIX: invert to a HashSet of used targets and consume from a queue of
      unused ones.
@@ -168,11 +181,11 @@ Q.9  PopulateWeenieSpecificCaches is O(n^2) at startup
 Q.10 GetAllWeenies loads the whole world DB into a TRACKED context
      WorldDatabase.cs:120-171
 
-     17 .Load() calls with change tracking ON (required - the code relies on
+     24 .Load() calls with change tracking ON (required - the code relies on
      tracking-based relationship fixup). Every entity gets an identity-map
      entry plus an original-values snapshot, all of it is converted to
-     ACE.Entity.Models.Weenie, and then thrown away. Multi-GB transient
-     allocation and a large gen-2 spike at startup.
+     ACE.Entity.Models.Weenie, and then thrown away: a large transient
+     allocation and gen-2 spike at startup (size not measured).
 
      FIX: load and convert in wcid chunks so the tracked set stays bounded.
 
@@ -183,17 +196,17 @@ Q.11 Serialized worker runs its work on the ThreadPool anyway
 
      This schedules the task on the default TaskScheduler and BLOCKS the
      dedicated thread. Every queued DB operation costs two context switches and
-     burns a pool thread while the named thread sits blocked - and
-     SaveBiotasInParallel's inner Parallel.ForEach then competes with the pool
-     thread that is itself waiting.
+     holds a pool thread while the named thread sits blocked.
 
-     FIX: `t.RunSynchronously();`
+     FIX: `t.RunSynchronously(); t.Wait();`. Keep the Wait: RunSynchronously
+     stores an exception in the task instead of throwing it, and without the
+     Wait a failed task would no longer be logged (bugs-database.txt D.0a).
 
 Q.12 Metrics scraping contends with the DB thread
      Program_Metrics.cs:142-147
      BRANCH SCOPE: Program_Metrics.cs exists only on branches `prometheus` and
-     `combined`. It is absent from master and Claude1, so this finding does not
-     apply there.
+     `combined` (checked 2026-12-24). On master the same calls run only in the
+     admin command /serverstatus (AdminStatCommands.cs:74, 128).
 
      Every Prometheus scrape calls GetAccountCount()
      (AuthenticationDatabase.cs:49 - COUNT(*) plus a new context) and
@@ -227,39 +240,38 @@ D.1  SQLFormatters/* (~3,300 lines) - string building for developer SQL export
      commands only; never on a game path. (Note it has CORRECTNESS bugs - see
      bugs-database.txt D.8, D.9, D.10 - just not performance ones.)
 D.2  ShardDatabaseOfflineTools.cs (1,136 lines) and
-     OfflineTools/Shard/BiotaGuidConsolidator.cs - run from Program.cs:176-204
-     before the world starts, config-gated; the consolidator is commented out.
+     OfflineTools/Shard/BiotaGuidConsolidator.cs - run from Program.cs:124-157
+     and 180-183 before the world starts, config-gated; the consolidator is
+     commented out.
 D.3  GetSequenceGaps (ShardDatabase.cs:77-126) - alarming raw SQL with a
      5-minute timeout, but GUID-range initialisation only.
 D.4  GetAllWeenieNames (WorldDatabase.cs:214-219) - whole-table load with a
      client-side FirstOrDefault per row; admin commands only.
-D.5  QueryableExtensions.ToSql - reflection into EF internals; diagnostic only.
+D.5  QueryableExtensions.ToSql - no caller (bugs-database.txt E.9).
 
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. Q.1  Batch the biota child-table loads. 5,200 round-trips per login,
-          serialized behind one thread, is the single worst number in this
-          document.
-  2. Q.11 `t.RunSynchronously()` - a one-line change that stops every DB
-          operation bouncing through the ThreadPool.
-  3. Q.7  Dictionary instead of FirstOrDefault in SetProperty. Every player
-          save is currently O(n^2); the correct pattern is already in the same
-          file.
-  4. Q.3  Stop double-reading and discarding biotas during landblock load.
-  5. Q.5  Read IsDeleted/IsPendingDeletion from the loaded Character - removes
-          3 queries and 3 leaked connections per login.
-  6. Q.8  The O(n^3) emote reconciliation.
-  7. Q.9, Q.10 - startup time.
-  8. Q.2, Q.4, Q.6, Q.12 as follow-up.
-  9. Q.13 (Section F, measured) is a memory item, ranked apart from the
-     latency items above.
+  1. Q.1  Batch the biota child-table loads: up to 26 round-trips per object,
+          serialized behind one thread. The larger the distance to the
+          database, the more it matters.
+  2. Q.5  Read IsDeleted/IsPendingDeletion from the loaded Character - removes
+          2 queries per login from the world thread. The smallest change here.
+  3. Q.11 Run the task on the database thread - stops every DB operation
+          bouncing through the ThreadPool.
+  4. Q.7  Dictionary instead of FirstOrDefault in SetProperty. Every player
+          save is currently O(n^2); the correct pattern is already in
+          BiotaUpdater.
+  5. Q.3  Stop double-reading and discarding biotas during landblock load.
+  6. Q.9, Q.10 - startup time.
+  7. Q.2, Q.4, Q.6, Q.8, Q.12 as follow-up.
+  Q.13 (Section F, measured) is a memory item. Deferred by the user.
 
 CROSS-CUTTING NOTE: Q.1, Q.2, Q.3, Q.4 and Q.6 are all the same underlying
 problem - the data model is loaded one object at a time, one child table at a
-time, on a single serialized thread. Fixing the batching pattern once and
-applying it across those five call sites is far more valuable than any
-individual fix, and it directly reduces user-visible login latency.
+time. Fixing the batching pattern once and applying it across those five call
+sites is far more valuable than any individual fix, and it directly reduces
+user-visible login latency.
 
 
 SECTION F - MEASURED ON A LIVE SHARD (2026-11-26)
@@ -268,7 +280,7 @@ Same captures as perf-managers.txt Section G (FrostfACE, ~300 players online,
 PerfView heap snapshots at 1h52m and 69h30m of uptime).
 
 Q.13 The biota cache keeps each online player's spellbook rows change-
-     tracked: ~0.3 GB at 300 players, ~14x the entity model's cost per spell
+     tracked: ~0.3 GB at 300 players, ~35x the entity model's cost per spell
      ShardDatabaseWithCaching.cs:24-29, 69-81, 137-195
      [MEASURED - production heap snapshots]
 
@@ -290,16 +302,17 @@ Q.13 The biota cache keeps each online player's spellbook rows change-
          identity-map entry arrays                                   70 MB
      That is ~3,700 tracked spell rows per online player at roughly 280 B
      each, ~0.3 GB in all. The 69h30m snapshot has the same shape (1.33 M
-     tracked rows, 1.09 M of them spell rows). The same spell costs ~20 B in
-     the entity model's Dictionary (perf-managers.txt P.14).
+     tracked rows, 1.09 M of them spell rows). The same spell costs 8 B in the
+     entity model (#4585; perf-managers.txt P.14).
 
      CPU is not the problem. The saves that walk these rows (DoSaveBiota,
-     EF DetectChanges, and the ToDictionary at BiotaUpdater.cs:141) measured
+     EF DetectChanges, and the ToDictionary at BiotaUpdater.cs:144) measured
      0.018 cores in the 1-minute production CPU trace.
 
-     FIX (built as scratch branch pq-rows, 2026-12-02; not measured under
-     load: loadtest-plan.txt D.20 c, C.20): the context does not track the
-     spellbook rows.
+     DEFERRED by the user, 2026-12-12: the change to the architecture is too
+     large for now.
+     FIX (built as branch spell-rows, 2026-12-08, not pushed): the context does
+     not track the spellbook rows.
        - The two navigations between Biota and BiotaPropertiesSpellBook are
          left out of the EF model (a new ShardDbContextPartial.cs). The
          foreign key stays. The table's key is (object_Id, spell), so a row
@@ -309,17 +322,23 @@ Q.13 The biota cache keeps each online player's spellbook rows change-
        - BiotaUpdater compares the two books and tells the context which
          rows to insert, update and delete. A new biota's rows are added by
          hand, and DoSaveBiota detaches the rows a save wrote.
-     The cached context and its saves of changed properties only stay
-     (D.0f is untouched).
+     The cached context and its saves of changed properties only stay.
+     MEASURED UNDER LOAD at 1,000 clients, one run each (loadtest-plan.txt
+     C.25, runs 153 and 154), master -> branch: peak RSS 10,032 -> 7,748 MiB,
+     live heap 6,224 -> 4,798 MB, tracked entries 4.63 -> 0.97 million,
+     allocation 131.5 -> 124.2 MB/s. The GC pauses are no shorter (55.6 and
+     56.2 ms), and no CPU gain was seen.
      MEASURED in a rig against the shard database, 20 characters of 3,662
      spells through the caching layer: a cached character keeps 342 KB
-     where it kept 1,711 KB, and its context tracks 163 entries where it
-     tracked 3,825. Saving an unchanged character (the updater and
+     where it kept 1,711 KB. Saving an unchanged character (the updater and
      DetectChanges) takes 1.39 ms and allocates 133 KB, where it took 5.80
-     ms and 1,836 KB. Adds, removes and changed probabilities were written
-     and read back on a scratch biota through SaveBiota, cached and not.
-     NOT CHECKED: a save that fails twice and is retried; the offline tools;
-     code outside the tree that uses the navigation in a query.
+     ms and 1,836 KB. Adds, removes and changed probabilities, and a save that
+     fails twice, were written and read back. That last test failed on master
+     in one case of 24: a spell is removed, the save fails twice, and the spell
+     is learned again before the next save. Master then deletes its row while
+     the character keeps the spell, so it is gone after the next login. LOW.
+     NOT CHECKED: the offline tools; mods or other code outside the tree that
+     use the navigation in a query.
      A shorter ShardPlayerBiotaCacheTime does not help online players,
      because their saves keep the entry alive.
 

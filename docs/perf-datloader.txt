@@ -1,8 +1,8 @@
 ================================================================================
 ACE.DatLoader - PERFORMANCE REPORT
 ================================================================================
-Scope   : Source/ACE.DatLoader  (198 files, ~9,500 lines)
-Date    : 2026-07-25
+Scope   : Source/ACE.DatLoader  (209 files, ~13,500 lines)
+Date    : 2026-07-25, re-read against master 6c95d9667 on 2026-12-24
 Companion document: bugs-datloader.txt (bugs / robustness)
 
 UNPROFILED. Everything below is reasoned from reading the code and tracing call
@@ -20,9 +20,7 @@ CALL-FREQUENCY MODEL (established by reading the call paths)
 Findings are grouped by which of these they sit on.
 
 ALSO FILED AS CORRECTNESS DEFECTS (full detail in bugs-datloader.txt)
-  static streamMutex serialises all dat I/O across four separate FileStreams
-  DatDatabase.Iteration performs file I/O on every property access
-  FileCache is unbounded (~800k entries for cell.dat)
+  FileCache is unbounded (cell.dat has 805,348 files)
 ================================================================================
 
 
@@ -30,77 +28,70 @@ SECTION A - STARTUP COST
 ================================================================================
 
 P.1  DDD patching reads AND recompresses every file in every dat
-     ACE.Server/Managers/DDDManager.cs:77-96
+     ACE.Server/Managers/DDDManager.cs:77-97, 106-130
 
      Gated by DDD.EnableDATPatching (default false) - but when enabled this is
-     essentially the entire startup cost. For each of ~900,000 files (cell.dat
-     ~800k, plus portal and language) it performs GetReaderForFile (a full
+     essentially the entire startup cost. For each of 885,160 files (cell.dat
+     805,348, portal 79,694, language 118) it performs GetReaderForFile (a full
      block-chain read with a byte[] allocation) and then Compress() at
      CompressionLevel.SmallestSize - the slowest zlib setting - through two
      MemoryStreams. PrependUncompressedFileSize adds a third copy via LINQ
      Concat().ToArray().
 
-     The Parallel.ForEach around it gains nothing, because every read
-     serialises on the static streamMutex.
-
      FIX: compute sizes and compressed blobs lazily on first DDD request (the
-     ConcurrentDictionary caches already exist); use Optimal or Fastest; take
-     buffers from ArrayPool; replace Concat with Buffer.BlockCopy.
+     ConcurrentDictionary caches already exist); use Optimal or Fastest;
+     replace Concat with Buffer.BlockCopy. The sizes have two readers:
+     DDDManager.cs:173 for each file sent, and :242-259 for the total the
+     client is told, which leaves out the cell dat. So the cell dat (91% of
+     the files) can be made lazy with a change at :173 only; for the others
+     the total needs every size first. Not built.
 
-P.2  Block walk costs 2 stream calls and a byte[4] allocation PER SECTOR,
-     with 4x read amplification
-     ACE.DatLoader/DatReader.cs:26-68
-
-     Runs on every FileCache miss. Per sector: GetNextAddress allocates a fresh
-     byte[4] and does a 4-byte Read, then Read(blockSize-4), then Seek. The
-     Seek invalidates FileStream's 4 KB internal buffer, so each ~1 KB sector
-     costs a 4 KB pread from the OS.
-
-     For cell.dat's ~13,000 directory nodes at startup, plus every landblock
-     load during play, this is the hottest I/O path in the component.
-
-     FIX: issue one Read of the full blockSize into a pooled buffer and take
-     the next address from its first 4 bytes. Better still, switch to
-     RandomAccess.Read(SafeFileHandle, span, offset), which removes the shared
-     seek position entirely - that is also the cleanest way to delete
-     streamMutex and make parallel landblock loading genuinely parallel.
-
-P.3  The directory tree is walked twice, retained forever, and AllFiles is not
-     pre-sized
-     DatDatabase.cs:48-58, DatDirectory.cs:26-50
+P.3  The directory tree is read block by block and walked twice, kept forever,
+     and AllFiles is not pre-sized
+     DatDatabase.cs:52-64, DatDirectory.cs:24-50, DatReader.cs:134-176
 
      RootDirectory.Read() recurses the entire B-tree building DatDirectory and
      DatDirectoryHeader objects; AddFilesToList then walks the same tree again.
-     AllFiles starts at default capacity, so populating 800,000 entries costs
-     roughly 20 grow/rehash cycles and ~1.6M re-inserts.
+     AllFiles starts at default capacity, so populating 805,348 entries costs
+     roughly 18 grow/rehash cycles and over a million re-inserts.
 
-     RootDirectory is never read after the constructor (grep-confirmed), yet
-     ~13,000 nodes - each holding a 248-byte Branches[0x3E] array - stay alive
-     for the life of the process.
+     The walk still uses the old block loop of the FileStream: for each of the
+     191,069 directory blocks (186,599 of them cell.dat's, 256 bytes each) a
+     new byte[4], two reads and a seek. Files of an open dat are read without
+     it (#4617).
 
-     FIX: populate AllFiles during Read (single pass), construct it with an
-     explicit capacity, and release the tree afterwards.
+     The server never reads RootDirectory after the constructor, yet 28,892
+     nodes - each with a 248-byte Branches[0x3E] array - stay alive for the
+     life of the process.
+
+     FIX: populate AllFiles during Read (single pass) and construct it with an
+     explicit capacity; read the nodes through the handle. Releasing the tree
+     breaks a public property that PackTests.cs:277 reads (tools and mods may
+     too).
 
 
 SECTION B - LANDBLOCK-LOAD PATH (steady state, during play)
 ================================================================================
 
-P.5  First entry into a dungeon transitively loads the whole dungeon while
-     holding two locks
-     ACE.Server/Physics/Common/LScape.cs:145-164
+P.5  [LOW] First entry into a dungeon transitively loads the whole dungeon
+     while holding the landblock's cell lock
+     ACE.Server/Physics/Common/LScape.cs:146-161
 
      LScape calls envCell.PostInit() INSIDE landblock.LandCellMutex. PostInit
-     -> build_visible_cells (EnvCell.cs:115-126) -> LScape.get_landcell for
-     every visible cell, recursively, each performing a cell.dat read behind
-     the global streamMutex.
+     -> build_visible_cells (EnvCell.cs:116-127) -> LScape.get_landcell for
+     every visible cell, recursively, each performing a cell.dat read.
 
-     One player stepping into a dungeon therefore stalls every other landblock
-     worker thread for the duration.
+     The lock is one for each landblock, a loaded cell is returned without it
+     (:148), and dat reads no longer wait for one another (#4617). So only a
+     thread that needs a cell of the same landblock that is not loaded yet
+     waits; what remains is the cost of the load itself, on the tick.
 
-     FIX: build visible cells outside the lock, or lazily on first use.
+     Do NOT simply move PostInit out of the lock: the cell is in LandCells
+     (:157) before PostInit has built its VisibleCells (:159), so another
+     thread can already get it half-built, and that window would grow.
 
 P.6  Unpack helpers never pre-size collections despite knowing the count
-     ACE.DatLoader/UnpackableExtensions.cs (all ~20 methods)
+     ACE.DatLoader/UnpackableExtensions.cs (all 17 methods)
 
      Every method reads totalObjects and then Add()s into a default-capacity
      collection - GfxObj.Surfaces/Polygons, CVertexArray.Vertices,
@@ -109,29 +100,17 @@ P.6  Unpack helpers never pre-size collections despite knowing the count
      reallocations plus copies plus garbage, directly on the landblock-load
      path.
 
-     FIX: one central change - set `value.Capacity = (int)totalObjects` for
-     List<T> in the shared helpers. Note Dictionary.EnsureCapacity is
-     unavailable because ACE.DatLoader.csproj targets netstandard2.0;
-     retargeting to the server's TFM would enable it, along with better BCL
-     intrinsics generally. (The same helper file is the single highest-leverage
-     place for the validation fix in bugs-datloader.txt Section E - worth
-     doing both in one pass.)
-
-P.7  Missing-file misses are never cached and log expensively
-     DatDatabase.cs:107-110
-
-     GetReaderForFile's miss path is not negatively cached, so a repeatedly
-     requested absent id re-walks AllFiles and allocates a format string plus
-     an Enum.GetName on every call.
-
-     FIX: cache negative results, or log once per id.
+     FIX: one central change - EnsureCapacity((int)totalObjects) for List<T>
+     and Dictionary in the shared helpers. Only together with the count check
+     of bugs-datloader.txt Section E (same file): with an unchecked count it
+     would allocate gigabytes for one bad number.
 
 
 SECTION C - PARSER ALLOCATION
 ================================================================================
 
 P.8  ReadUnicodeString is O(n^2) per string
-     BinaryReaderExtensions.cs:98-107
+     BinaryReaderExtensions.cs:98-108
 
      `thestring += Convert.ToChar(...)` allocates a new string per character.
      Used by StringTableData (VarNames/Vars/Strings - thousands of strings,
@@ -145,28 +124,20 @@ P.8  ReadUnicodeString is O(n^2) per string
      the unvalidated length turning the same code into an effective hang.)
 
 P.9  Texture decode allocates a List<int> PER PIXEL - and mutates the cache
-     FileTypes/Texture.cs:123-391
+     FileTypes/Texture.cs:152-417
 
      get565RGB allocates a List<int> for every pixel, and GetBitmap uses
-     SetPixel per pixel. COLD - reachable only from /exporttextures-style
-     developer commands, so the allocation itself is not worth fixing urgently.
+     SetPixel per pixel. COLD - reachable only from the console command
+     image-export, so the allocation itself is not worth fixing urgently.
 
-     *** CORRECTNESS BUG FOUND HERE, NOT A PERFORMANCE ISSUE ***
-     The INDEX16/P8 branch mutates the CACHED Palette obtained from FileCache:
-
-         pal.Colors[entry.Key] = entry.Value;
-
-     applying CustomPaletteColors directly to the shared cached instance. This
-     permanently poisons that palette for every subsequent reader in the
-     process. Fix: copy the palette before applying CustomPaletteColors.
-     This belongs with the findings in bugs-datloader.txt - it is recorded
-     there as well.
+     The same code writes CustomPaletteColors into the cached Palette (:319):
+     a correctness bug, see bugs-datloader.txt D.6.
 
 P.10 ExtractCategorizedPortalContents does a syscall per file
-     DatDatabase.cs:115-135
+     DatDatabase.cs:118-140
 
      Export tooling only, but it calls GetFileType twice per entry, performs a
-     Directory.Exists syscall per file (800,000 syscalls for cell.dat), and
+     Directory.Exists syscall per file (79,694 in portal.dat), and
      builds a ToString() plus Path.Combine per file.
 
      FIX: hoist created folders into a HashSet; call GetFileType once.
@@ -181,33 +152,30 @@ D.1  DxtUtil (all 442 lines) - reachable only via Texture.GetBitmap, i.e.
 D.2  Physics/Util/Environment.cs (LoadVertices over every polygon, mutating
      cached dat objects) - the class is never constructed anywhere. Dead code.
 D.3  ImgTex / TexMerge / TerrainTex / LandSurf terrain texture merging -
-     client-side concerns; LandSurf.Instance is never assigned server-side.
-D.4  ObjCell.Get (Physics/Common/ObjCell.cs:202) allocates a new ObjCell and
+     client-side concerns, used only by LandblockStruct.ConstructUVs, which
+     runs in client mode only (LandblockStruct.cs:403-404).
+D.4  ObjCell.Get (Physics/Common/ObjCell.cs:201) allocates a new ObjCell and
      discards it - but the method has no callers.
 D.5  PortalDatDatabase constructor's 14 eager table reads, and
      DatManager.Initialize's four Iteration reads - small files, once each.
 D.6  DatFile.GetFileType - the reflection/LINQ implementation is commented out;
      the live version is a switch. Fine as-is.
 D.7  The CellLandblock / EnvCell / LandblockInfo parsers themselves - small and
-     cached. Their real cost is the block read (P.2), not the parse.
+     cached.
+D.8  A read of an absent id (DatDatabase.cs:94-116, earlier P.7) - a dictionary
+     lookup, one log line with an Enum.GetName, and an empty object in
+     FileCache, so a second read of the id does not get there. The ids that
+     are often absent (xxxxFFFE, a landblock without buildings) do not log.
 
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. P.2  Rewrite the block walk (single read per sector, pooled buffer,
-          ideally RandomAccess). Biggest single win, and it unblocks removing
-          streamMutex.
-  2. P.6  Pre-size collections in UnpackableExtensions. One file, broad effect;
-          bundle with the validation fix from bugs-datloader.txt Section E.
-  3. P.3  Single-pass directory build, pre-sized AllFiles, release the tree.
-          Cuts startup time and ~13k retained objects.
-  4. P.5  Move visible-cell construction out of the lock.
-  5. P.1  Only if DDD patching is enabled on your shard - then it is item 1.
-  6. P.8, P.7, P.10 as cleanup.
-
-Note the strong overlap with bugs-datloader.txt: streamMutex, the block-walk
-rewrite and the UnpackableExtensions changes each fix a correctness problem and
-a performance problem simultaneously. Sequence them together.
+  1. P.6  Pre-size collections in UnpackableExtensions. One file, broad effect;
+          only with the validation fix from bugs-datloader.txt Section E.
+  2. P.3  Single-pass directory build, pre-sized AllFiles, nodes read through
+          the handle. Cuts startup time only.
+  3. P.1  Only if DDD patching is enabled on your shard - then it is item 1.
+  4. P.8, P.10 as cleanup.
 
 ================================================================================
 END OF REPORT

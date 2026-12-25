@@ -110,7 +110,7 @@ namespace NetE2E
                         net.EnqueueSend(sc.Msgs);
                         Acc.NextSend(net) = default;
                         net.Update();
-                        if ((i & 31) == 0) { uint cur = c.CurSeq; while (trimLo + 8 < cur) c.Cache.TryRemove(trimLo++, out _); }
+                        if ((i & 31) == 0) { uint cur = c.CurSeq; while (trimLo + 8 < cur) c.Cache.TryRemove(trimLo++); }
                     }
                 };
                 U.Warm(() => body(20000));

@@ -34,7 +34,6 @@ namespace NetE2E
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "nextAck")] public static extern ref DateTime NextAck(NetworkSession s);
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "nextResync")] public static extern ref DateTime NextResync(NetworkSession s);
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "lastCachedPacketPruneTime")] public static extern ref DateTime LastPrune(NetworkSession s);
-        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "cachedPackets")] public static extern ref ConcurrentDictionary<uint, ServerPacket> Cached(NetworkSession s);
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "lastReceivedPacketSequence")] public static extern ref uint LastRecvSeq(NetworkSession s);
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "lastReceivedFragmentSequence")] public static extern ref uint LastRecvFragSeq(NetworkSession s);
         [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "AcknowledgeSequence")] public static extern void Ack(NetworkSession s, uint sequence);
@@ -56,7 +55,7 @@ namespace NetE2E
         public byte[] ClientSeed, ServerSeed;
         public ISAAC C2SIsaac;
         public uint NextSeq = 2, NextFragSeq = 1;
-        public ConcurrentDictionary<uint, ServerPacket> Cache;
+        public PacketCache Cache;
         private readonly byte[] rx = new byte[2048];
         private readonly byte[] tmp = new byte[1024];
 
@@ -154,7 +153,7 @@ namespace NetE2E
         }
 
         public uint CurSeq => Net.ConnectionData.PacketSequence.CurrentValue;
-        public string Keys() { var k = Cache.Keys.OrderBy(x => x).ToArray(); return "{" + string.Join(",", k.Select(x => x + ":" + ShortFlags(Cache[x].Header.Flags))) + "}"; }
+        public string Keys() { var k = Cache.Keys.OrderBy(x => x).ToArray(); return "{" + string.Join(",", k.Select(x => x + ":" + ShortFlags(Cache.Flags(x)))) + "}"; }
         public static string ShortFlags(PacketHeaderFlags f)
         {
             var sb = new StringBuilder();
@@ -205,7 +204,7 @@ namespace NetE2E
             cfg.Server.Threading.NetworkManagerParallelOptions.MaxDegreeOfParallelism = 1;
             ConfigManager.Initialize(cfg);
 
-            SocketManager.Initialize();   // REAL: creates two ConnectionListeners, binds them and starts BeginReceiveFrom on both
+            SocketManager.Initialize();   // REAL: creates two ConnectionListeners, binds them and starts receiving on both
             var listeners = (ConnectionListener[])typeof(SocketManager).GetField("listeners", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
             L0 = listeners[0]; L1 = listeners[1];
             if (L0.Socket == null || L1.Socket == null || !L0.Socket.IsBound || !L1.Socket.IsBound) throw new Exception("listeners not bound");
@@ -275,7 +274,7 @@ namespace NetE2E
             s.State = SessionState.WorldConnected;
             s.Network.TimeoutTick = DateTime.UtcNow.AddHours(6).Ticks; // public setter; real sessions get this refreshed by every inbound packet
 
-            c.Cache = Acc.Cached(s.Network);
+            c.Cache = PacketCache.Of(s.Network);
             return c;
         }
 

@@ -1,11 +1,11 @@
 ================================================================================
 ACE.Server/Physics - BUG REPORT (consolidated)
 ================================================================================
-Scope   : Source/ACE.Server/Physics  (164 files, 27,821 lines)
+Scope   : Source/ACE.Server/Physics  (164 files, 27,920 lines)
           Movement integration, collision detection and resolution, BSP tree
           traversal, cell/landblock geometry, transitions, shadow/cell
           bookkeeping.
-Date    : 2026-07-25
+Date    : 2026-07-25; every finding and line number checked 2026-12-24
 Companion document: perf-physics.txt (performance analysis, both passes)
 
 SOURCE OF THIS DOCUMENT
@@ -31,24 +31,36 @@ SOURCE OF THIS DOCUMENT
   Seven findings turned out to be the client's own behaviour and moved to
   Section D. Section F has the lesson.
 
-VERIFICATION (2026-12-12, master fc77a7caf; line numbers are that master's)
-  LINES MOVED on 13 December (#4599, #4601). PhysicsObj.cs: +15 after line
-      56, +43 after 94, +44 after 3255. Sphere.cs: -3 after 380.
-      Trajectory.cs: +4 after 324, +5 after 429. Managers/TargetManager.cs:
-      -6 after 67. Grep for the code.
-  RUN ON MASTER'S RELEASE BUILD:
-      G.20  the real method, from a test program (on the test VM:
-            /home/user/ace-lt/handoff/high-bugs-2026-12-12/Program.cs)
-      M.1, G.9, G.13   the real methods, called from a test program
-      Q.3   the real WorldObject.IsDirectVisible, in the harness's world
+  A FIFTH PASS (2026-12-24) checked every finding and line number again on
+  master 6c95d9667, compared the findings the fourth had only read with the
+  client, and looked for each of them in the new library.
+
+THERE ARE TWO COPIES OF THIS CODE
+  Source/ACE.Physics (#4607) is the physics rewritten as a library. In master
+  ACE.Server does not use it yet. Branch server-migration (not merged) moves
+  the server onto it and deletes ACE.Server/Physics, and with it any fix made
+  only there. So each finding ends with "IN ACE.PHYSICS": whether the library
+  has the same defect, by reading its code (paths under
+  Source/ACE.Physics/Common).
+
+VERIFICATION (line numbers are those of master 6c95d9667, 2026-12-24)
+  RUN ON A RELEASE BUILD OF THE SERVER (all but G.20 again on 2026-12-24,
+  with the same figures):
+      M.1, G.9, G.13   the real methods (docs/benchmarks/physics-e2e,
+            `checks`)
+      Q.3   the real WorldObject.IsDirectVisible (physics-e2e, `los`)
+      Q.1   the real BBox (docs/benchmarks/physics-geom, `box`)
+      G.20  the real method, 2026-12-12, from a test program (on the test
+            VM: /home/user/ace-lt/handoff/high-bugs-2026-12-12/Program.cs)
   COMPARED WITH THE CLIENT (acclient-AI-RE, 2013-09 11.4186: decompiled
-  source, not checked against the binary):
-      the client differs, so a porting slip:
-            M.1, M.2, M.3, G.5, G.9, G.11, G.12, G.16, G.17, Q.1, Q.2, Q.3
+  source, not checked against the binary; paths under PORTAL/):
+      the client differs, so a porting slip: every open finding but those
+            named below
       the client does the same, so not a porting bug (Section D):
-            D.7-D.13 (were M.4, M.5, M.6, G.8, G.10, G.15, G.18), and the
-            caller in G.13
-  BY READING ONLY: everything else. Spot-check before fixing.
+            D.7-D.14, and the caller in G.13
+      nothing to compare with: G.20 (the client has no such solver)
+      not compared: G.19 and the Command/ block
+  BY READING ONLY: everything not listed as run. Spot-check before fixing.
 
 WHY THIS CODE IS UNUSUAL
   This is a hand-port of the original Asheron's Call client's C++ physics
@@ -60,7 +72,7 @@ WHY THIS CODE IS UNUSUAL
   manipulates the now-meaningless count. Expect more of this class in the
   areas not yet audited.
   THE REVERSE ALSO HAPPENS: code that looks wrong can be the client's own
-  (Section D, D.7-D.13). Compare with the client before calling anything
+  (Section D, D.7-D.14). Compare with the client before calling anything
   here a bug.
 ================================================================================
 
@@ -74,8 +86,14 @@ No finding of passes 1 and 2 that is still open is rated high.
 SECTION B - MEDIUM SEVERITY
 ================================================================================
 
+None open.
+
+
+SECTION C - LOW SEVERITY
+================================================================================
+
 M.1  SetCollisionNormal / SetSlidingNormal normalise a discarded copy
-     Collision/CollisionInfo.cs:50-64   [RUN on master; the client differs]
+     Collision/CollisionInfo.cs:50-64   [RUN; the client differs]
 
          public void SetCollisionNormal(Vector3 normal)
          {
@@ -88,39 +106,52 @@ M.1  SetCollisionNormal / SetSlidingNormal normalise a discarded copy
      Vector3 is a struct passed by value, so `ref normal` refers to the LOCAL
      PARAMETER COPY. The field was already assigned the un-normalised value on
      the line above. The normalisation result is computed and thrown away; only
-     its boolean "too small" return is used. The stored normal is never unit
-     length. The original acclient normalises in place.
+     its boolean "too small" return is used. The stored normal keeps the
+     length it was given. The client normalises the stored field in both
+     methods (cphysics/CTransition.c:218-253).
 
-     SetSlidingNormal is worse: it stores new Vector3(normal.X, normal.Y, 0)
-     and then normalises the untouched 3D copy, so the stored sliding normal is
-     the XY projection of the input - length sqrt(x^2+y^2), well below 1 for
-     any sloped contact.
+     SetSlidingNormal stores new Vector3(normal.X, normal.Y, 0) and then
+     normalises the untouched 3D copy, so the stored sliding normal is the XY
+     projection of the input - length sqrt(x^2+y^2), below 1 for any normal
+     that is not level.
 
-     FAILURE: Transition.AdjustOffset (Transition.cs:39-51) computes
-     `offset -= SlidingNormal * Dot(offset, SlidingNormal)`, scaling the
-     correction by |n|^2. For a steep-slope normal such as (0.1, 0, 0.995), the
-     XY projection is (0.1, 0, 0), so the slide restriction removes only ~1% of
-     the blocked component - movement is allowed to push into the surface.
-
-     RUN on master's build, 2026-12-12 (the real methods):
+     RUN (the real methods):
          SetSlidingNormal((0.1, 0, 0.995))   stores (0.1, 0, 0), length 0.1
          SetCollisionNormal((0, 3, 4))       stores (0, 3, 4), length 5
-     THE CLIENT normalises the stored field in both (cphysics/
-     CTransition.c:218-253).
 
-     FIX: normalise the field itself, as Transition.InitSlidingNormal
-     (Transition.cs:641-648) already does correctly.
+     REACH (by reading): small.
+       - SetCollisionNormal: every caller passes a unit vector. No effect.
+       - SetSlidingNormal: one caller, ValidateTransition (Transition.cs:1156).
+         The length matters only in AdjustOffset without a contact plane
+         (Transition.cs:48-54), that is in the air: `offset -= SlidingNormal *
+         slidingAngle` scales the correction by |n|^2, so the rest of that
+         transition may still push into a surface that leans. With a contact
+         plane the slide direction is normalised (:57-64). The next
+         transition starts from a normalised one (InitSlidingNormal,
+         :641-648).
 
-M.2  Projectile precision clipping is dead code   [the client differs]
+     FIX: normalise the field itself, after setting Z to 0, as
+     InitSlidingNormal does.
+     IN ACE.PHYSICS: the same (Collision/CollisionInfo.cs:43-62).
+
+M.2  The PerfectClip branch of the BSP tree and the spheres is not the
+     client's   [the client differs]
      BSP/BSPTree.cs:43-85, with Sphere.cs:232-249
+
+     REACH: none. Both parts run only for a mover with
+     ObjectInfoState.PerfectClip (BSPTree.cs:110, Sphere.cs:185), and
+     nothing in ACE.Server sets that flag. The client sets it for its camera
+     only (smartbox/SmartBox.c:2090). An earlier text here said that fast
+     projectiles detonate short of their target because of this: retracted,
+     a projectile is not PerfectClip.
 
      adjust_to_plane always returns false. Against the client
      (BSPTREE::adjust_to_plane, cgeometry/CBSPTree.c:273-380) it differs in
      four places:
-       - FIRST LOOP. The client leaves the loop on a test of the touch time
-         (the decompiler lost the comparison), and otherwise moves checkPos
-         to the touch point and tests it there. The port has no such exit
-         and runs that body only `if (touchTime == 1.0f)`. For any other
+       - FIRST LOOP. The client leaves the loop when the touch time is 1 (the
+         decompiler lost the comparison; read in the binary for #4607), and
+         otherwise moves checkPos to the touch point and tests it there. The
+         port runs that body only `if (touchTime == 1.0f)`. For any other
          value it recomputes the same touchTime 15 times and returns false.
          adjust_sphere_to_poly returns exactly 1.0f only as a literal
          (Polygon.cs:103), and then `curPos + movement * 1.0` is the
@@ -142,19 +173,15 @@ M.2  Projectile precision clipping is dead code   [the client differs]
      cgeometry/CSphere.c:25-50). The porter left a remark at line 231
      flagging exactly this.
 
-     FAILURE: fast projectiles resolve impacts at the coarse pre-collision
-     position rather than the refined contact point, so they visibly detonate
-     short of their true contact. [By reading; what a client shows was not
-     traced.]
-
-     FIX: port the client's two loops as they are, and return the un-negated
-     root. NOTE: this is the riskiest fix in this document - it
-     re-enables a code path that has effectively never executed, so behaviour
-     will change in ways the current tests almost certainly do not cover.
+     FIX: none needed while nothing sets the flag. If something is to, port
+     the client's two loops as they are and return the un-negated root.
+     IN ACE.PHYSICS: gone, but for contactPoint (Geometry/BspTree.cs:31-81,
+     Geometry/Sphere.cs:115-132).
 
 M.3  Copy-paste slips in the CylSphere end-cap branch
      CylSphere.cs:120, 125 (vs 164, 166); :151 (vs 173, 195)
      [the client differs]
+     REACH: none, as M.2: the code is behind the PerfectClip test at :94-98.
 
      In CollideWithPoint, the `!definate` branch computes cap-hit times using
      movement.Z in the numerator - `(movement.Z + checkPos.Radius) / movement.Z`
@@ -174,56 +201,62 @@ M.3  Copy-paste slips in the CylSphere end-cap branch
      (:454-456).
 
      FIX: use old_disp.Z and + scaledMovement to match the sibling branch.
-
-
-SECTION C - LOW SEVERITY
-================================================================================
+     IN ACE.PHYSICS: gone (Geometry/CylSphere.cs:198-245).
 
 L.1  C-array index used as a dictionary key (latent crash)
-     PhysicsObj.cs:1008, and 200-217
+     PhysicsObj.cs:1042-1056 (read at :1051), and 243-260
 
      RemoveObjectFromSingleCell reads ShadowObjects[0], but ShadowObjects is a
      Dictionary<uint, ShadowObj> keyed by CELL ID - key 0 never exists, so this
      throws KeyNotFoundException. Its counterpart AddObjectToSingleCell never
-     registers its ShadowObj in ShadowObjects at all (the original stored it at
-     shadow_object_list[0]). Currently dormant - no external callers - but a
-     latent crash if ever wired up. The same porting artifact as Section
-     H's: a C array and its count.
+     registers its ShadowObj in ShadowObjects at all (the client keeps it at
+     index 0, cphysobj/CPhysicsObj.c:4892-4919 and 6345-6374). Currently
+     dormant - no callers but each other - but a latent crash if ever wired
+     up. The same porting artifact as Section H's: a C array and its count.
+     IN ACE.PHYSICS: the two methods are not there.
 
 L.2  build_visible_cells dedupe checks the wrong key
-     Common/EnvCell.cs:120-125
+     Common/EnvCell.cs:116-127
      Checks ContainsKey(blockCellID) (full 32-bit) but adds with visibleCellID
      (16-bit), so the dedupe is dead and a duplicated stab in DAT data would
-     throw ArgumentException on Add (VisibleCellMap.cs:38-41). Fix: check
-     visibleCellID.
+     throw ArgumentException on Add (VisibleCellMap.cs:38-41). The client
+     looks for the id that it adds (CEnvCell::add_visible_cell,
+     ccell/CEnvCell.c:1991-2042). Fix: check visibleCellID.
+     IN ACE.PHYSICS: gone (Landscape/EnvCell.cs:128-145).
 
-L.3  Dead recursive branch in remove_shadows_from_cells
-     PhysicsObj.cs:3256-3265   [pass 1]
-     The loop computes totalChilds = Children == null ? 0 : Children.NumObjects
-     then breaks on i >= totalChilds, and only afterwards branches on
-     Children != null versus an `else remove_shadows_from_cells()` self-call.
-     Since Children == null forces totalChilds = 0, the break always fires
-     first and the self-recursive call is permanently unreachable. Harmless.
-     The client's decompiled source has the same branch (cphysobj/
-     CPhysicsObj.c:2897-2912), so it is a copy of the decompiler's output
-     and not a mistranslation.
+L.4  Sphere.Attack differs from the client in three small ways, and has no
+     caller   [the client differs]
+     Sphere.cs:66-135
+     Against CSphere::attack (cgeometry/CSphere.c):
+       - the client also returns nothing when |center.z| is more than the sum
+         of the radii;
+       - the client counts x == 0 as right and y == 0 as front, the port as
+         left and back (:81-83);
+       - the client's height limits are 0.333333 and 0.666667 of the height,
+         the port's 1/3 and 2/3.
+     The second `if (attack_ht < 0.0f)` block (:123-129) can never run after
+     the one at :107-113. The client's decompiled source has it too, so it is
+     no sign of a garbled port.
+     REACH: none. PhysicsObj.attack (PhysicsObj.cs:2099) has no caller.
+     IN ACE.PHYSICS: the client's rules (Geometry/Sphere.cs:39-102).
 
-L.4  Duplicated unreachable branch in Sphere.Attack
-     Sphere.cs:107-113 / 123-129
-     The second `if (attack_ht < 0.0f)` block can never execute - that case
-     already returned at 107-113. Evidence of a garbled port of the
-     attack-quadrant cone logic; the whole function is worth re-verifying
-     against the original.
-
-
-L.6  Type-widening makes bounds checks dead code
-     Common/LandDefs.cs:169-198 (blockid_to_lcoord / gid_to_lcoord)
-     x and y are inferred as uint from the bit-shift expressions, so the
-     `x < 0 || y < 0` checks are always false. The code survives only because a
-     wraparound also trips the `x >= LandLength` upper bound.
-     DOWNGRADED BY PASS 2: pass 1 raised this as a finding; pass 2 read the
-     equivalent site (LandCell.add_outside_cell:213) and concluded the upper
-     bound genuinely catches it. Treat as dead/misleading code, not a defect.
+L.6  Bounds checks on unsigned values: at the map's west and south edge one
+     lets a wrong cell in   [by reading; the client differs]
+     Common/LandCell.cs:210-222 (add_outside_cell); Common/LandDefs.cs:
+     169-198 (blockid_to_lcoord, gid_to_lcoord)
+     In LandDefs x and y are uint, so `x < 0 || y < 0` is always false, and a
+     wraparound trips the `x >= LandLength` upper bound: harmless.
+     add_outside_cell is not. It casts a FLOAT to uint, and since .NET 9 that
+     conversion saturates: (uint)(-1f) is 0, not a large number. So for an
+     object on the west or south edge of the map (column or row 0),
+     check_add_cell_boundary (:233-258) asks for column or row -1 and gets
+     the cell in column or row 0: one cell too many, or one it already has.
+     The client uses signed integers and drops it
+     (CLandCell::add_outside_cell, ccell/CLandCell.c:176-190).
+     REACH: the map's edge only. The cast was run (.NET 10, 2026-12-24:
+     (uint)(-1f) and (uint)(-1.5f) are 0), the method was not.
+     FIX: compare before the cast.
+     IN ACE.PHYSICS: the same (Landscape/LandCell.cs:233-247).
 
 
 SECTION D - INVESTIGATED, NOT A BUG
@@ -231,7 +264,7 @@ SECTION D - INVESTIGATED, NOT A BUG
 Recorded so a later pass does not re-burn effort on these.
 
 D.1  CellArray.GetCellAt(i) inside loops that APPEND to the same collection
-     (PhysicsObj.cs:2506, ObjCell.cs:357, Transition.cs:163) is INTENTIONAL
+     (PhysicsObj.cs:2549, ObjCell.cs:356, Transition.cs:163) is INTENTIONAL
      grow-during-iteration. Commented-out snapshot code nearby shows a previous
      author tried .ToList() and reverted it - a snapshot silently drops transit
      cells discovered mid-loop. BOTH passes independently found this same
@@ -247,7 +280,7 @@ D.4  CylSphere.CollideWithPoint:109 - sqrt of a possibly-negative diffSq would
 D.5  SpherePath.InitSphere appends to LocalSphere without clearing - safe.
      Transitions are pooled since #4561, and the reset empties the sphere
      lists before InitSphere runs (Transition.cs:769 ->
-     SpherePath.ReleaseSpheres, SpherePath.cs:167-181).
+     SpherePath.ReleaseSpheres, SpherePath.cs:167-182).
 D.6  Polygon.point_in_poly2D iterates vertices in reverse (edges negated
      relative to forward traversal) - self-consistent with the Sidedness
      conventions of its terrain callers.
@@ -260,10 +293,15 @@ changing one makes the server disagree with the client.
 D.7  (was M.4) Position.CylinderDistance takes the 3D length of the offset
      less the radii, then combines it with the vertical gap
      (Common/Position.cs:106-120; caller get_distance_to_object,
-     PhysicsObj.cs:2521-2533). Pass 2 called that a double count of Z. The
+     PhysicsObj.cs:2564-2576). Pass 2 called that a double count of Z. The
      client's Position::cylinder_distance (geometry/Position.c:303-349) does
      the same: sqrt(x*x + y*y + z*z) - (r1 + r2). So does
      cylinder_distance_no_z (:351-358).
+     One case does differ: one cylinder above the other with their sides
+     overlapping. The client returns the gap in height, the port the
+     (negative) sideways reach (Position.cs:118-119). The direction is read
+     from a comparison the decompiler lost, and what it changes in game was
+     not traced. ACE.Physics has it too (ACE.Entity/WorldPosition.cs:166-180).
 D.8  (was M.5) Polygon.make_plane (Polygon.cs:210-232) normalises the summed
      cross products with no guard, so a degenerate polygon gets a NaN plane
      and stops colliding. The client divides by the length with no guard
@@ -278,7 +316,7 @@ D.10 (was G.8) MotionTable.StopObjectCompletely (Animation/MotionTable.cs:
      293-313) re-reads Modifiers.First and ends only when StopSequenceMotion
      removes the head, which it does not when the lookup fails (:342-346).
      Pass 3 called it a possible endless loop on the world thread, reached
-     through add_modifier_no_check (:170-175). The client has the same loop
+     through add_modifier_no_check (:170-176). The client has the same loop
      (CMotionTable::StopObjectCompletely, canim/CMTable.c:1854-1860), the
      same StopSequenceMotion (:729-784) and the same unchecked push
      (:628-638). A retail client would have hung on the same motion table,
@@ -298,38 +336,53 @@ D.12 (was G.15) StickyManager sets StickyTimeoutTime once, to now + 1 s
      its only other use is the test at :130).
 D.13 (was G.18) MotionTable.re_modify copies the state and then reads
      pstate.Modifiers.First inside a loop over the copy (Animation/
-     MotionTable.cs:445-453). The client does the same (CMotionTable::
+     MotionTable.cs:440-458). The client does the same (CMotionTable::
      re_modify, canim/CMTable.c:114-130).
+     Neither has a limit on re_modify -> GetObjectSequence -> re_modify. The
+     readme of ACE.Physics names four motion tables of the dat on which that
+     never ends for a turn with a sidestep, or for two turns. The library
+     gives up past 32 levels (Animation/MotionTable.cs:546-570). No way for
+     the server to give a creature such a pair was found, by reading. A limit
+     is hardening, not a porting fix.
+D.14 (was L.3) PhysicsObj.remove_shadows_from_cells has a branch that can never
+     run (PhysicsObj.cs:3300-3309): it breaks on i >= totalChilds, which is 0
+     when Children is null, before it tests Children != null. The client's
+     decompiled source has the same branch (cphysobj/CPhysicsObj.c:
+     2897-2912). Harmless.
 
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. M.1  CollisionInfo - a two-line fix affecting all slope and slide
-          handling. The client normalises the field.
-  2. Q.3  Line of sight through ID-0 objects: compare references, as the
-          client does.
-  3. M.3  CylSphere end-cap branch - mechanical, verifiable against the
-          adjacent correct branch and the client.
-  4. Q.1  BBox.LocalToGlobal: seed Max from the min corner, as the client
+  1. Q.1  BBox.LocalToGlobal: seed Max from the min corner, as the client
           does. Boxes grow, so objects register in more cells.
-  5. G.20 the moving-target solver's two signs, and G.11 (Section G): small
+  2. G.20 the moving-target solver's two signs, and G.11 (Section G): small
           and live.
-  6. L.1-L.4 and the cell arrays (Section H) as cleanup.
-  7. M.2  BSPTree / FindTimeOfCollision LAST, despite its severity - see the
-          risk note under M.2.
+  3. The cell arrays (Section H): the list with the resets left as they are.
+  4. Q.5  The corpses that fall for minutes: follow the client, once what
+          depends on Active is checked.
+  5. M.1, G.9, G.12, G.13, G.17, L.6, Q.6 and Q.7: small reach, by what is
+          known. L.1, L.2, L.4 and Q.4 as cleanup.
+  Q.3 is a choice about the game and not a fix towards the client: see there.
+  M.2 and M.3 have no reach.
 
-  None of 1-4 was built and run against master. They change what collides
-  with what. Each needs a run before it is called safe
+  Do it in Source/ACE.Physics (or on branch server-migration): a fix made in
+  ACE.Server/Physics is lost when that branch is merged. Its readme lists
+  what it still has in common with this code.
+
+  None of these was built and run against master. Q.1, Q.5, M.1 and Section H
+  change what collides with what. Each needs a run before it is called safe
   (docs/benchmarks/physics-e2e, `walk` with --dump and --compare, shows
   what changes) and a test in game.
 
 All of this is core physics. Work on a branch and run
-Source/ACE.Server.Tests/Physics after each change.
+Source/ACE.Server.Tests/Physics after each change. Its folder Library
+compares the two copies of the physics, so a fix in one of them alone can
+make those tests fail.
 
 
-SECTION F - COVERAGE NOTE (UPDATED AFTER PASS 4)
+SECTION F - COVERAGE NOTE (UPDATED AFTER PASS 5)
 ================================================================================
-THREE passes have now run, and each found MORE than the last:
+Passes 1 to 3 looked for bugs, and each found MORE than the last:
 
     Pass 1  broad sweep                    5 findings
     Pass 2  dedicated, collision core     10 findings, incl. a new HIGH
@@ -343,41 +396,52 @@ decompiled client. Of the findings then open:
      3 of pass 3's highs have no caller on the server       -> G DORMANT
      the unbounded cell array was a different defect        -> Section H
      Q.2 is never reached, and part of G.9 was wrong
-NOT COMPARED WITH THE CLIENT: G.4, G.6, G.14, G.20, L.1, L.2, L.4, L.6, Q.4,
-Q.5 and the Command/ block.
 WRITING FIXES (12 December) corrected three findings that every pass had
 carried: two "projectile leaks" that Creature.LaunchProjectile's validity
 test prevents, and a "test for this path" that never reached the path. A
 failure a pass describes but did not trace to its end is not yet a finding.
+
+A FIFTH PASS (2026-12-24) did the same for what was left. It found that
+M.2 and M.3 sit behind a flag nothing sets, that L.3 is the client's own
+(D.14), that L.6 has one place where it matters, and part of G.11 wrong.
 
 PASS 3 IS IN SECTION G BELOW. It is kept in its own section rather than
 interleaved, because it covers a disjoint region - Animation/, Managers/,
 Command/, Trajectory.cs and PartArray.cs, roughly 7,900 lines that neither
 earlier pass had read. Sections A-D and Section G do not overlap.
 
-AREAS NO PASS HAS EXHAUSTED, recommended for the next pass, in order:
-    1. Common/           57 files, 7,677 lines - pass 3 did not touch it at
-                         all; passes 1-2 only sampled it
-    2. MotionTable.cs    615 lines - pass 3 read it once and got three
-                         findings; worth a dedicated pass against the original
-                         client's CMotionTable semantics
-    3. MotionState / RawMotionState / InterpretedMotionState action-list
-       management - only sampled
+COMPARED FUNCTION BY FUNCTION WITH THE CLIENT, for ACE.Physics, which gives
+this code's results wherever its tests reach: collision and geometry, cells,
+animation and motions, moves (2026-12-16); the transition, the physics object,
+parts, frames and scenery (2026-12-17). Many more differences came out of it
+than are filed here:
+  - Those that both copies still have are in Source/ACE.Physics/README.md
+    ("Not fixed yet: mistakes of the port", and "Kept from today's
+    ACE.Server" under For Servers).
+  - Those that only ACE.Server/Physics still has are in the commit message
+    of #4607 (31c839202). Q.6 and Q.7 are two of them, L.2, L.4 and the
+    PerfectClip branch others. The rest were not checked one by one for this
+    report.
+
+NOT COMPARED BY ANYONE: MoveOrTeleport, AcceptMovement and
+unpack_movement, some branches of on_road, detection, particles, the lost
+cell, the packing of motion states, the Command/ block, and the last client
+(11.6096) beyond its jump rules.
 
 THE LESSON: breadth-first sampling of a 27,000-line hand-ported subsystem does
 not converge quickly. "We audited it" must not be read as "it is clean".
 
 THE SECOND LESSON (pass 4): in a port, "this looks wrong" is not a finding
-until the original has been read. Seven of the findings of passes 1-3 were
+until the original has been read. Eight of the findings of passes 1-3 were
 the client's own code: one rated high (now D.10) and four medium.
 The decompiled client is at acclient-AI-RE; a finding here should name the
 client function it was compared with.
 
 THE MOST PRODUCTIVE LENS is the PORTING ARTIFACT - a C idiom mechanically
 translated to C# where the semantics silently changed. Every high-severity
-finding in pass 3 is one, and so are the two headline findings from passes 1-2
-(the shadow list, M.1 CollisionInfo). The next pass should lead with that
-lens rather than with generic bug patterns:
+finding in pass 3 is one, and so are M.1 (CollisionInfo) and Section H's cell
+arrays. The next pass should lead with that lens rather than with generic bug
+patterns:
 
     C value semantics    -> C# reference semantics   (G.14, G.6a)
     C array + count      -> .NET collection          (G.4, L.1, Section H)
@@ -398,12 +462,12 @@ SECTION G - PASS 3 FINDINGS (Animation/, Managers/, Command/, Trajectory,
 
 None open.
 
---- G DORMANT: NO CALLER ON THE SERVER (pass 3 rated these HIGH) ---
-Each would fail at once if it were called, and none is. A Harmony mod could
-call any of them, so they stay listed.
+--- G DORMANT: NO CALLER ON THE SERVER (pass 3 rated G.4-G.6 HIGH) ---
+G.4, G.5 and G.6 would fail at once if they were called, and none is. A
+Harmony mod could call any of these, so they stay listed.
 
 G.4  [VERIFIED DIRECTLY] List capacity mistaken for count, then indexed
-     PartArray.cs:365-376
+     PartArray.cs:365-382
 
          Parts = new List<PhysicsPart>((int)obj.NumParts);  // Count == 0
          ...
@@ -414,10 +478,11 @@ G.4  [VERIFIED DIRECTLY] List capacity mistaken for count, then indexed
      this throws ArgumentOutOfRangeException on the FIRST iteration whenever
      NumParts > 0.
      NO CALLER: the only route is PhysicsObj.MorphToExistingObject
-     (PhysicsObj.cs:886-889), called only from the template overload
-     makeObject(PhysicsObj template) (:2946-2957), which nothing calls. The
-     six call sites outside it pass a data ID to the uint overload (:2967).
+     (PhysicsObj.cs:929-941), called only from the template overload
+     makeObject(PhysicsObj template) (:2989-3006), which nothing calls. The
+     six call sites outside it pass a data ID to the uint overload (:3010).
      Fix it (one line) or leave it.
+     IN ACE.PHYSICS: no morphing.
 
 G.5  Mismatched action-stamp masks   [the client differs]
      Animation/MotionInterp.cs:805-806
@@ -427,10 +492,11 @@ G.5  Mismatched action-stamp masks   [the client differs]
      (canim/CMotionInterp.c:1122-1123).
      NO CALLER: move_to_interpreted_state (MotionInterp.cs:789) is called
      only by MovementManager.move_to_interpreted_state (Managers/
-     MovementManager.cs:202-210), which nothing calls, and ServerActionStamp
+     MovementManager.cs:202-211), which nothing calls, and ServerActionStamp
      is written nowhere else. Pass 3's failure ("after 32,000 actions every
      attack or cast is replayed or dropped until a relog") cannot happen.
      FIX: mask both with 0x7FFF.
+     IN ACE.PHYSICS: gone (Movement/MotionInterp.cs:874-875).
 
 G.6  Four defects in InterpolationManager
      Managers/InterpolationManager.cs:253, 9/41, 163, 240
@@ -448,18 +514,42 @@ G.6  Four defects in InterpolationManager
            target.
          - It is also the alias that turns (a) live if the parameter ever
            becomes `ref` (AFrame is a struct since #4561).
+         - It is the wrong subtraction as well: the client uses subtract2
+           there (cpmanager/CInterpolationManager.c:513), and the port's gives
+           the same only for an object that is not turned.
      NO CALLER: an InterpolationManager is created only by
-     PositionManager.InterpolateTo (Managers/PositionManager.cs:55-60),
-     reached only from PhysicsObj.InterpolateTo (PhysicsObj.cs:823). Its one
-     caller is MoveOrTeleport (:906, call at :927), which nothing calls.
+     PositionManager.InterpolateTo (Managers/PositionManager.cs:55-61),
+     reached only from PhysicsObj.InterpolateTo (PhysicsObj.cs:866). Its one
+     caller is MoveOrTeleport (:949, call at :970), which nothing calls.
      Wiring it up would fail immediately in four different ways.
+     IN ACE.PHYSICS: gone (Movement/InterpolationManager.cs, written again
+     from the client).
+
+G.14 Position aliased rather than copied in part morphing
+     PhysicsPart.cs:115-125 and PartArray.cs:605
+     Position is a CLASS in C#; the client's member is a value, and its
+     CPhysicsPart::MorphToExistingObject copies it (cphysobj/CPhysicsPart.c:
+     546-568). MorphToExistingObject does `Pos = template.Pos`, and
+     UpdateParts does `Parts[0].Pos = Owner.Position`.
+     FAILURE: every morphed part would share Position instances with its
+     template, so UpdateParts' `Parts[i].Pos.Frame.Combine(...)` would change
+     the SOURCE OBJECT's per-part frames.
+     UNREACHABLE: the only path between two objects is
+     PartArray.MorphToExistingObject (G.4). The live alias (InitParts ->
+     PhysicsPart.MorphToExistingObject) is left for a simple setup (one mesh)
+     only, whose Setup belongs to one object: invisible. A setup from the dat
+     is shared between objects and has no parts of its own (#4592). After
+     `Parts[0].Pos = Owner.Position` a later UpdateParts Combine would write
+     into Owner.Position.Frame; whether that is reached was not verified.
+     FIX: new Position(...).
+     IN ACE.PHYSICS: no morphing.
 
 --- G MEDIUM SEVERITY ---
 
 G.20 [RUN 2026-12-12 on the solver as #4599 left it] The moving-target
      solver's quartic has two wrong signs: the shot meets the target, at
      another speed than asked
-     Trajectory.cs:423-424, 453   [not fixed]
+     Trajectory.cs:423-424, 453
 
          double L = -.5f * G;
          double c1 = 2 * Q * L;
@@ -492,6 +582,7 @@ G.20 [RUN 2026-12-12 on the solver as #4599 left it] The moving-target
      It changes every arc at a moving target that is higher, lower, or
      moving up or down. NOT COMPARED WITH THE CLIENT: its decompiled
      source has no ballistic or quartic solver by name.
+     IN ACE.PHYSICS: the same (Geometry/Ballistics.cs:99-100, 122).
 
      ALSO SEEN IN Trajectory.cs, by reading, not filed and not run on their
      own:
@@ -501,11 +592,11 @@ G.20 [RUN 2026-12-12 on the solver as #4599 left it] The moving-target
          (SolveQuartic then returns 0). The slots a solver does not fill
          stay NaN; the moving-target solver reads only the filled ones.
        - The stationary solver returns 0 and a zero velocity for a target
-         straight above or below (line 326), and its caller ignores the
-         count (Creature_Missile.cs:342). A player then gets
-         MissileOutOfRange (Player_Missile.cs:218). A monster has no such
-         test (Monster_Missile.cs:100-124) and launches the projectile
-         with no velocity. What that projectile does was not traced.
+         straight above or below (line 326) or out of reach (338-339), and
+         its caller ignores the count (Creature_Missile.cs:342). A player
+         then gets MissileOutOfRange (Player_Missile.cs:218). A monster has
+         no such test (Monster_Missile.cs:100-124) and launches the
+         projectile with no velocity. What it does then was not traced.
        - `numSolutions = lowAng != highAng ? 2 : 1` (line 345) is a float
          equality test that should be an epsilon compare on root.
 
@@ -531,7 +622,7 @@ G.9  set_vector_heading swaps two quaternion components: a pitched heading
          (310, -45)              14.4       0.0
      CALLERS: a spell projectile's launch (WorldObject_Magic.cs:1809; the
      orientation goes into its Location), and UpdateObjectInternal for an
-     object with AlignPath (PhysicsObj.cs:1684) or Sledding (:1687; the
+     object with AlignPath (PhysicsObj.cs:1727) or Sledding (:1730; the
      client calls set_heading there, not set_vector_heading).
      A projectile travels by its velocity, so its path is not affected:
      pass 3's "projectiles fired up or down travel level" was wrong. What a
@@ -544,6 +635,8 @@ G.9  set_vector_heading swaps two quaternion components: a pitched heading
      RUN: over 100,000 random headings this is the client's quaternion and
      points the forward axis at the heading, to 2e-5. Not built into the
      server.
+     IN ACE.PHYSICS: the same for AlignPath (ACE.Entity/WorldFrame.cs:
+     128-143). Sledding is as in the client.
 
 G.11 MoveToPosition tests the stale field instead of its own argument
      Managers/MoveToManager.cs:214   [the client differs]
@@ -556,9 +649,11 @@ G.11 MoveToPosition tests the stale field instead of its own argument
      the PREVIOUS move did not set the flag; conversely a leftover flag adds a
      spurious turn to DesiredHeading (often 0), so the mover spins to face
      north on arrival.
-     ALSO DIFFERENT THERE: the client clears the Sticky flag of the stored
-     parameters (:1157, `bitfield &= 0xFFFFFF7F`). The port has that line
-     commented out (:223-224). Effect not traced.
+     REACH: a monster on its way home (Monster_Navigation.cs:495), a
+     creature's MoveTo (Creature_Navigation.cs:357), a chess piece
+     (GamePiece.cs:172). By reading.
+     IN ACE.PHYSICS: the same in a server's world, the client's in a
+     client's (Movement/MoveToManager.cs:246).
 
 G.12 SetHoldKey has no HoldKey.Run case
      Animation/MotionInterp.cs:274-287
@@ -581,6 +676,8 @@ G.12 SetHoldKey has no HoldKey.Run case
      MotionInterp.cs:547). By reading on 2026-12-08, not tested. With the
      property off, every MoveToState copies the client's key
      (Player_Tick.cs:277).
+     IN ACE.PHYSICS: the same in a server's world, the client's in a
+     client's (Movement/MotionInterp.cs:288-303).
 
 G.13 AFrame.Equals compares a value against itself   [RUN on master]
      Animation/AFrame.cs:146-149
@@ -589,39 +686,27 @@ G.13 AFrame.Equals compares a value against itself   [RUN on master]
      origin-only. RUN on master's build, 2026-12-12: two frames with the
      same origin and orientations 1.5 rad apart are Equal. The client's
      Frame::is_equal compares all four components (MasterProperty.c:
-     1794-1813).
-     CALLERS: PhysicsObj.UpdateObjectInternal (PhysicsObj.cs:1673) and
-     Position.Equals (Common/Position.cs:288; its callers were not traced).
-     AT ITS PHYSICS CALLER THE RESULT IS THE CLIENT'S. The client's
-     UpdateObjectInternal compares only the ORIGINS there (cphysobj/
-     CPhysicsObj.c:7200, Vector3 ==). With the origin unchanged it sets the
-     frame, zeroes the cached velocity and runs no transition. So a creature
-     that only turns skips transition() on the client too. (The client's
-     test is exact; the port's allows EPSILON.)
+     1794-1816).
+     TWO CALLERS:
+     (a) PhysicsObj.UpdateObjectInternal (PhysicsObj.cs:1716). THE RESULT IS
+     THE CLIENT'S there: it compares only the ORIGINS (cphysobj/
+     CPhysicsObj.c:7200, Vector3 ==, with the same tolerance of 0.0002). With
+     the origin unchanged it sets the frame, zeroes the cached velocity and
+     runs no transition. So a creature that only turns skips transition() on
+     the client too.
+     (b) Transition.ValidateTransition (Transition.cs:1119), through
+     Position.Equals (Common/Position.cs:286-289). The client compares the
+     orientations as well there (cphysics/CTransition.c:710-713). REACH: an
+     object in the air that turns while its move is blocked counts as "did
+     not move", and gets a level contact plane after three such updates
+     (:1160-1188). For the client it still moves. By reading.
      *** SEQUENCING: do not fix Equals alone. That would send every turning
      creature through the full transition path, which the client does not
      do, and raise the CPU cost of its updates (perf-physics.txt Section
-     E). Change the caller at :1673 to an origin comparison in the same
-     change. ***
-
-G.14 Position aliased rather than copied in part morphing
-     PhysicsPart.cs:115-121 and PartArray.cs:605
-     Position is a CLASS in C#; the original C++ member was by value.
-     MorphToExistingObject does `Pos = template.Pos`, and UpdateParts does
-     `Parts[0].Pos = Owner.Position`.
-     FAILURE: every morphed part shares Position instances with its template,
-     so UpdateParts' `Parts[i].Pos.Frame.Combine(...)` MUTATES THE SOURCE
-     OBJECT's per-part frames - morphing one object visibly deforms another.
-     FIX: new Position(...).
-     [2026-11-25: the stated failure is UNREACHABLE today. The only
-      cross-object path is PartArray.MorphToExistingObject, which is dead
-      (G.4). The live alias (InitParts -> PhysicsPart.MorphToExistingObject,
-      `Pos = template.Pos`) is left for a simple setup (one mesh) only, whose
-      Setup belongs to one object: invisible. A setup from the dat is shared
-      between objects and has no parts of its own (#4592). After
-      `Parts[0].Pos = Owner.Position` (PartArray.cs:605), a later UpdateParts
-      Combine would write into Owner.Position.Frame; reachability of that not
-      verified.]
+     E). Change the caller at :1716 to an origin comparison in the same
+     change. (b) is then the client's too. ***
+     IN ACE.PHYSICS: the same (Geometry/FrameExtensions.cs:19, used at
+     Objects/PhysicsObj.Update.cs:89 and Collision/Transition.cs:1055).
 
 --- G LOW SEVERITY ---
 
@@ -630,17 +715,22 @@ G.16 Managers/ConstraintManager.cs:34 vs :76 - ConstraintPosOffset is
      per-frame movement delta, so the damping and clamp thresholds and
      IsFullyConstrained() never trigger. The client ADDS the movement to it
      (cpmanager/CConstraintManager.c:130-133). FIX: `+=` at :76.
+     NO CALLER: PhysicsObj.ConstrainTo (PhysicsObj.cs:369) has none, so no
+     ConstraintManager is ever made.
+     IN ACE.PHYSICS: gone (Movement/ConstraintManager.cs:64).
 G.17 Animation/MotionTable.cs:227 -
      `motionData_ == null ? 0 : motionData.Anims.Count`
      tests one object and counts the OTHER, feeding a wrong count to
      Sequence.remove_link_animations. The client adds the third link's own
-     count (canim/CMTable.c:720-724).
+     count (canim/CMTable.c:720-724). 1,318 of the dat's 11,708 such ways
+     differ (readme of ACE.Physics). What a player sees of it was not traced.
+     IN ACE.PHYSICS: the same (Animation/MotionTable.cs:462).
 G.19 [VERIFIED DIRECTLY] Command/CommandInterpreter.cs:269 - the identifier
      `MotionCommand.HoldRun` contains an embedded U+202C POP DIRECTIONAL
      FORMATTING character (hexdump confirms e2 80 ac immediately after
      "HoldRun"). C# treats Cf characters as ignorable so it compiles and
      matches - but it defeats grep and is a Trojan-Source-style hazard. Strip
-     it.
+     it. IN ACE.PHYSICS: gone, see the next block.
 
 --- G: Command/ IS DEAD SCAFFOLDING (reduced severity, but do not revive it) ---
 
@@ -675,7 +765,8 @@ would break immediately if wired up:
 
 RECOMMENDATION: mark Command/ clearly as non-functional - a file-level comment
 and/or [Obsolete] on the public types. Leaving broken scaffolding in-tree
-un-annotated invites someone to wire it up.
+un-annotated invites someone to wire it up. A command interpreter that works
+is in Source/ACE.Physics/Client (its readme, For Clients).
 
   PREFER ANNOTATION OVER DELETION. An earlier version of this said "either
   delete Command/ or mark it non-functional". These are PUBLIC types, and ACE
@@ -693,17 +784,17 @@ normal) operates on a LOCAL, so unlike M.1 the result IS used. PartArray's
 Setup.MakeSimpleSetup / MotionTableManager.Create called through same-named
 fields - legal C# "Color Color" static resolution, not a null deref.
 MovementParameters.Flags - a computed property over the bool fields, so
-MoveToManager:466 and :736 cannot desync. MovementParameters.get_command's
+MoveToManager:464 and :749 cannot desync. MovementParameters.get_command's
 `MoveTowards || !MoveAway` and towards_and_away's epsilon branch - reachable
 and correct. AnimSequenceNode.get_part_frame/get_pos_frame bounds and the
 `HighFrame + 1 - EPSILON` sentinel - safe; the identity AFrame fallback makes
-Sequence.cs:382's inconsistency harmless. MotionInterp.set_hold_run:828 - the
+Sequence.cs:380's inconsistency harmless. MotionInterp.set_hold_run:828 - the
 double-negated predicate is algebraically correct. Sequence.update_internal
 recursion - frameTimeElapsed decreases monotonically, terminates.
 InterpretedMotionState handling only the Right variants - intentional,
 adjust_motion folds Left into Right first. Entity/ caches, Util/AdjustPos (all
 profiles deliberately commented out), AttackManager / DetectionManager (empty
-stubs). Two prior-fix markers noted: MoveToManager.cs:552 and Sequence.cs:316.
+stubs). Two prior-fix markers noted: MoveToManager.cs:565 and Sequence.cs:316.
 
 
 ================================================================================
@@ -726,46 +817,59 @@ THE PORTING ARTIFACT
   nothing: CellArray.Cells is cleared at 1 reset of 5 (parts 1 and 2).
   The counts are dead. CellArray.NumCells is never read. PhysicsObj.
   NumShadowObjects is 0 for every object that is not a particle emitter
-  (only add_particle_shadow_to_cell, PhysicsObj.cs:1967, and the dead
-  AddObjectToSingleCell set it), so is_completely_visible (:2857-2868)
+  (only add_particle_shadow_to_cell, PhysicsObj.cs:2008, and the dead
+  AddObjectToSingleCell set it), so is_completely_visible (:2900-2911)
   always answers false for them.
 
-1. THE OBJECT'S OWN CELL ARRAY (PhysicsObj.CellArray, PhysicsObj.cs:114, :145)
-  Only calc_cross_cells (:2093-2112) and calc_cross_cells_static
-  (:2114-2125) use it. They reset it with SetDynamic / SetStatic
-  (Common/CellArray.cs:18-30) and find_bbox_cell_list (:2495-2510), which
+1. THE OBJECT'S OWN CELL ARRAY (PhysicsObj.CellArray, PhysicsObj.cs:157, :188)
+  Only calc_cross_cells (:2136-2155) and calc_cross_cells_static
+  (:2157-2168) use it. They reset it with SetDynamic / SetStatic
+  (Common/CellArray.cs:18-30) and find_bbox_cell_list (:2538-2554), which
   set NumCells to 0 and leave Cells alone. So for these callers the array
   keeps every cell it has held, and each call registers a shadow in all of
   them.
   WHO CALLS THEM:
-      calc_cross_cells          ForceIntoCell (:541); SetPositionInternal
-                                for an object WITH a physics BSP
-                                (:1261-1264); recalc_cross_cells
-                                (:3200-3212, from :3859, :3893 and
-                                ObjCell.cs:500, the last with no caller)
-      calc_cross_cells_static   EnvCell.cs:380, Landblock.cs:487,
-                                add_obj_to_cell (:1962)
+      calc_cross_cells          ForceIntoCell (:584), for storage and
+                                corpses that are placed (:1336);
+                                SetPositionInternal for an object WITH a
+                                physics BSP (:1304-1308);
+                                recalc_cross_cells (:3243-3255, from
+                                :3909, :3943 and ObjCell.cs:510, the last
+                                with no caller)
+      calc_cross_cells_static   add_obj_to_cell (:2005), once for each
+                                object of the dat. The calls at
+                                EnvCell.cs:380 and Landblock.cs:487 are
+                                never reached (Q.6, Q.2).
   A walking creature or player has no physics BSP. Its SetPositionInternal
-  takes :1267-1270, `remove_shadows_from_cells();
+  takes :1310-1316, `remove_shadows_from_cells();
   add_shadows_to_cell(transition.CellArray);`, and never touches its own
   array. MEASURED: after 256 cells the creature's own
   CellArray.Cells.Count is 0.
-  So this array grows only for a moving object with a physics BSP, and for
-  the other callers above. Which live objects those are, and how far they
-  move, was not traced or measured. By reading.
+  So this array grows only for a moving object with a physics BSP. Which
+  live objects those are, and how far they move, was not traced or measured.
+  By reading.
+  A DAT OBJECT ON A LANDBLOCK'S EDGE keeps the neighbour's cells in this
+  array after the neighbour unloads: since #4618 the unload takes the cells
+  out of the object's ShadowObjects (ObjCell.cs:523-527), not out of this
+  array. A cell holds its landblock, so one dead copy of the neighbour can
+  stay for as long as the object lives. It does not add up: the array is
+  filled once. By reading; not measured.
+  IN ACE.PHYSICS: calc_cross_cells_static starts and ends with an empty
+  array (Objects/PhysicsObj.Cells.cs:173-191), calc_cross_cells does not.
 
 2. THE TRANSITION'S CELL ARRAY
   Cleared when a pooled transition is reset (Transition.cs:761-765, since
   #4561). Within one transition it still accumulates: find_cell_list
-  (Common/ObjCell.cs:336-338, the overload all the others call) sets
+  (Common/ObjCell.cs:335-338, the overload all the others call) sets
   NumCells to 0 and leaves Cells alone, so every step, step-down and retry
   adds to it. SetPositionInternal then registers a shadow in every cell the
   transition touched, where the client registers the last step's cells.
   Bounded by one transition. By reading; its effect was not measured.
+  IN ACE.PHYSICS: the same (Landscape/ObjCell.cs:209-216).
 
 THE INDEX WALK
   Three loops index the dictionary by position while appending to it
-  (PhysicsObj.cs:2503-2506, ObjCell.cs:355-357, Transition.cs:161-163).
+  (PhysicsObj.cs:2546-2549, ObjCell.cs:354-356, Transition.cs:161-163).
   CellArray.GetCellAt (Common/CellArray.cs:41-49, since #4561) walks the
   dictionary's values from the start for each index: O(n^2) in the cells
   of one list. With part 2 bounded and part 1 rare, n is the cells of one
@@ -773,7 +877,7 @@ THE INDEX WALK
   slow down with uptime. perf-physics.txt has the cost.
 
 WHY A SNAPSHOT DOES NOT WORK
-  PhysicsObj.cs:2502 and ObjCell.cs:362-364 contain commented-out attempts:
+  PhysicsObj.cs:2545 and ObjCell.cs:361-363 contain commented-out attempts:
       //var checkCells = cellArray.Cells.Values.ToList();
       //foreach (var cell in checkCells)
   Someone tried snapshotting and reverted it - correctly. find_transit_cells /
@@ -799,7 +903,7 @@ THE REPLACEMENT CLASS (parts 1 and 2 and the index walk; not built)
 
           public int Count => cells.Count;
           public ObjCell this[int index] => cells[index];
-          public IReadOnlyList<ObjCell> Cells => cells;   // for foreach
+          public List<ObjCell> Cells => cells;   // a foreach allocates nothing
 
           public void Clear()
           {
@@ -826,23 +930,27 @@ THE REPLACEMENT CLASS (parts 1 and 2 and the index walk; not built)
       }
 
   CALL-SITE UPDATES:
-    - Replace the two other `NumCells = 0` resets (ObjCell.cs:338,
-      PhysicsObj.cs:2498) with cellArray.Clear(), and drop the NumCells field
+    - Replace the two other `NumCells = 0` resets (ObjCell.cs:337,
+      PhysicsObj.cs:2541) with cellArray.Clear(), and the one in
+      Transition.cs:761-765 with its Cells.Clear(). Drop the NumCells field
       (it is public: a Harmony mod could read it).
     - Replace `cellArray.GetCellAt(i)` with `cellArray[i]` at
-      PhysicsObj.cs:2506, ObjCell.cs:357, Transition.cs:163. This alone
+      PhysicsObj.cs:2549, ObjCell.cs:356, Transition.cs:163. This alone
       removes the O(n^2).
     - `foreach (var cell in cellArray.Cells.Values)` becomes
-      `foreach (var cell in cellArray.Cells)`.
+      `foreach (var cell in cellArray.Cells)` (PhysicsObj.cs:2025, :2113,
+      ObjCell.cs:368, :392).
 
-  NOT VERIFIED. A real reset in find_cell_list and find_bbox_cell_list
-  changes which cells an object registers in: the last step's, as in the
-  client, where today it is every cell the transition touched. Pass 2 wrote
-  "nothing depends on accumulation"; that was by reading the reset sites,
-  and no run backs it. Build it, and compare a walk with master's
-  (physics-e2e `walk --dump` / `--compare` reports updates whose shadow
-  cells differ) before calling it safe. The list alone, with the resets
-  left as they are, removes the index walk and changes nothing else.
+  THE RESETS CHANGE RESULTS. A real reset in find_cell_list and
+  find_bbox_cell_list changes which cells an object registers in: the last
+  step's, as in the client, where today it is every cell the transition
+  touched. Pass 2 wrote "nothing depends on accumulation": wrong. Tried on
+  2026-12-16 in a scratch copy of ACE.Physics (its PR notes, no output
+  kept): objects parted from today's results at the first placement, with
+  one cell where today has two, and an update took the same time. So it is
+  a change towards the client that needs a test in game, not a saving. The
+  list alone, with the resets left as they are, removes the index walk and
+  changes nothing else.
 
 HOW TO VERIFY
   docs/benchmarks/physics-e2e: `walk` compares a build with a recorded
@@ -857,7 +965,7 @@ SECTION Q - FOUND WHILE MEASURING (perf-physics.txt Section Q, 2026-11-25)
 ================================================================================
 
 Q.1  BBox.LocalToGlobal / LocalToLocal return a box that does not contain the
-     transformed box   [VERIFIED on real code; the client differs]
+     transformed box   [RUN on real code; the client differs]
      Collision/BBox.cs:103-127
 
          Min = toPos.LocalToGlobal(fromPos, fromBox.Min);
@@ -892,6 +1000,7 @@ Q.1  BBox.LocalToGlobal / LocalToLocal return a box that does not contain the
      and 40 B.
      CAVEAT: behaviour change. Boxes get larger, so objects register in more
      cells: the cells the client already has them in. Validate.
+     IN ACE.PHYSICS: the same (Geometry/BBox.cs:100-127).
      [The review of 2026-11-25 guessed that this was a direct port and that
      the client computed the same too-small boxes. Checked 2026-12-12: it
      does not.]
@@ -919,10 +1028,11 @@ Q.2  Landblock.adjust_scene_obj_height does nothing, and is never reached
      unchanged for years: retracted.
      FIX: none needed. If the method is ever wired up, assign
      obj.Position.Frame.Origin = new Vector3(objPos.X, objPos.Y, adjZ).
+     IN ACE.PHYSICS: not there.
 
 Q.3  Line-of-sight checks ignore every scenery and static dat object
      [CONFIRMED by a run on master, 2026-12-12; the client differs]
-     ObjCell.cs:173; PhysicsObj.cs:4431-4435; WorldObject.cs:310, :349;
+     ObjCell.cs:172, :274; PhysicsObj.cs:4490-4494; WorldObject.cs:310, :349;
      Landblock.cs:267, :493; EnvCell.cs:389
 
      ObjCell.FindObjCollisions skips
@@ -943,27 +1053,35 @@ Q.3  Line-of-sight checks ignore every scenery and static dat object
 
      REACH (by reading): IsDirectVisible has one game caller, a monster
      choosing a projectile spell (Monster_Combat.cs:180), which rerolls the
-     attack type when the target is not visible. With a tree, a rock or a
+     attack type when the target is not visible (a developer command,
+     DeveloperCommands.cs:1473, is the other caller). With a tree, a rock or a
      static dat object in the way it casts anyway. IsMeleeVisible and
      IsProjectileVisible move the real object, which has an ID, and are not
      affected. Cell walls are not objects and still block.
-     FIX: compare references at ObjCell.cs:173, as the client does. Not
-     written or run. The other callers of PhysicsObj.Equals were not
-     checked.
+     A CHOICE, NOT A PARITY FIX: the sight check is ACE's own, the client has
+     none. Comparing references at ObjCell.cs:172 and :274, as the client does,
+     would make scenery block these spells, and so change how monsters fight.
+     Not written or run. PhysicsObj.Equals has five other users
+     (PhysicsObj.cs:1974, :1986, ChildList.cs:27, PhysicsEngine.cs:123,
+     PhysicsPart.cs:93): leave it alone and change the two tests.
+     IN ACE.PHYSICS: the same (Landscape/ObjCell.cs:119, 167).
 
 Q.4  The line-of-sight object's teardown decrements a cell count it never
      incremented   [VERIFIED by reading]
-     ObjCell.cs:252-258 (RemoveObject: `ObjectList.Remove(obj); NumObjects--;`)
+     ObjCell.cs:251-264 (RemoveObject: `ObjectList.Remove(obj); NumObjects--;`)
      The sight object built by IsDirectVisible is never added to the cell,
      but DestroyObject -> leave_cell -> RemoveObject decrements NumObjects
-     anyway, on every check. Any consumer of NumObjects drifts down over
-     uptime. Its consumers were not audited. The same teardown takes the
-     static ObjectMaint write lock (perf-physics.txt PC.13).
+     anyway, on every check. The client counts down only when it found the
+     object (CObjCell::remove_object, ccell/CObjCell.c:1405-1435).
+     REACH: none in ACE. Nothing reads NumObjects but a commented-out line
+     (:542); a Harmony mod could. The same teardown takes the static
+     ObjectMaint write lock (perf-physics.txt PC.13).
+     IN ACE.PHYSICS: no counter (Landscape/ObjCell.cs:57-68).
 
 Q.5  Some corpses and creatures retry a failing fall every update for
      minutes, and log a warning each time   [OBSERVED under load, cause not
-     traced]
-     PhysicsObj.cs:1695-1712 (UpdateObjectInternal, the CurCell == null branch)
+     traced; the client differs]
+     PhysicsObj.cs:1738-1758 (UpdateObjectInternal, the CurCell == null branch)
      When transition() returns a path with no CurCell, the update logs
      "avoided CurCell=null", resets the origin and zeroes CachedVelocity. The
      object is not stopped or made to rest, so the next update tries the same
@@ -982,8 +1100,48 @@ Q.5  Some corpses and creatures retry a failing fall every update for
      15,341, a Guruk Gorefiend 3,807 times over 12 minutes and a Guruk Titan
      2,586 times over 4. The CPU cost is small: a few full transitions per
      second per object.
+     Still so on later builds: one log file of a run of 2026-12-08 has
+     42,178 of these warnings from 214 objects, all indoors, and five
+     corpses made 35,279 of them.
+     THE CLIENT stops: without a cell it takes the object out of sight,
+     stores its position, puts it on the lost cell's list and clears Active
+     (CPhysicsObj::SetPositionInternal, cphysobj/CPhysicsObj.c:7061-7067), so
+     there is no next try. Keeping the object where it was is ACE's own rule
+     (#2927). Clearing Active as well would end the retries; what else
+     depends on it was not checked.
      Why the transition finds no cell there was not investigated. Reproduce by
      killing a Guruk at one of these spots.
+     IN ACE.PHYSICS: the same (Objects/PhysicsObj.Update.cs:114-132).
+
+Q.6  A dat object in a room is missing from rooms it reaches into   [by
+     reading; the client differs]
+     Common/EnvCell.cs:373-404 (init_static_objects)
+     A room's objects enter the rooms around that are loaded at that moment.
+     The method has a second branch that looks again (:375-382), as the
+     client's has (CEnvCell::init_static_objects, ccell/CEnvCell.c:170-229),
+     but it is called once for a room (PostInit, :78-82), so a room that
+     loads later never gets the object.
+     REACH: 6,103 of the dat's 593,927 such objects, in 567 of the 3,405
+     landblocks with rooms (counted on 2026-12-23 with ACE.Physics, before
+     its fix). A player, a creature or a missile in such a room passes
+     through that part of the object.
+     FIX: look again once the rooms are loaded, as the library does.
+     IN ACE.PHYSICS: gone (Landscape/Landblock.cs:483-500).
+
+Q.7  A step down onto a sphere can give a height that is not a number   [by
+     reading; the client differs]
+     Sphere.cs:614-661 (StepSphereDown)
+     When only the mover's second sphere touches, and the first is beside the
+     obstacle, the square root at :634 is of a negative number. The result
+     passes both range tests (:637, :647), because every comparison with NaN
+     is false, and becomes the contact plane and the object's height. The
+     client takes it for "too steep" and leaves the object where it is
+     (CSphere::step_sphere_down, cgeometry/CSphere.c:160).
+     REACH: a mover whose first two spheres are not one above the other: 28
+     of the dat's 5,935 setups, not the human one. How often it happens is
+     not known.
+     FIX: `if (!(disp.Z > path.WalkableAllowance))` at :647.
+     IN ACE.PHYSICS: gone (Geometry/Sphere.cs:533-535).
 
 ================================================================================
 END OF REPORT

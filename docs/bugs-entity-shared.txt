@@ -1,9 +1,11 @@
 ================================================================================
 ACE.Entity (shared domain model) - BUG REPORT
 ================================================================================
-Scope   : Source/ACE.Entity  (287 files, ~55,200 lines)
+Scope   : Source/ACE.Entity  (285 files, ~55,700 lines)
           Position, ObjectGuid, LandblockId, Enum/, Models/ (Biota, Weenie,
-          PropertiesXXX and their extension methods), Adapter/
+          PropertiesXXX and their extension methods), Adapter/, and WorldFrame
+          and WorldPosition (#4606; used by ACE.Physics and ACE.Networking, not
+          yet by ACE.Server; read once, nothing found)
           NOTE: this is the SHARED ACE.Entity project referenced by everything -
           not ACE.Server/Entity (see bugs-entity-server.txt).
 Date    : 2026-07-25
@@ -13,11 +15,12 @@ STATUS  : open findings only. Numbering is non-contiguous because resolved
           findings have been removed.
 
 VERIFICATION
-  TRACED BUT NOT RE-VERIFIED : all findings below. Spot-check before fixing.
+  All findings re-read against the code 2026-12-24 (master 6c95d9667). By
+  reading: nothing was run.
 
-FIRST AUDIT OF THIS PROJECT. It had never been reviewed. Much of it is enum
-declarations with no runtime behaviour; the findings concentrate in Position,
-the Models/ extension methods, and two genuinely wrong enum values.
+Much of this project is enum declarations with no runtime behaviour; the
+findings concentrate in Position, the Models/ extension methods, and a few
+wrong enum values.
 
 BLAST RADIUS: every other project depends on these types, so a defect here
 surfaces far from its cause.
@@ -34,6 +37,13 @@ None open.
 SECTION B - MEDIUM SEVERITY
 ================================================================================
 
+
+None open.
+
+
+SECTION C - LOW SEVERITY
+================================================================================
+
 S.4  Cell coordinate decoding uses the wrong format
      Position.cs:23-29 (CellX, CellY, GlobalCellX, GlobalCellY)
 
@@ -42,38 +52,45 @@ S.4  Cell coordinate decoding uses the wrong format
      These properties instead read `Raw >> 8 & 0xFF` and `Raw & 0xFF`, so CellX
      is ALWAYS 0 outdoors and CellY returns the raw 1..64 cell ID.
 
-     FAILURE: ACE.Server/Entity/PositionExtensions.cs:173, 196 (CellDist)
-     returns a garbage distance, and that value is used for range gating.
+     REACH: none in ACE. The only reader is PositionExtensions.CellDist
+     (ACE.Server/Entity/PositionExtensions.cs:169-197), which nothing calls; a
+     mod could. CellDist is wrong in itself too: it returns
+     Max(p1.GlobalCellX, p1.GlobalCellY), a coordinate and not a distance, and
+     never uses p2 outdoors (line 173).
 
      FIX: `CellX => ((Raw & 0xFF) - 1) >> 3; CellY => ((Raw & 0xFF) - 1) & 7;`
-     mirroring LandblockId.LandcellX/Y.
+     mirroring LandblockId.LandcellX/Y, and the difference of both positions in
+     CellDist.
 
-S.5  Map-edge clamp produces an out-of-range cell
+S.5  Map-edge clamp produces a wrong cell
      Position.cs:152, 180
 
-     When TransitionX/Y returns null (landblock 0x00 or 0xFE),
-     PositionX = BlockLength (192). SetLandCell then computes
-     cellX = 192/24 = 8, giving cellID = 8*8 + cellY + 1 = 0x41..0x48 - outside
-     the valid 0x01..0x40 range and below the 0x100 indoor threshold.
+     When TransitionX/Y returns null on the east or north edge of the map
+     (landblock X or Y 0xFE), PositionX or PositionY = BlockLength (192), and
+     SetLandCell computes cellX or cellY = 192/24 = 8.
+       - East edge: cellID = 8*8 + cellY + 1 = 0x41..0x48, outside the valid
+         0x01..0x40 range and below the 0x100 indoor threshold.
+         LScape.get_landcell (LScape.cs:126-144) returns null for it.
+       - North edge: cellID = cellX*8 + 9, which is a cell of the next column
+         (0x41 for the last one).
 
-     FAILURE: an object pushed off the east or north edge of the world gets
-     cell 0x41. Physics/Common/Landblock.get_landcell (line 414) finds no
-     matching LandCell.ID and returns null, so the object cannot be placed or
-     collided with.
+     REACH: only a position that is set through Position.Pos or SetPosition in
+     the outermost landblocks. Physics moves write PositionX and PositionY
+     directly and do not come through here.
 
-     FIX: clamp to BlockLength - 0.5f, matching
-     ACE.Server/Entity/Landblock.cs:283's Math.Clamp(..., 0.5f, 191.5f).
+     FIX: clamp to BlockLength - 0.5f, matching the 191.5f of
+     ACE.Server/Entity/Landblock.cs:293-294.
 
 S.6  LandblockId.GetHashCode is inconsistent with Equals
      LandblockId.cs:114
 
-     LIVENESS (verified 2026-11-22): no live consumer. A tree-wide search finds
+     LIVENESS (checked 2026-12-24): no live consumer. A tree-wide search finds
      NO HashSet<LandblockId>, Dictionary<LandblockId, _>, Distinct() or GroupBy
-     over LandblockId anywhere in ACE.Server; the landblock membership checks that
-     exist (NoDrop_Landblocks, NoDeathXP_Landblocks) are keyed on the integer
-     landblock number, not this struct. The Equals/GetHashCode contract violation
-     is real and the one-line fix is correct, but nothing exercises it today -
-     latent hygiene, not a production defect.
+     over LandblockId anywhere; the landblock membership checks that exist
+     (NoDrop_Landblocks, NoDeathXP_Landblocks) are keyed on the integer
+     landblock number, not this struct. The Equals/GetHashCode contract
+     violation is real and the one-line fix is correct, but nothing exercises
+     it today - latent hygiene, not a production defect.
 
      == and Equals compare only Landblock (the upper 16 bits), but GetHashCode
      returns base.GetHashCode() - the ValueType hash over ALL of Raw. Two IDs
@@ -86,19 +103,22 @@ S.6  LandblockId.GetHashCode is inconsistent with Equals
 
      FIX: `return Landblock.GetHashCode();`
 
-S.7  Enum value with nine hex digits
+S.7  Enum value with a digit too many
      Enum/SetupConst.cs:37
 
          UmbraenFemaleVoid = 0x2001A6EE
 
-     Every other value in the file is 0x020xxxxx. This is 537,240,814 instead
-     of the intended 0x02001A6E (33,562,734).
+     Every other value in the file is 0x0200xxxx. This is 536,979,182, where
+     0x02001A6E (33,561,198) looks intended: its neighbours are 0x02001A6F to
+     0x02001A71. Not checked against the dat files.
 
      FAILURE: the `case (uint)SetupConst.UmbraenFemaleVoid` at
-     WorldObjects/Creature_Networking.cs:68 can never match, so Umbraen female
-     void-form setup handling is dead code.
+     WorldObjects/Creature_Networking.cs:68 can never match, so the void form of
+     an Umbraen female is not mapped back to the crown setup.
+     REACH: a character gets a void setup only from the database or an admin.
+     The barber allows Crown and NoCrown only (Player_Character.cs:616-633).
 
-     FIX: 0x02001A6E.
+     FIX: 0x02001A6E, after a look in the dat files.
 
 S.8  Duplicate enum values where distinct ones were intended
      Enum/SetupConst.cs:34, 46
@@ -109,23 +129,25 @@ S.8  Duplicate enum values where distinct ones were intended
      0x0200196E/0x02001971). The two "Gen" values were never filled in.
 
      CONSEQUENCE: any switch listing both labels will not compile, and the Gen
-     variant is unreachable - which is why Creature_Networking.cs:66, 80 have
-     those cases commented out.
+     variant is unreachable - which is why Creature_Networking.cs:65-66 and
+     79-80 have those cases commented out. Reach as S.7. The right values are
+     not known: the client's source does not name them.
 
 S.9  Position.Equals is an overload, not an override
      Position.cs:520
 
      object.Equals and GetHashCode are left as reference identity, so
-     positions.Contains(p) or Distinct() over IEnumerable<Position> uses
-     REFERENCE equality and silently never matches. It is also inconsistent
+     positions.Contains(p) or Distinct() over IEnumerable<Position> would use
+     REFERENCE equality and silently never match. It is also inconsistent
      with LandblockId.operator == used by DistanceTo (full Cell versus
      landblock-only).
 
-     FIX: `override bool Equals(object)` plus a matching GetHashCode.
+     REACH: none today. The code only indexes its lists of Position.
 
-
-SECTION C - LOW SEVERITY
-================================================================================
+     FIX: `override bool Equals(object)`. Position is mutable, so a GetHashCode
+     over its values breaks any set or dictionary whose key moves; do not add
+     one without looking at the users. WorldPosition (#4606) is a value with
+     both.
 
 S.10 Unguarded, unlocked property access
      Models/BiotaExtensions.cs:838
@@ -133,16 +155,31 @@ S.10 Unguarded, unlocked property access
      lock, while every other accessor in the file guards `== null` first - and
      Biota's own doc comment (Biota.cs:10-12) says "Be sure to check for null
      first." A biota with no string properties gives NullReferenceException.
-     Currently unreferenced, but a landmine.
+     Not called in ACE, but a landmine.
      Same class: WeenieExtensions.cs:132
-     `GetProperty(PropertyString.Name).Pluralize()` NREs when a weenie has no
-     Name - reachable from Player_Inventory.cs:3772.
+     `GetProperty(PropertyString.Name).Pluralize()` throws when a weenie has
+     neither a Name nor a PluralName - reachable from Player_Inventory.cs:3772
+     when an emote gives a stack of such an item.
 
-S.11 EquipMask.All drops a bit that Clothing uses
-     Enum/EquipMask.cs:56-57
-     `All = CanGoInReadySlot = 0x7FFFFFFF` omits bit 0x80000000, which Clothing
-     (line 43) actively uses. Masking a clothing item's ValidLocations with
-     EquipMask.All would strip its top flag. Currently unreferenced.
+S.11 Four combined masks differ from the client's by one hex digit
+     Enum/EquipMask.cs:43, 51-53
+     Against INVENTORY_LOC in the 2013 client:
+                          ACE                       client
+       Clothing           0x80000000 | 0x000001FF   0x080001FF
+       ReadySlot          0x3F000000                0x03F00000
+       Weapon             0x25000000                0x02500000
+       WeaponReadySlot    0x35000000                0x03500000
+     So the client's Clothing includes the Cloak, ACE's a bit that no location
+     has; and ACE's other three name trinkets, cloaks and sigils instead of
+     weapons and shields. (Armor differs on purpose: ACE adds FootWear and has
+     the client's value as ArmorExclusive.)
+
+     REACH: ReadySlot, Weapon and WeaponReadySlot are not used in ACE; mods may
+     use them. Clothing is used in three places. Creature_Networking.cs:153 adds
+     Cloak itself. At Player_Inventory.cs:2096 and CorePlating.cs:139 the
+     client's value would add cloaks: a Gear Knight could then wear only a cloak
+     made for the heritage, and core plating would take cloaks. Look at both
+     before correcting Clothing.
 
 S.12 RadarColor.BrightGreen breaks the contiguous sequence
      Enum/RadarColor.cs:15
@@ -173,8 +210,9 @@ I.4  BiotaExtensions.GetPosition:179 / SetPosition:352 - the
      constructor and round-trips symmetrically.
 I.5  Position(BinaryReader):260-263 - reading W before X/Y/Z is correct and
      matches Serialize.
-I.6  EquipMask.Weapon = SigilTwo|TrinketOne|Held - matches acclient's
-     WEAPON_LOC = 0x25000000 bit reuse for ready slots.
+I.6  EquipMask.All = CanGoInReadySlot = 0x7FFFFFFF - right, these are the
+     client's ALL_LOC and CAN_GO_IN_READY_SLOT_LOC. That it lacks the
+     0x80000000 of ACE's Clothing is Clothing's error (S.11).
 I.7  Enum/ DUPLICATE-VALUE SWEEP (scripted across all non-[Flags] enums):
      RadarColor, SecurityLevel, StatType, EmoteType, NumberingType,
      AllegianceHouseAction and SurfacePixelFormat duplicates are all
@@ -212,19 +250,18 @@ I.12 (was S.3) HeartBeatEnchantmentsAndReturnExpired
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. S.4  Cell decoding - CellX being permanently 0 outdoors means every
-          CellDist range check is wrong.
-  2. S.6, S.9 - equality and hashcode contract violations. Cheap to fix and
-          they cause silent, hard-to-trace lookup failures.
-  3. S.5  Map-edge clamp.
-  4. S.7, S.8 - the SetupConst values. Mechanical.
-  5. S.10-S.12 as hygiene.
+  Everything open is LOW: no finding here has a known effect on a running
+  server.
+  1. S.7  the SetupConst digit, and S.8 if the right values turn up.
+  2. S.6  one line.
+  3. S.11 the three unused masks; Clothing only after a look at its users.
+  4. S.5, S.10, S.12.
+  5. S.4 and S.9 before anything starts to use them.
 
-NOTE: S.6 and S.9 are the same class of defect - a value type that overrides
-equality without honouring the GetHashCode contract. Anywhere either type is
-used as a dictionary key or de-duplicated, results are silently wrong rather
-than erroneous. Worth a sweep for other types in this project with the same
-shape.
+NOTE: S.6 and S.9 are the same class of defect - a type with its own equality
+that does not honour the GetHashCode contract. Nothing uses either type as a
+dictionary key or de-duplicates it today; if something did, the results would
+be silently wrong rather than an error.
 
 ================================================================================
 END OF REPORT

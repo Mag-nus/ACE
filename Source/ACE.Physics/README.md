@@ -74,7 +74,7 @@ if (!obj.EnterWorld(new WorldPosition(cellId, new WorldFrame(point, Quaternion.I
   and cells. An object has none: the host keeps two threads from updating the same object, as
   ACE.Server's landblock groups do.
 - Tests: `ACE.Server.Tests/Physics/Library`. Most need the dat files, in the folder that the
-  environment variable `ACE_DAT_FILES` names: without it 173 of the project's 277 tests are
+  environment variable `ACE_DAT_FILES` names: without it 173 of the project's 286 tests are
   skipped. Many compare a server's world with `ACE.Server/Physics` bit for bit, and go when that
   code goes.
 
@@ -430,9 +430,10 @@ commands.HandleKeyboardCommand((uint)MotionCommand.WalkForward, false);
 
 // each frame: the clock, then every object; they step when a thirtieth of a second has passed
 world.CurrentTime = now;
+world.UpdateObjects();
 
-if (world.UpdateObjects())
-    commands.UseTime();
+// in every frame, stepped or not, after what the server sent has been handled
+commands.UseTime();
 
 // the server says where another object is
 other.MoveOrTeleport(position, teleportTimestamp, contact);
@@ -440,10 +441,10 @@ other.MoveOrTeleport(position, teleportTimestamp, contact);
 // the server says how an object moves: one of five Apply methods, by the kind of movement
 if (other.AcceptMovement(movementTimestamp, serverControlTimestamp, autonomous))
 {
+    other.ApplyMoveToPosition(style, position, new MovementParameters(), runRate);
+
     if (other == player)
         commands.LoseControlToServer();
-
-    other.ApplyMoveToPosition(style, position, new MovementParameters(), runRate);
 }
 ```
 

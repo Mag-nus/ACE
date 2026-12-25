@@ -1,11 +1,13 @@
 ================================================================================
 ACE.Server/Command - BUG REPORT
 ================================================================================
-Scope   : Source/ACE.Server/Command  (27 files, ~20,400 lines)
+Scope   : Source/ACE.Server/Command  (24 files, ~19,100 lines on master;
+          27 and ~20,400 on `combined`)
           CommandManager, CommandHandlerAttribute/Info, Handlers/ (Admin,
-          AdminShard, AdminStat, Developer, DeveloperContent, DeveloperLoot,
-          DeveloperDatabase, Player, Sentinel, Account, Debug, Help,
-          CharacterTransfer)
+          AdminShard, AdminStat, Advocate, Character, Console, Developer,
+          DeveloperContent, DeveloperDatabase, DeveloperFix, DeveloperLoot,
+          Player, Sentinel, Account, Help, Processors/DatabasePerfTest;
+          CharacterTransfer on two branches)
 Date    : 2026-07-25
 Companion document: perf-command.txt
 
@@ -15,25 +17,23 @@ BRANCH SCOPE  (added 2026-07-27)
   `Claude1`, where the /restoreretailcharacter command does not exist at all.
 
   Every finding below that cites CharacterTransferCommands.cs applies to those
-  two branches ONLY. The file is the same on both (2026-12-14: `combined`
-  fb7ed076d, `RetailCharacterImport` df199af48).
+  two branches ONLY. The file is the same on both (2026-12-24: `combined`
+  871a91f40, `RetailCharacterImport` d6c25b49b), and the command is
+  AccessLevel.Player.
 
   If you are on `master` and the file is missing, THAT IS NOT A FIX; the code
   was simply never merged there. Conversely, do not assume `master` is safe
   because the file is absent - these defects arrive with the branch.
 
-  Re-verified 2026-12-14 on `combined` (fb7ed076d): the command is still
-  AccessLevel.Player.
-
 VERIFICATION
-  VERIFIED DIRECTLY : X.1's list of properties and their effects, X.3
-  TRACED BUT NOT RE-VERIFIED : all others. Spot-check before fixing.
+  READ AGAIN AGAINST THE CODE (2026-12-24, master 6c95d9667 and `combined`
+  871a91f40) : every finding. By reading; only X.14 was seen to happen.
 
 FINDINGS FROM THE INITIAL SWEEP (folded in)
   These are two further instances of the X.5 pattern below - a parameter-count
   guard that does not match the highest parameters[] index actually read.
 
-  X.0a  AdminCommands.cs:1217-1229 - `@adminhouse dump hid`
+  X.0a  AdminCommands.cs:1216-1229 - `@adminhouse dump hid`
         The guard `parameters.Length > 1` only guarantees 2 parameters, the
         `if (parameters.Length < 2)` at line 1218 is dead code, and line 1224
         unconditionally reads parameters[2]. Typing `@adminhouse dump hid`
@@ -46,9 +46,10 @@ FINDINGS FROM THE INITIAL SWEEP (folded in)
         (lines 3749, 3783) but the code reads parameters[3] (3762, 3796) -
         it needs < 4. For `bits show` the guard is `< 2` (3817) but it reads
         parameters[2] (3823) - it needs < 3.
-        The sibling bestow/erase/stamp subcommands in the same method
-        (3648-3732) get this right, confirming these are copy-paste slips
-        rather than intent.
+        The sibling bestow and erase subcommands in the same method get this
+        right, confirming these are copy-paste slips rather than intent. Stamp
+        has the same slip: `@qst stamp` alone reads parameters[1] (3714), and
+        `@qst fellow stamp` reads parameters[2] (3993), both without a check.
 
 ================================================================================
 
@@ -60,7 +61,7 @@ X.1  Characters restored before the filter keep what was copied
      [`combined` builds before 2de3a2f9c; NOT CHECKED on any shard]
 
      The command skips the properties that give staff abilities
-     (CharacterTransferCommands.cs:32-60, privilegeBools and privilegeInts). A
+     (CharacterTransferCommands.cs:33-60, privilegeBools and privilegeInts). A
      character that an older build restored from a retail GM, sentinel or
      advocate still has them in its biota:
 
@@ -80,25 +81,6 @@ X.1  Characters restored before the filter keep what was copied
      CHECK: on a shard that ran the command before the filter, look for player
      biotas that have these properties set.
 
-X.3  Same command briefly mutates the SHARED CACHED weenie
-     CharacterTransferCommands.cs:113-120
-
-         var tempCreateList = human.PropertiesCreateList;
-         human.PropertiesCreateList = null;
-         var player = new Player(human, guid, session.AccountId);
-         human.PropertiesCreateList = tempCreateList;
-
-     `human` is the shared entry from DatabaseManager.World.GetCachedWeenie.
-     The list is restored, but with no try/finally: if the Player constructor
-     throws, every character created server-wide loses its starter create-list
-     until the cache is reloaded. While the window is open, a character created
-     on another thread also gets none. This runs on the DB callback thread.
-
-     FIX: clone the weenie before mutating, or skip the create-list at the
-     character-creation call site.
-     SIZED 2026-12-14 on `combined` fb7ed076d (the code is as described), not
-     built: about 5 lines, a try/finally or a clone of the weenie.
-
 
 SECTION B - ACCESS LEVELS TOO LOW FOR EFFECT
 ================================================================================
@@ -115,8 +97,11 @@ X.4  Commands whose access level does not match their power
      AdminCommands.cs:2897,3061 @god / @ungod are Sentinel - a volunteer
                                moderator becomes invincible with max skills.
 
-     Advocate is reachable in-game (AdvocateFane.cs:131), so these are not
-     merely staff-only.
+     Who is an advocate: a character that staff or a higher advocate made one
+     with @bestow (AdvocateCommands.cs:46). With the server property
+     advocate_fane_auto_bestow (off by default) the fane makes one of a player
+     who uses it (AdvocateFane.cs:131), and then `allstats` and
+     `serverperformance` are open to players.
 
      FIX: raise to Developer or Admin as appropriate.
 
@@ -137,50 +122,59 @@ X.5  Parameter-count guards that do not match the highest index read
                                    parameters[1] and the catch handler throws
                                    again at line 241. Sibling playsound
                                    (line 248) declares parameterCount:1.
-     AdminCommands.cs:3894-3896    `@qst fellow list <filter>` reads the filter
+     DeveloperCommands.cs:195-198  `listcb` declares no parameterCount and reads
+                                   parameters[0]. Console only.
+     AdminCommands.cs:3894-3896    `@qst fellow list [filter]` reads the filter
                                    from parameters[1], which is literally
                                    "list", and guards Length >= 2 instead of
                                    >= 3. The non-fellow sibling at 3615-3617 is
-                                   correct. Result: filters all quests by
-                                   "list" and always reports "No quests found".
+                                   correct. Result: with a filter or without, it
+                                   filters all quests by "list" and reports "No
+                                   quests found".
+     The exceptions are caught and logged; the user sees nothing.
 
-X.6  Missing return after an error path leads to a null deref on the DB thread
-     AdminCommands.cs:4099-4104 (@rename, Envoy)
+X.6  [LOW] @rename dereferences a character that it did not find
+     AdminCommands.cs:4093-4104 (@rename, Envoy)
 
-     After reporting "cannot be found" the method does not return, so
-     DatabaseManager.Shard.RenameCharacter(null, ...) throws NRE on the
-     database thread.
+     GetCharacterStubByName(oldName) (:4093) can return null where
+     PlayerManager.GetOfflinePlayer (PlayerManager.cs:238-245) found the player,
+     because that one also tries "+" + name. Line 4095 then reads
+     character.AccountId. The database thread logs the exception: nothing is
+     renamed, and the user gets no message. Whether any character is stored
+     with a "+" in its name was not checked.
+     Two smaller ones: after "cannot be found" (:4101) the method goes on and
+     passes null to RenameCharacter, which takes a character that is deleted
+     between the two queries; and the offline player's biota is renamed and
+     success reported (:4107-4110) without waiting for the character's own
+     rename. Line 4059 newName.First() throws on `@rename Old Name,`.
 
-     REACHABLE because line 4093 GetCharacterStubByName(oldName) matches
-     exactly, while PlayerManager.GetOfflinePlayer (PlayerManager.cs:245) also
-     matches "+"+name - so `@rename Admin Guy, Bob` for a character stored as
-     "+Admin Guy" nulls both. Also line 4059 newName.First() throws on
-     `@rename Old Name,`.
+     FIX: null-check the stub, return after the error, rename both in the
+     callback, validate newName non-empty.
 
-     FIX: return on null, null-check the stub, validate newName non-empty.
-
-X.7  Empty-string parameters reach handlers that index the first character
+X.7  [LOW] Empty-string parameters reach handlers that index the first character
      DeveloperCommands.cs:929
 
      `paramValue[0]` runs before any emptiness check.
-     CommandManager.ParseCommand (CommandManager.cs:213-239) produces
+     CommandManager.ParseCommand (CommandManager.cs:201-247) produces
      empty-string parameters from `""`, so `@setvital hp ""` throws
-     IndexOutOfRangeException. This quoting trick reaches EVERY handler that
-     indexes a parameter's first character.
+     IndexOutOfRangeException, which is caught and logged. This quoting trick
+     reaches EVERY handler that indexes a parameter's first character.
 
      FIX: string.IsNullOrEmpty check first (TryParse already follows).
 
 X.8  Unvalidated numeric parsing
      DeveloperCommands.cs:1584  float.Parse(parameters[0]) - `@teledist abc`
-                                throws, and `@teledist NaN` PARSES and
-                                teleports the player to a NaN position,
-                                corrupting physics state.
-                                AdminCommands.LastSpawnPos is also null-deref'd
-                                on a fresh server.
-     DeveloperCommands.cs:395   Convert.ToInt16
-     AdminCommands.cs:4358,4399,4426  bool/long/double.Parse (masked by a
-                                catch-all)
+                                throws, and `@teledist NaN` PARSES: by reading,
+                                the player's Location becomes NaN and is sent
+                                out, the physics move is skipped, and the next
+                                save of that position fails (bugs-database.txt
+                                D.11). AdminCommands.LastSpawnPos is also
+                                null-deref'd until something has been spawned
+                                with /create.
+     DeveloperCommands.cs:395   Convert.ToInt16 (@MoveTo)
      AccountCommands.cs:79      `accountget nosuchuser` NREs on a null account
+                                (console only)
+     The exceptions are caught and logged.
 
      FIX: TryParse throughout, plus float.IsFinite on any position value.
 
@@ -192,22 +186,26 @@ X.9  Shared state mutated from database callback threads, off the world tick
      AdminCommands.cs:3550-3567 (@morph) calls PlayerManager.AddOfflinePlayer,
        session.Characters.Add (a plain List, read by the world thread) and
        session.LogOffPlayer() from the callback.
-     AdminCommands.cs:2906 (@god -> DoGodMode) rewrites attributes and vitals
-       and sends network messages from the save callback.
-     CharacterTransferCommands.cs:62-404 performs the ENTIRE import - GUID
+     AdminCommands.cs:2906 (@god -> DoGodMode, :2909-3058) rewrites attributes
+       and vitals and sends network messages from the save callback.
+     AdminCommands.cs:4065-4081 and 4085-4111 (@rename) write the character's
+       name and call LogOffPlayer from the callback.
+     CharacterTransferCommands.cs:83-453 performs the ENTIRE import - GUID
        allocation, TryEquipObject - on the callback thread. The code carries a
-       `// todo` admitting this.
+       `// todo` admitting this (:91).
 
-     FIX: marshal the callback body onto an ActionChain or world-thread
-     enqueue.
+     FIX: marshal the callback body onto the world thread
+     (WorldManager.EnqueueAction), INSIDE A TRY/CATCH: the database thread
+     catches and logs an exception, and nothing does in the world's action
+     queue (bugs-managers.txt M.0a). Not built.
 
 X.14 serverstatus from the console races the landblock tick  [OBSERVED]
-     Entity/Landblock.cs:1029-1034; AdminStatCommands.cs:95, 217, 241
+     Entity/Landblock.cs:1122-1127; AdminStatCommands.cs:95, 217, 241
      GetAllWorldObjectsForDiagnostics() returns worldObjects.Values.ToList().
      Its comment says the copy avoids cross-thread issues. The copy is itself
      the cross-thread read: it enumerates the landblock's Dictionary on the
      Command Manager thread while ProcessPendingWorldObjectAdditionsAndRemovals
-     (Landblock.cs:639, 661) adds and removes entries on the tick thread.
+     (Landblock.cs:710, 737) adds and removes entries on the tick thread.
      Seen on the vm8 load test (perf-physics.txt Section S): the console
      `serverstatus` failed twice in about 80 calls, with 12,000-60,000
      creatures loaded and generators respawning:
@@ -215,24 +213,33 @@ X.14 serverstatus from the console races the landblock tick  [OBSERVED]
            at Dictionary`2.ValueCollection.CopyTo
            at List`1..ctor(IEnumerable`1)
            at AdminStatCommands.HandleServerStatus (line 95)
-     It failed once more on 2026-11-29 (loadtest-plan.txt run 42) with a
-     NullReferenceException at AdminStatCommands.cs:101
-     (worldObject.Missile), so the copied list most likely held a null.
+     It has failed at least ten times more in later runs (loadtest-plan.txt;
+     runs 30, 42, 48, 119 and 120 among them), with that exception or with a
+     NullReferenceException at AdminStatCommands.cs:101 (worldObject.Missile),
+     so the copied list then most likely held a null.
      CommandManager catches it, so the effect is a failed command and an
      error in the log, not a crash. A copy that does not throw can still
      miscount. In-game invocations are not affected: GameActionTalk runs from
      NetworkManager.InboundMessageQueue on the world thread, between ticks.
      FIX: when the session is null (console), run the handler body through
      WorldManager.EnqueueAction, so it reads between ticks as in-game commands
-     do.
+     do. Two conditions, unbuilt: the queued body needs its own try/catch
+     (bugs-managers.txt M.0a), and the two database counts (:74, :125) should
+     stay outside it, or the console command stalls the world as the in-game
+     one does (perf-command.txt C.3).
 
 
 SECTION E - LOW SEVERITY / HYGIENE
 ================================================================================
 
-X.10 SentinelCommands.cs:487 and :498 both register "deaf".
-     CommandManager.Initialize (line 113) silently overwrites, so the 1-arg
-     form is dead code.
+X.10 Three command names are registered twice, and CommandManager.Initialize
+     (line 113) silently overwrites, so one of each pair is dead code. By
+     reading, the later one wins; the order was not run.
+       deaf       SentinelCommands.cs:487 and :498, both stubs
+       knownobjs  AdminCommands.cs:4284 (a stub), DeveloperCommands.cs:1638
+       nudge      DeveloperCommands.cs:98 (fixes the player's cell),
+                  DeveloperContentCommands.cs:2767 (moves a landblock instance):
+                  two different commands, of which one cannot be used
 X.11 Off-by-one dead guards masked by parameterCount:
      AccountCommands.cs:146 (`< 1`, needs `< 2`), :188/194 (`<= 0` / `< 1`
      duplicated). AdminCommands.cs:105-107 (@delete) prints "please identify
@@ -254,9 +261,21 @@ pass does not repeat the work.
   matter: the command skips them, and X.1 has the characters restored before
   it did.
 
+  (was X.3) /restoreretailcharacter sets the create list of the shared cached
+  "human" weenie to null while it constructs the player
+  (CharacterTransferCommands.cs:113-120, no try/finally). It was filed as
+  "every new character loses its starter items if the constructor throws". But
+  no new character gets items from that list: starter gear comes from the JSON
+  file, and only an Olthoi player, who has another weenie, generates from it
+  (Player.cs:104-106; Container.cs:114 and Creature.cs:121 skip players). In
+  fact the constructor empties the shared list itself, on master too: the biota
+  refers to the weenie's collection (WorldObject.cs:108, WeenieConverter.cs:79)
+  and Player.cs:109 clears it. What is left to notice is a creature made from
+  the "human" weenie with /create, which then has no items. By reading; not run.
+
   @teleloc (AdminCommands.cs:934-950 - the `i > 2 && Length < 8` break
-  correctly covers parameters[7]); @qst bestow/erase/stamp and the fellow
-  bestow/erase/stamp guards (3649-3719, 3927-3993); @adminhouse
+  correctly covers parameters[7]); @qst bestow/erase and the fellow
+  bestow/erase guards (3649-3719, 3927-3993); @adminhouse
   dump name|account|dump_all|rent|payrent; @faction, @contract, @createinst,
   @ci, @cisalvage, @world, @serverperformance argument handling; @boot, @ban,
   @unban; getspellformula (`parameters?.Length != 2` guard); wave-export and
@@ -272,20 +291,22 @@ SECTION G - SUGGESTED PRIORITY
   1. X.1  Check the characters restored before the filter for IsPsr,
           Invincible and the other staff properties, since nothing clears
           them.
-  2. X.3  The same command's shared-weenie mutation.
-  3. X.4  Access levels that do not match command power.
-  4. X.9  Callback-thread mutation of world state.
+  2. X.4  Access levels that do not match command power.
+  3. X.9  Callback-thread mutation of world state.
      X.14 Console serverstatus racing the landblock tick (observed under load).
-  5. X.5, X.6, X.7, X.8 - the crash cluster. X.7 is notable because the
-          empty-string quoting trick generalises across many handlers, so a
-          sweep is better than individual fixes.
-  6. X.10-X.12 as hygiene.
+  4. X.5, X.6, X.7, X.8 - handlers that throw. All of it is caught and logged,
+          so the cost is a command that does nothing and says nothing. X.7 is
+          notable because the empty-string quoting trick generalises across many
+          handlers.
+  5. X.10-X.12 as hygiene.
 
 NOTE ON METHOD: X.5 confirms the pattern already seen across this audit -
 where one branch of a method guards correctly and an adjacent branch does not,
-it is a copy-paste slip rather than intent. A systematic sweep comparing every
-handler's parameterCount and length guards against the highest parameters[]
-index it actually reads would likely find several more.
+it is a copy-paste slip rather than intent. A script over every handler
+(2026-12-24) found that only `echo` and `listcb` read a parameter with neither a
+parameterCount nor a length check. Handlers that have a check were read where
+they branch on it (@adminhouse, @qst, @contract, @equiptest, @ci, @cisalvage,
+@createinst); the simple ones were not compared one by one.
 
 ================================================================================
 END OF REPORT

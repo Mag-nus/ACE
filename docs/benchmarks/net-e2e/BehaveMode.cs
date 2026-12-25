@@ -137,16 +137,16 @@ namespace NetE2E
             Show(c, "3 data packets (one SystemChat each)");
             AckOnly(c);
             Show(c, "ack-only bundle #1 (2 s timer due, nothing else)");
-            var before = c.Cache[c.CurSeq];
+            var before = c.Cache.Get(c.CurSeq);
             AckOnly(c); AckOnly(c);
             Show(c, "ack-only bundles #2 and #3");
-            Console.WriteLine($"      -> cached entry at key {c.CurSeq} is still the original data packet: {ReferenceEquals(before, c.Cache[c.CurSeq])}");
+            Console.WriteLine($"      -> cached entry at key {c.CurSeq} is still the original data packet: {ReferenceEquals(before, c.Cache.Get(c.CurSeq))}");
 
             ClientAck(c, c.CurSeq);
             Show(c, $"client ACKs {c.CurSeq} (= last sequence it received; real inbound path -> AcknowledgeSequence)");
             AckOnly(c);
             Show(c, "ack-only bundle after that");
-            Console.WriteLine($"      -> key {c.CurSeq} still the data packet: {ReferenceEquals(before, c.Cache[c.CurSeq])}");
+            Console.WriteLine($"      -> key {c.CurSeq} still the data packet: {ReferenceEquals(before, c.Cache.Get(c.CurSeq))}");
 
             Console.WriteLine();
             Console.WriteLine("    -- case A: the client acks one PAST the last sequence (client-supplied value, nothing clamps it) --");
@@ -154,7 +154,7 @@ namespace NetE2E
             Show(c, $"client ACKs {c.CurSeq + 1} (CurrentValue + 1)");
             AckOnly(c);
             Show(c, "ack-only bundle");
-            Console.WriteLine($"      -> the ACK-ONLY packet is now cached under key {c.CurSeq} (flags [{Client.ShortFlags(c.Cache[c.CurSeq].Header.Flags)}]), i.e. BELOW the next data sequence and below an ack-walk's 'lowest' pointer ({c.CurSeq + 1})");
+            Console.WriteLine($"      -> the ACK-ONLY packet is now cached under key {c.CurSeq} (flags [{Client.ShortFlags(c.Cache.Flags(c.CurSeq))}]), i.e. BELOW the next data sequence and below an ack-walk's 'lowest' pointer ({c.CurSeq + 1})");
             Data(c);
             Show(c, "next data packet");
             AckOnly(c);
@@ -163,14 +163,14 @@ namespace NetE2E
             Show(c, $"client ACKs {c.CurSeq}");
 
             Console.WriteLine();
-            Console.WriteLine("    -- case B: the 120 s time prune empties the cache (simulated: cached Header.Time moved 200 s back, lastCachedPacketPruneTime reset; both otherwise untouched) --");
-            foreach (var p in c.Cache.Values) p.Header.Time = (ushort)(p.Header.Time - 200);
+            Console.WriteLine("    -- case B: the 120 s time prune empties the cache (simulated: the cached packets' time moved 200 s back, lastCachedPacketPruneTime reset; both otherwise untouched) --");
+            c.Cache.Age(200);
             Acc.LastPrune(c.Net) = default;
             c.Net.Update();
             Show(c, "Update() -> PruneCachedPackets");
             AckOnly(c);
             Show(c, "ack-only bundle");
-            Console.WriteLine($"      -> key {c.CurSeq} holds flags [{(c.Cache.TryGetValue(c.CurSeq, out var pp) ? Client.ShortFlags(pp.Header.Flags) : "none")}]: an ack-only packet inserted at the CURRENT sequence after everything below and including it had been pruned");
+            Console.WriteLine($"      -> key {c.CurSeq} holds flags [{(c.Cache.Get(c.CurSeq) != null ? Client.ShortFlags(c.Cache.Flags(c.CurSeq)) : "none")}]: an ack-only packet inserted at the CURRENT sequence after everything below and including it had been pruned");
             Data(c);
             Show(c, "next data packet");
 
@@ -232,7 +232,7 @@ namespace NetE2E
                         if (keys[0] < lowestWalk) { belowLowest++; bad = true; }
                         if (keys[^1] != c.CurSeq) { maxNotCur++; bad = true; }
                     }
-                    foreach (var k in keys) if (c.Cache[k].Header.Flags == PacketHeaderFlags.AckSequence) { ackOnlyCached++; bad = true; break; }
+                    foreach (var k in keys) if (c.Cache.Flags(k) == PacketHeaderFlags.AckSequence) { ackOnlyCached++; bad = true; break; }
                     if (bad && firstViolation == null) firstViolation = $"step {i} after '{what}': CurrentValue={c.CurSeq} lowestWalk={lowestWalk} keys={c.Keys()}";
                     c.Drain();
                 }

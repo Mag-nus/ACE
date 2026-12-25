@@ -100,7 +100,7 @@ namespace Bench
 
             for (int rep = 0; rep < 2; rep++)
             {
-                RunReceiver("R1 APM BeginReceiveFrom/EndReceiveFrom (current)", clients, N, (server, stopFlag) =>
+                RunReceiver("R1 APM BeginReceiveFrom/EndReceiveFrom (until #4600)", clients, N, (server, stopFlag) =>
                 {
                     var l = new ApmListener { Socket = server };
                     l.Listen();

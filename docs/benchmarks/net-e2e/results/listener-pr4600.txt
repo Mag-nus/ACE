@@ -1,0 +1,94 @@
+##### e2e, run 1
+[env] .NET 10.0.16, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:30524 / 127.0.0.1:30525, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311286297  (ushort)=55833
+
+=== (e2) INBOUND END TO END through the REAL ConnectionListener receive loop (real UDP datagrams to the real C2S port), n=100000 per run ===
+    receive-side bytes = GC.GetTotalAllocatedBytes(all threads) minus the sender thread's own; receive-side CPU = process CPU minus the sender thread's CPU.
+    The sender keeps at most 32 datagrams in flight (the real path needs them in order) and drains InboundMessageQueue as the world thread would.
+datagram                                  size |  recv-side B/dgram  recv-side CPU us/dgram  wall us/dgram |  sender B/dgram  sender CPU us/dgram
+ack-only, encrypted                         24 |              568.0                    1.51           3.32 |            40.0                 3.29
+one action fragment (64 B)                 100 |              848.0                    1.58           3.39 |            40.0                 3.31
+ack + action                               104 |             1080.0                    1.69           3.41 |            40.0                 3.36
+
+##### e2e, run 2
+[env] .NET 10.0.16, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:22646 / 127.0.0.1:22647, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311286312  (ushort)=55848
+
+=== (e2) INBOUND END TO END through the REAL ConnectionListener receive loop (real UDP datagrams to the real C2S port), n=100000 per run ===
+    receive-side bytes = GC.GetTotalAllocatedBytes(all threads) minus the sender thread's own; receive-side CPU = process CPU minus the sender thread's CPU.
+    The sender keeps at most 32 datagrams in flight (the real path needs them in order) and drains InboundMessageQueue as the world thread would.
+datagram                                  size |  recv-side B/dgram  recv-side CPU us/dgram  wall us/dgram |  sender B/dgram  sender CPU us/dgram
+ack-only, encrypted                         24 |              568.0                    1.48           3.34 |            40.0                 3.30
+one action fragment (64 B)                 100 |              848.0                    1.57           3.36 |            40.0                 3.31
+ack + action                               104 |             1080.0                    1.66           3.35 |            40.0                 3.31
+
+##### paced, run 1
+[env] .NET 10.0.16, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:39028 / 127.0.0.1:39029, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311286437  (ushort)=55973
+
+=== (paced) INBOUND END TO END through the REAL ConnectionListener, datagrams sent at a fixed rate, 6 s per row ===
+    receive-side CPU = process CPU minus the sender thread's CPU (the sender spins between datagrams); bytes likewise.
+datagram                        rate/s    sent |  recv-side B/dgram  recv-side CPU us/dgram  recv-side CPU ms/s
+ack-only, encrypted               2000   12000 |              568.0                   11.73                23.5
+ack-only, encrypted               2000   12000 |              568.0                   11.65                23.3
+one action fragment (64 B)        2000   12000 |              848.0                   13.30                26.6
+one action fragment (64 B)        2000   12000 |              848.0                   11.17                22.3
+ack-only, encrypted              10000   60000 |              568.0                    6.06                60.6
+ack-only, encrypted              10000   60000 |              568.0                    6.97                69.7
+one action fragment (64 B)       10000   60000 |              848.0                    6.23                62.3
+one action fragment (64 B)       10000   60000 |              848.0                    6.23                62.3
+
+##### paced, run 2
+[env] .NET 10.0.16, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:39988 / 127.0.0.1:39989, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311286557  (ushort)=56092
+
+=== (paced) INBOUND END TO END through the REAL ConnectionListener, datagrams sent at a fixed rate, 6 s per row ===
+    receive-side CPU = process CPU minus the sender thread's CPU (the sender spins between datagrams); bytes likewise.
+datagram                        rate/s    sent |  recv-side B/dgram  recv-side CPU us/dgram  recv-side CPU ms/s
+ack-only, encrypted               2000   12000 |              568.0                   11.98                24.0
+ack-only, encrypted               2000   12000 |              568.0                   11.42                22.8
+one action fragment (64 B)        2000   12000 |              848.1                   12.61                25.2
+one action fragment (64 B)        2000   12000 |              848.0                   12.00                24.0
+ack-only, encrypted              10000   60000 |              568.0                    6.06                60.7
+ack-only, encrypted              10000   60000 |              568.0                    6.95                69.5
+one action fragment (64 B)       10000   60000 |              848.0                    6.09                60.9
+one action fragment (64 B)       10000   60000 |              848.0                    6.29                62.9
+
+##### sendcost, run 1
+[env] .NET 10.0.16, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:27038 / 127.0.0.1:27039, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311286666  (ushort)=56202
+
+=== SENDTO cost by socket and loop shape (bare Socket.SendTo(byte[],int,SocketFlags,EndPoint), 24 B datagram, one destination client that never reads) ===
+  tight loop:
+    plain blocking UDP socket (never used async)                       2741 ns wall/send      2923 ns process CPU/send   40.0 B   threads: [dotnet#82008: 1001.9 ms/s, 47 runs/s]  [.NET Tiered Com#82024: 67.6 ms/s, 13 runs/s]  [.NET Server GC#82015: 1.4 ms/s, 5 runs/s]  [.NET Finalizer#82023: 0.1 ms/s, 2 runs/s]
+    REAL S2C ConnectionListener socket (BeginReceiveFrom pending)      2617 ns wall/send      2635 ns process CPU/send   40.0 B   threads: [dotnet#82008: 992.9 ms/s, 29 runs/s]  [.NET Tiered Com#82024: 13.4 ms/s, 8 runs/s]  [.NET Server GC#82015: 2.0 ms/s, 11 runs/s]  [.NET Finalizer#82023: 0.1 ms/s, 2 runs/s]
+  main-loop shape: loop { K x SendTo; Thread.Sleep(1); } for 5 s:
+    socket                                                           K  iter/s  pkts/s  CPU ms per wall s  wall us per send   threads (CPU ms per wall s)
+    (no send: Sleep(1) only)                                         0     724       0               24.4               0.0   [dotnet#82008: 19.0 ms/s, 724 runs/s]  [.NET Server GC#82015: 0.1 ms/s, 0 runs/s]
+    plain blocking UDP socket (never used async)                     1     711     711               27.4              10.8   [dotnet#82008: 26.1 ms/s, 711 runs/s]
+    REAL S2C ConnectionListener socket (BeginReceiveFrom pending)    1     715     715               26.8              10.7   [dotnet#82008: 26.0 ms/s, 715 runs/s]
+    plain blocking UDP socket (never used async)                     4     692    2770               32.9               5.1   [dotnet#82008: 31.7 ms/s, 693 runs/s]  [.NET Server GC#82015: 0.1 ms/s, 0 runs/s]
+    REAL S2C ConnectionListener socket (BeginReceiveFrom pending)    4     691    2766               32.5               5.2   [dotnet#82008: 32.7 ms/s, 692 runs/s]  [.NET Tiered Com#82048: 0.1 ms/s, 0 runs/s]
+
+##### sendcost, run 2
+[env] .NET 10.0.16, 8 cpus, ServerGC=True, latency=Interactive, log=bridge, listeners 127.0.0.1:39100 / 127.0.0.1:39101, sessionMap[1000]
+[env] packetLog.IsEnabled(Debug)=False  log.IsEnabled(Debug)=True
+[env] Timers.PortalYearTicks=311286724  (ushort)=56259
+
+=== SENDTO cost by socket and loop shape (bare Socket.SendTo(byte[],int,SocketFlags,EndPoint), 24 B datagram, one destination client that never reads) ===
+  tight loop:
+    plain blocking UDP socket (never used async)                       2719 ns wall/send      2906 ns process CPU/send   40.0 B   threads: [dotnet#82116: 1000.8 ms/s, 29 runs/s]  [.NET Tiered Com#82134: 70.3 ms/s, 24 runs/s]  [.NET Server GC#82124: 2.0 ms/s, 9 runs/s]  [.NET Finalizer#82133: 0.1 ms/s, 2 runs/s]
+    REAL S2C ConnectionListener socket (BeginReceiveFrom pending)      2823 ns wall/send      2859 ns process CPU/send   40.0 B   threads: [dotnet#82116: 998.8 ms/s, 18 runs/s]  [.NET Tiered Com#82134: 13.3 ms/s, 9 runs/s]  [.NET Server GC#82124: 2.2 ms/s, 12 runs/s]  [.NET Finalizer#82133: 0.1 ms/s, 2 runs/s]
+  main-loop shape: loop { K x SendTo; Thread.Sleep(1); } for 5 s:
+    socket                                                           K  iter/s  pkts/s  CPU ms per wall s  wall us per send   threads (CPU ms per wall s)
+    (no send: Sleep(1) only)                                         0     730       0               23.6               0.0   [dotnet#82116: 18.2 ms/s, 730 runs/s]
+    plain blocking UDP socket (never used async)                     1     719     719               26.1              10.5   [dotnet#82116: 25.8 ms/s, 719 runs/s]
+    REAL S2C ConnectionListener socket (BeginReceiveFrom pending)    1     709     709               28.5              11.3   [dotnet#82116: 26.4 ms/s, 709 runs/s]  [.NET Server GC#82124: 0.1 ms/s, 0 runs/s]
+    plain blocking UDP socket (never used async)                     4     699    2796               33.2               5.0   [dotnet#82116: 32.5 ms/s, 699 runs/s]
+    REAL S2C ConnectionListener socket (BeginReceiveFrom pending)    4     698    2792               32.6               5.2   [dotnet#82116: 32.6 ms/s, 698 runs/s]  [.NET Tiered Com#82147: 0.1 ms/s, 1 runs/s]  [.NET Server GC#82124: 0.1 ms/s, 0 runs/s]
+

@@ -10,7 +10,7 @@ namespace NetE2E
             if (args.Length == 0)
             {
                 Console.WriteLine("usage: NetE2E <mode> [log=bridge|none] [key=value ...]");
-                Console.WriteLine("modes: tick systemic flush retained broadcast inbound ack types behave e2e sendcost");
+                Console.WriteLine("modes: tick systemic flush retained broadcast inbound ack types behave e2e sendcost paced shutdown built");
                 return 1;
             }
             string mode = args[0];
@@ -29,6 +29,9 @@ namespace NetE2E
                 case "behave": BehaveMode.Run(args); break;
                 case "e2e": E2EMode.Run(args); break;
                 case "sendcost": SendCostMode.Run(args); break;
+                case "paced": PacedMode.Run(args); break;
+                case "shutdown": ShutdownMode.Run(args); break;
+                case "built": BuiltMode.Run(args); break;
                 default: Console.WriteLine("unknown mode " + mode); return 1;
             }
             Console.Out.Flush();

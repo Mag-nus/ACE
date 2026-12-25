@@ -150,7 +150,7 @@ namespace NetE2E
                     if ((i & 31) == 0) { uint lo = hs.PacketSequence - 8; foreach (var kv in hs.cachedPackets) if (kv.Key < lo) hs.cachedPackets.TryRemove(kv.Key, out _); }
 
                     if (drain) while (c.Sock.Available > 0) c.Sock.Receive(rxb);
-                    if ((i & 31) == 0) { uint cur = c.CurSeq; while (trimLo + 8 < cur) c.Cache.TryRemove(trimLo++, out _); }
+                    if ((i & 31) == 0) { uint cur = c.CurSeq; while (trimLo + 8 < cur) c.Cache.TryRemove(trimLo++); }
                 }
             };
             U.Warm(() => body(Math.Max(2000, n / 6)));
@@ -181,7 +181,7 @@ namespace NetE2E
                     if (sc.Echo) Acc.FlagEcho(net, 1234.5f);
                     if (sc.Ack) Acc.NextAck(net) = default;
                     for (int u = 0; u < updates; u++) { Acc.NextSend(net) = default; net.Update(); }
-                    if ((i & 31) == 0) { uint cur = c.CurSeq; while (trimLo + 8 < cur) c.Cache.TryRemove(trimLo++, out _); }
+                    if ((i & 31) == 0) { uint cur = c.CurSeq; while (trimLo + 8 < cur) c.Cache.TryRemove(trimLo++); }
                 }
                 long w1 = Stopwatch.GetTimestamp(); var (u1, s1) = RUsage.Thread();
                 Console.WriteLine($"    REAL-only loop, thread CPU per scenario:        user {(u1 - u0) / tot,7:F0} ns + kernel {(s1 - s0) / tot,7:F0} ns   (wall {U.Ns(w1 - w0) / tot,7:F0} ns)");
@@ -272,7 +272,7 @@ namespace NetE2E
             int K = (int)U.Arg(args, "k", 10000);
             U.H($"(c) RETAINED bytes per cached packet in the REAL cachedPackets: {K} scenario flushes with nothing acknowledged, then every key removed with TryRemove;");
             Console.WriteLine("    retained = (GC.GetTotalMemory(true) with the packets cached) - (the same after removing them), divided by the number of cached packets.");
-            Console.WriteLine("    This counts the ServerPacket object graph and the dictionary node, not the dictionary's bucket table (which does not shrink). COPY = docs LegacySession, same method, same messages.");
+            Console.WriteLine("    This counts the cached packet's object graph and the dictionary node, not the dictionary's bucket table (which does not shrink). COPY = docs LegacySession, same method, same messages.");
             Console.WriteLine($"{"scenario",-36} {"cached pkts/flush",18} {"REAL B/cached pkt",18} {"REAL B/flush",13} {"COPY B/cached pkt",18} {"wire B/pkt (avg)",17} {"retained/wire",14}   docs: 358-1174 B per cached packet");
             foreach (var sc in Sc.All())
             {
@@ -280,12 +280,12 @@ namespace NetE2E
                 var c = Env.NewClient(smallRcv: true);
                 c.S.TickOutbound(); Env.PushTimers(c);
                 for (int i = 0; i < 64; i++) { Sc.Arm(c, sc); Sc.FlushAll(c, sc); }        // warm: ArrayPool, JIT
-                foreach (var k in c.Cache.Keys) c.Cache.TryRemove(k, out _);
+                foreach (var k in c.Cache.Keys) c.Cache.TryRemove(k);
                 for (int i = 0; i < K; i++) { Sc.Arm(c, sc); Sc.FlushAll(c, sc); }
                 int added = c.Cache.Count;
-                double wire = added > 0 ? c.Cache.Values.Average(p => p.Header.Size + 20.0) : 0;
+                double wire = added > 0 ? c.Cache.AverageDatagram() : 0;
                 long with = Settle();
-                foreach (var k in c.Cache.Keys) c.Cache.TryRemove(k, out _);
+                foreach (var k in c.Cache.Keys) c.Cache.TryRemove(k);
                 long without = Settle();
                 GC.KeepAlive(c);
 
@@ -378,7 +378,7 @@ namespace NetE2E
                                 for (int r = 0; r < R; r++) sock.SendTo(refBuf, wireSize, SocketFlags.None, cs[r].S.EndPointS2C);
                                 tS += Stopwatch.GetTimestamp() - t0;
 
-                                if ((it & 15) == 0) for (int r = 0; r < R; r++) { uint cur = cs[r].CurSeq; var cache = cs[r].Cache; while (trimLo[r] + 8 < cur) cache.TryRemove(trimLo[r]++, out _); }
+                                if ((it & 15) == 0) for (int r = 0; r < R; r++) { uint cur = cs[r].CurSeq; var cache = cs[r].Cache; while (trimLo[r] + 8 < cur) cache.TryRemove(trimLo[r]++); }
                             }
                         };
                         U.Warm(() => body(Math.Max(100, rounds / 5)), 3);

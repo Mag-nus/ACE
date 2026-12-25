@@ -1,23 +1,28 @@
 ================================================================================
 ACE.Server/Managers - BUG REPORT
 ================================================================================
-Scope   : Source/ACE.Server/Managers  (15 files, ~9,400 lines)
-          WorldManager, LandblockManager, PlayerManager, HouseManager,
-          AllegianceManager, EventManager, ServerManager, GuidManager,
-          InboundMessageManager, DDDManager, PropertyManager, EmoteManager,
-          SocketManager, ServerPerformanceMonitor
+Scope   : Source/ACE.Server/Managers  (14 files, ~8,950 lines)
+          AllegianceManager, DDDManager, EventManager, GuidManager,
+          HouseManager, LandblockManager, PlayerManager, PropertyManager,
+          QuestManager, RecipeManager, ServerManager, WorldManager,
+          ServerPerformanceMonitor. Two from other folders are covered here
+          too: InboundMessageManager (Network/Managers) and EmoteManager
+          (WorldObjects/Managers).
 Date    : 2026-07-25
 Companion document: perf-managers.txt
 
 VERIFICATION
-  CHECKED AGAINST THE WORLD DATABASE (2026-12-14) : M.5
-  TRACED BUT NOT RE-VERIFIED : all others. Spot-check before fixing.
+  Every finding was read again on 2026-12-24 against master 6c95d9667.
+  Line numbers are of that master. Of Section D, D.8 was not traced again.
+  CHECKED AGAINST THE WORLD DATABASE : M.5 (2026-12-14), M.6, M.9 and M.10
+    (2026-12-24)
+  SEEN IN A RUN : M.0a, M.16, M.17, M.19, M.20. All others: by reading only.
 
 SECTION 0 - FINDINGS FROM THE INITIAL SWEEP (folded in)
 ================================================================================
 
 M.0a [HIGH] The main tick loop has no exception isolation
-     WorldManager.cs:330-396, with LandblockManager.cs:387-388
+     WorldManager.cs:342-405, with LandblockManager.cs:398-399
 
      The entire `while (!pendingWorldStop)` loop in UpdateWorld has ZERO
      try/catch, and LandblockManager.TickMultiThreadedWork runs a
@@ -36,14 +41,24 @@ M.0a [HIGH] The main tick loop has no exception isolation
 
      The same defect is in bugs-entity-server.txt E.0d (ActionQueue). It is
      the single most consequential issue in the codebase.
-     CHECKED 2026-12-09 on master a3e62c01f: still open. Two entry points
+     OBSERVED 2026-12-21, twice, in the load tests (loadtest-plan.txt C.28):
+     the database host went away for a while and the server process ended.
+     WorldDatabaseWithEntityCache.GetCachedQuest threw
+     RetryLimitExceededException, once out of a death emote in TickPhysics
+     (QuestManager.IsMaxSolves:284, from Stamp:488) and once out of a
+     heartbeat emote in Landblock.TickSingleThreadedWork
+     (QuestManager.GetNextSolveTime:339). So any read of a world row that is
+     not cached yet ends the server when the database does not answer.
+     CHECKED 2026-12-24 on master 6c95d9667: still open. These entry points
      are guarded and are not part of it: a message or game-action handler
-     that throws is caught and logged (InboundMessageManager.cs:104, :136),
-     and so is the UDP receive thread (ConnectionListener.cs:149).
-     Not guarded: whatever a
-     handler queues for later (action chains, WorldManager.ActionQueue,
-     database callbacks), DelayManager, PlayerManager.Tick, the landblock
-     ticks, and NetworkManager.DoSessionWork (try/finally, no catch).
+     (InboundMessageManager.cs:104, :136), a session's outbound tick
+     (Session.cs:173), the UDP receive thread (ConnectionListener.cs:149),
+     and a database callback while it runs on the database thread
+     (SerializedShardDatabase.cs:60).
+     Not guarded: whatever a handler or callback queues for later (action
+     chains, WorldManager.ActionQueue), DelayManager, PlayerManager.Tick,
+     the landblock ticks, and the loop in NetworkManager.DoSessionWork that
+     drops sessions (NetworkManager.cs:370-379).
      SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
      built: about 60 lines. A try/catch with a log at about ten places: each
      action in ActionQueue.RunActions (ActionQueue.cs:37) and in
@@ -68,18 +83,25 @@ M.0b [MEDIUM] Allegiances dictionary raced between world and console threads
      in a loop and then `foreach (var allegiance in AllegianceManager.Allegiances.Values)`
      (lines 4513, 4582) without .ToList().
 
-     FAILURE: running @fix-allegiances at the console while any player logs in
-     or out mutates and enumerates the same non-thread-safe dictionary from two
-     threads - which can throw "Collection was modified" mid-enumeration or, in
-     the worst case, corrupt the dictionary's internal state.
+     FAILURE: running fix-allegiances at the console while a player logs in,
+     swears or breaks mutates and enumerates the same non-thread-safe
+     dictionary from two threads - which can throw "Collection was modified"
+     mid-enumeration or, in the worst case, corrupt the dictionary's internal
+     state. show-allegiances is on the console thread only when it is typed
+     there; in the game it runs on the world thread.
 
-M.0c [MEDIUM] List.Add inside Parallel.ForEach without a lock
-     DDDManager.cs:91
+M.0c [LOW] Dictionary.TryAdd inside Parallel.ForEach without a lock
+     DDDManager.cs:82
 
-     An unsynchronised List<uint>.Add is called from inside a Parallel.ForEach
-     over datDatabase.AllFiles. Concurrent writes to a non-thread-safe List can
-     drop entries, produce a torn internal state, or throw
-     IndexOutOfRangeException.
+     Iterations[type] is a plain Dictionary, and the parallel loop over the
+     dat's files adds to it without a lock.
+     REACH: a custom dat only, and only with DDD.EnableDATPatching (default
+     off). Lines 71-72 have already entered every iteration from 1 to the
+     dat's own, so the call changes nothing unless a file's iteration lies
+     outside that range. The Add at line 91 is safe: the values are
+     ConcurrentBag<uint>.
+
+     FIX: a ConcurrentDictionary.
 
 M.0d [LOW] set-shutdown-interval has no effect on an in-progress shutdown
      ServerManager.cs:100, with AdminShardCommands.cs:47-73
@@ -97,77 +119,6 @@ M.0d [LOW] set-shutdown-interval has no effect on an in-progress shutdown
 
 SECTION A - HIGH SEVERITY
 ================================================================================
-
-M.2  Unguarded IPlayer.Account deref breaks ALL character creation
-     PlayerManager.cs:195, 422, 458, 495, 904
-
-     Initialize (line 68) explicitly tolerates Account == null and still places
-     that character into offlinePlayers/playerNames, but five call sites
-     dereference Account without a guard.
-
-     FAILURE: a character biota whose auth-DB account row was deleted (manual
-     DB cleanup, failed account deletion, restored shard DB against a newer
-     auth DB). IsAccountAtMaxCharacterSlots (line 905) enumerates ALL offline
-     players, so it throws NullReferenceException on EVERY character-creation
-     attempt server-wide - one orphaned character blocks character creation for
-     everyone.
-
-     FIX: null-check Account at all five sites, or skip account-less players
-     during load.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: about 8 lines for the five sites. Seven lines read Account there:
-     195, 198, 422, 458, 495, 904 and 905.
-
-M.3  Unguarded FindByGuid result in house eviction
-     HouseManager.cs:455-462, 502, 514
-
-     HandleEviction calls PlayerManager.FindByGuid(playerGuid, out isOnline)
-     and never null-checks - unlike the sibling HandleRentPaid at line 391,
-     which does.
-
-     FAILURE: the owner's character is deleted but the house biota still has
-     HouseOwner set. HouseManager.Tick -> ProcessRent -> HandleEviction ->
-     NullReferenceException on the world-tick thread, which has no try/catch
-     (see M.0a), so this kills the process. WHERE it throws depends on config:
-     with house rent disabled, at player.HousePurchaseTimestamp (460) BEFORE the
-     house is freed; with rent enabled - the common case - at player.HouseInstance
-     (502) AFTER lines 472-498 have already cleared HouseOwner / MonarchId /
-     permissions, reset the slumlord and returned the house to HouseList.
-
-     FIX - AND A TRAP (verified 2026-11-22): do NOT mirror HandleRentPaid's
-     "null-check and return". That sibling has no house-level work to protect;
-     HandleEviction does. An early return before line 472 leaves a deleted
-     owner's house permanently owned - strictly worse than the crash it
-     replaces, and silent. Guard each `player` use individually (460-468,
-     502-510, 514, 521, 526-554) so the house-level eviction at 472-498 and
-     512-519 always runs; when player is null, skip the rent re-queue branch and
-     fall through to eviction. This is not a one-line change.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: about 25 lines. HandleEviction reads `player` at about twelve
-     places over 100 lines.
-
-M.4  SlumlordCallbacks dictionary raced between world and thread-pool threads
-     HouseManager.cs:43, 759-767, 772-783
-
-     SlumlordCallbacks is a plain Dictionary with no lock. RegisterCallback is
-     driven from HouseManager.Tick on the world thread, while
-     OnInitialInventoryLoadCompleted fires from SlumLord.cs:191 <- Container.cs:196
-     <- landblock object creation, which Landblock.Init (Landblock.cs:189) runs
-     on a Task.Run thread-pool thread.
-
-     FAILURE: concurrent Add/Remove corrupts the bucket chain - either an
-     infinite loop inside the dictionary or IndexOutOfRangeException. The file's
-     own comment at line 632 acknowledges this hazard, but only for
-     HandlePlayerDelete.
-
-     FIX: ConcurrentDictionary, or marshal callbacks via
-     WorldManager.EnqueueAction.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: about 10 lines: a lock in RegisterCallback and
-     OnInitialInventoryLoadCompleted, with the callbacks taken out under it and
-     run outside it. A ConcurrentDictionary alone does not cover it, because
-     the List<HouseCallback> inside is added to and walked from the same two
-     threads.
 
 M.5  Mutually-recursive emotes bypass the loop guard and kill the process
      WorldObjects/Managers/EmoteManager.cs:1608
@@ -194,8 +145,10 @@ M.5  Mutually-recursive emotes bypass the loop guard and kill the process
        teleport. Weenies 53025, 53249 and 53250 (76) end in StampQuest,
        CastSpellInstant and TeleportTarget. InqOwnsItems runs its result set
        nested, with no delay (EmoteManager.cs:593).
-     - Weenie 53451 has a chain of 102 sets with delays in it. Whether a
-       delay resets Nested was not checked.
+     - Weenie 53451 has a chain of 102 sets with delays in it. A delay ends
+       the nesting: the next set is run later from an ActionChain, the call
+       returns and each outer set counts itself down (EmoteManager.cs:
+       1624-1637, 1688-1691; by reading).
      - 27 weenies have a cycle of sets, and 7 of them a cycle with no delay
        through two or more sets. The ones read (21720, 37 sets; 43403 to
        43406, 14 sets) stop on the player's state, not on a counter. Whether
@@ -211,49 +164,104 @@ M.5  Mutually-recursive emotes bypass the loop guard and kill the process
 SECTION B - MEDIUM SEVERITY
 ================================================================================
 
-M.6  Unseeded HouseType aborts HouseManager startup
+M.3  Unguarded FindByGuid result in house eviction
+     HouseManager.cs:455-462, 502, 514
+
+     HandleEviction calls PlayerManager.FindByGuid(playerGuid, out isOnline)
+     and never null-checks - unlike the sibling HandleRentPaid at line 391,
+     which does.
+
+     FAILURE: NullReferenceException on the world thread, which has no
+     try/catch (M.0a), so the process ends. It throws at
+     player.HouseInstance (502), AFTER lines 472-498 have cleared the house's
+     owner and permissions, reset the slumlord and returned the house to
+     HouseList. With house rent switched off, an eviction that is not forced
+     throws earlier, at player.HousePurchaseTimestamp (460).
+     REACH (by reading, not run): the admin command @deletecharacter on an
+     offline character that owns a house. It queues the eviction and takes
+     the character out of PlayerManager one tick later (CharacterCommands.cs:
+     96-100). If the house's landblock is not loaded, the eviction waits for
+     the slumlord's inventory from the database (724-733) and then finds no
+     player. No way without an admin was found: startup skips a house whose
+     owner is gone (138-143), and a character that its player deletes is
+     evicted at once and stays in PlayerManager for char_delete_time.
+
+     FIX - AND A TRAP (verified 2026-11-22): do NOT mirror HandleRentPaid's
+     "null-check and return". That sibling has no house-level work to protect;
+     HandleEviction does. An early return before line 472 leaves a deleted
+     owner's house permanently owned - strictly worse than the crash it
+     replaces, and silent. Guard each `player` use individually (460-468,
+     502-510, 514, 521, 526-554) so the house-level eviction at 472-498 and
+     512-519 always runs; when player is null, skip the rent re-queue branch and
+     fall through to eviction. This is not a one-line change.
+     SIZED 2026-12-14, not built: about 25 lines. HandleEviction reads
+     `player` at about twelve places over 100 lines.
+
+M.4  House callbacks run on landblock threads and race with each other
+     HouseManager.cs:43, 759-767, 772-783
+
+     SlumlordCallbacks is a plain Dictionary with no lock. A slumlord's
+     inventory load ends in an action on its landblock's queue (Container.cs:
+     93-96, 196; SlumLord.cs:189-192; Landblock.cs:480), and landblock groups
+     run those queues in parallel. So OnInitialInventoryLoadCompleted looks
+     up (776) and removes (781) on a landblock thread.
+     RegisterCallback does not race with that: all its callers are on the
+     world thread, which waits while the groups tick.
+
+     FAILURE: two slumlords in two groups that finish loading in the same
+     tick, each with a callback waiting, change the dictionary at once, which
+     can corrupt it. The callbacks themselves (HandleRentPaid,
+     HandleEviction) also run there and change RentQueue,
+     TotalOwnedHousingByType and HouseList (bugs-entity-server.txt E.11),
+     which have no lock either. The comment at line 632 names this hazard,
+     but only for HandlePlayerDelete.
+     Needs MultiThreadedLandblockGroupTicking, which Config.js.example sets.
+
+     FIX: let OnInitialInventoryLoadCompleted queue the lookup and the
+     callbacks with WorldManager.EnqueueAction. That covers the dictionary,
+     RentQueue and HouseList in one place. A lock or a ConcurrentDictionary
+     on SlumlordCallbacks alone leaves the callbacks' own data open. Not
+     built; that nothing depends on the callback running in the same tick is
+     by reading only.
+
+M.6  [LOW] Unseeded HouseType aborts HouseManager startup
      HouseManager.cs:208, 52-55
 
      TotalOwnedHousingByType[house.HouseType]++ only seeds Apartment, Cottage,
      Villa and Mansion. HouseType.Undef (value 0) is a real case - House.cs:695
      explicitly maps hook limits for Undef.
 
-     FAILURE: a slumlord whose house biota lacks HouseType throws
+     FAILURE: an owned house whose biota lacks HouseType throws
      KeyNotFoundException inside BuildRentQueue, aborting
-     HouseManager.Initialize at startup.
+     HouseManager.Initialize at startup. Buying one throws at the same line.
+     REACH: custom content. Of the 6,275 house weenies of the world database
+     one has no HouseType (9548, "house"), and it is not placed in the world.
 
      FIX: seed all enum values, or use TryGetValue / GetValueOrDefault.
 
-M.7  House permanently lost from the rent queue on a dropped callback
+M.7  A house can drop out of the rent queue until the next restart
      HouseManager.cs:344-357
 
-     Tick performs RentQueue.Remove(nextEntry) and
-     DecrementTotalOwnedHousingByType BEFORE calling ProcessRent, which is
-     asynchronous (GetHouse -> RegisterCallback).
+     Tick takes the entry out of RentQueue and calls
+     DecrementTotalOwnedHousingByType BEFORE ProcessRent, whose work waits
+     for a callback (GetHouse -> RegisterCallback). Only HandleRentPaid puts
+     the entry back.
 
-     FAILURE: if the callback never runs - the house sits on an unloaded
-     landblock and House.Load's detached slumlord never raises
-     OnInitialInventoryLoadCompleted - the house is permanently absent from the
-     rent queue until restart. No rent is collected and no eviction occurs, and
-     the callback leaks in SlumlordCallbacks forever.
+     FAILURE: no rent is collected and no eviction happens for that house
+     until a restart. It is lost when
+     - the database load of the slumlord's inventory throws: the exception is
+       logged, the callback never runs and stays in SlumlordCallbacks
+       (SerializedShardDatabase.cs:60-65);
+     - the landblock is loaded but has no such house: GetHouse only logs
+       (752-753);
+     - HandleRentPaid returns early: the next rent date is not later than the
+       current one (402-406).
+     Each of the last two leaves a line in the log.
 
-     FIX: re-queue on callback timeout, or only remove once the callback
-     completes.
+     FIX: put the entry back on each of these paths, or take it out only when
+     the callback has done its work.
 
-M.8  Player can end up in NEITHER online nor offline dictionary
-     PlayerManager.cs:408-418, 445-454
-
-     Both switch methods remove from the source dictionary first, then
-     `return false` if the TryAdd to the destination fails.
-
-     FAILURE: the character is left in neither dictionary while playerNames
-     still holds a stale reference. It becomes invisible to
-     GetOnlinePlayer/GetOfflinePlayer - so it can never be saved or logged out -
-     yet FindByName still resolves it. Effectively a leaked, unsaveable player.
-
-     FIX: roll back the removal before returning false.
-
-M.9  Null-deref inside the log call that reports a null message
+M.9  [LOW] Null-deref inside the log call that reports a null message
      EmoteManager.cs:1784
 
      The "message was null" warning formats source.Name / target.Name
@@ -265,9 +273,13 @@ M.9  Null-deref inside the log call that reports a null message
      NullReferenceException inside the logging call itself - so the diagnostic
      intended to report the problem becomes the crash.
 
+     REACH: custom content. The world database has two texts that are NULL, both
+     a Tell of one weenie after a quest check, where the player is the target.
+     Actions of other types never get there.
+
      FIX: use ?.Name in the log string.
 
-M.10 Empty emote action list latches IsBusy permanently
+M.10 [LOW] Empty emote action list latches IsBusy permanently
      EmoteManager.cs:1604-1606
 
      IsBusy = true is set, then emoteSet.PropertiesEmoteAction.ElementAt(emoteIdx)
@@ -275,25 +287,14 @@ M.10 Empty emote action list latches IsBusy permanently
 
      FAILURE: a PropertiesEmote row with zero action rows throws
      ArgumentOutOfRangeException with IsBusy latched true and Nested already
-     incremented. That world object can never run another emote for the
-     remainder of the server's uptime.
+     incremented. Where a message handler catches it, that world object can
+     never run another emote for the remainder of the server's uptime.
+     Anywhere else the process ends (M.0a).
+     REACH: custom content. None of the 71,719 emote sets of the world database
+     is without an action.
 
      FIX: bail out - restoring Nested and IsBusy - when
      PropertiesEmoteAction.Count == 0.
-
-M.11 GUID exhaustion check can be skipped, allocating outside the player range
-     GuidManager.cs:81, 241
-
-     Exhaustion is tested with `current == max`, but the constructor sets
-     `current = dbMax + 1`, which can be `max + 1`.
-
-     FAILURE: if a shard's highest player GUID ever equals ObjectGuid.PlayerMax,
-     current skips past the sentinel and allocation silently continues OUTSIDE
-     the player range (0x60000000+), where ObjectGuid.IsPlayer() returns false.
-     Players allocated there would be misclassified throughout the codebase.
-
-     FIX: use `>=`. Related: Current()/Min()/Max() at lines 101-114 and 262-275
-     read `current` outside the lock.
 
 M.15  Crafting result is created after the ingredients are destroyed, and the
      inventory add result is discarded
@@ -363,6 +364,53 @@ M.19 Going offline queries the database twice on the world thread
 SECTION C - LOW SEVERITY
 ================================================================================
 
+M.2  Unguarded IPlayer.Account deref breaks two admin commands
+     PlayerManager.cs:195, 198, 422, 458, 495, 904, 905
+
+     Initialize (line 68) explicitly tolerates Account == null and still places
+     that character into offlinePlayers/playerNames, but seven lines
+     dereference Account without a guard.
+
+     REACH: a character whose account row is gone from the auth database
+     (manual cleanup, a restored shard database against a newer auth one).
+     Then, by reading:
+     - IsAccountAtMaxCharacterSlots (904-905) reads the account of every
+       player, so it throws every time. Its only callers are in the admin
+       command @bornagain (AdminCommands.cs:1801, 1811, 1822), which can then
+       restore nobody. Creating a character does not call it.
+     - @deletecharacter on such a character throws at 495, in an action on
+       the world's queue, so the process ends (M.0a).
+
+     FIX: null-check Account at these lines, or skip account-less players
+     during load. SIZED 2026-12-14, not built: about 8 lines.
+
+M.8  Player can end up in NEITHER online nor offline dictionary
+     PlayerManager.cs:408-418, 445-454
+
+     Both switch methods remove from the source dictionary first, then
+     `return false` if the TryAdd to the destination fails.
+
+     FAILURE: the character is left in neither dictionary while playerNames
+     still holds a stale reference. It can never be saved or logged out, yet
+     FindByName still resolves it.
+     REACH: none found. It needs the character in both dictionaries at once,
+     which the code says "should never happen".
+
+     FIX: roll back the removal before returning false.
+
+M.11 GUID exhaustion check can be skipped, allocating outside the player range
+     GuidManager.cs:81, 241
+
+     Exhaustion is tested with `current == max`, but the constructor sets
+     `current = dbMax + 1`, which can be `max + 1`.
+
+     FAILURE: allocation silently continues OUTSIDE the range (players:
+     0x60000000 and up), where ObjectGuid.IsPlayer() returns false.
+     REACH: needs the highest id in the shard database to be exactly the last
+     one of the range (ObjectGuid.PlayerMax or DynamicMax).
+
+     FIX: use `>=`.
+
 M.12 Struct-vs-string comparison is always false
      PropertyManager.cs:39
 
@@ -384,7 +432,8 @@ M.13 ServerPerformanceMonitor.Reset() is a guaranteed no-op
 
 M.16 Landblock-group log lines print every landblock's type name instead of
      the group summary  [OBSERVED]
-     LandblockManager.cs:723, 725, 732, 738
+     LandblockManager.cs:753, 755, 762, 768; the same at Landblock.cs:922-923
+     and 1041-1042
 
      The four "[LANDBLOCK GROUP] TrySplit for / split for old / split and new"
      calls pass the LandblockGroup itself as a message argument.
@@ -392,9 +441,10 @@ M.16 Landblock-group log lines print every landblock's type name instead of
      which log4net's WarnFormat/DebugFormat used. But LandblockGroup is also
      IEnumerable<Landblock>, and the Microsoft.Extensions.Logging formatter
      enumerates IEnumerable arguments and joins the items, so ToString is
-     never called. Since #4558 (2026-11-29) Serilog renders these lines. Its
-     converter also turns an IEnumerable argument into a list of its items,
-     so the bug should remain; not yet re-checked on a Serilog build.
+     never called. Since #4558 (2026-11-29) Serilog renders these lines, and
+     its converter also turns an IEnumerable argument into a list of its
+     items. SEEN there too (run 20261221-2022-q38b-full-2): of 14 such lines
+     10 have the type name and none has the bounds.
      Landblock has no ToString, so each line is "ACE.Server.Entity.Landblock, "
      repeated once per landblock. On the outdoor load test (perf-physics.txt
      S.1) one line was 36 KB, for a group of ~5,000 landblocks. The lines
@@ -407,8 +457,8 @@ M.16 Landblock-group log lines print every landblock's type name instead of
      Landblock.ToString and keep the enumeration.
 
 M.17 Shutdown can queue a landblock for unloading twice  [OBSERVED]
-     ServerManager.cs:185; LandblockManager.cs:681-683, 691-758, 778-789;
-     Landblock.cs:549-550
+     ServerManager.cs:191; LandblockManager.cs:707-710, 717-792, 809-823;
+     Landblock.cs:584-592
 
      Shutdown calls AddAllActiveLandblocksToDestructionQueue on the shutdown
      thread while the world thread keeps ticking. The destruction queue is a
@@ -429,7 +479,7 @@ M.17 Shutdown can queue a landblock for unloading twice  [OBSERVED]
 
 M.20 A shutdown waits for the database loads of logins it will refuse
      [MEASURED on vm8, 2026-12-08, run 163]
-     CharacterHandler.cs:206-210; WorldManager.cs:94-113, 116-125;
+     CharacterHandler.cs:206-210; WorldManager.cs:95-114, 116-125;
      ServerManager.cs:221-228; SerializedShardDatabase.cs:25, 177-184
 
      CharacterEnterWorld refuses when ShutdownInProgress is set. A request
@@ -468,9 +518,9 @@ D.1  PlayerHouse.RentDue is captured once in the constructor, so
 D.2  PlayerManager.Tick:125 `first.Session.logOffRequestTime` - Player.Session
      is { get; } and always assigned in the constructor, so there is no NRE
      despite the defensive `?.` at line 141.
-D.3  WorldObject.cs:895 guards RecycleDynamicGuid with Guid.IsDynamic(), so
+D.3  WorldObject.cs:899 guards RecycleDynamicGuid with Guid.IsDynamic(), so
      static and player GUIDs cannot leak into the dynamic pool.
-D.4  LandblockManager.ProcessPendingLandblockGroupAdditions:232-238 removes
+D.4  LandblockManager.ProcessPendingLandblockGroupAdditions:243-250 removes
      merged groups highest-index-first, so the surviving index [0] stays valid.
      No index skew.
 D.5  InboundMessageManager.DefineMessageHandlers:61 overwrites duplicate
@@ -524,15 +574,15 @@ D.10 (was M.1) UpdatePKStatusForAllPlayers writes NPK to OFFLINE players in
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. M.2  Account null-check - one orphaned character blocks character creation
-          server-wide, and the fix is five null guards.
+  1. M.0a  Exception isolation: it decides whether M.2 and M.3 cost a
+          log line or the whole server.
   2. M.5  Emote mutual recursion - uncatchable process kill reachable from
           ordinary world content. Measure the stack first: the limit has to
           clear the 79 sets that real content nests.
-  3. M.3, M.4 - the HouseManager NRE and the raced callback dictionary, both of
-          which land on the unprotected world-tick thread.
-  4. M.8, M.11 - state-integrity fixes (leaked player, GUID range escape).
-  5. M.19 - database queries on the world thread at every logout.
+  3. M.19 - database queries on the world thread at every logout.
+  4. M.15 - a full pack loses the crafted item and the ingredients.
+  5. M.3, M.4 - house eviction without a player, and house callbacks on
+          landblock threads.
   6. Remaining medium and low items.
 
 ================================================================================

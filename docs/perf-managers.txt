@@ -1,61 +1,58 @@
 ================================================================================
 ACE.Server/Managers - PERFORMANCE REPORT
 ================================================================================
-Scope   : Source/ACE.Server/Managers  (15 files, ~9,400 lines)
+Scope   : Source/ACE.Server/Managers  (14 files, ~8,950 lines)
 Date    : 2026-07-25
 Companion document: bugs-managers.txt
 
-UNPROFILED. Reasoned from reading call paths and weighting by call frequency,
-not from measurement. Validate against the in-tree ServerPerformanceMonitor
-counters before optimising.
-Exception: Section G (P.14) was measured on a live shard, 2026-11-26.
+Read again on 2026-12-24 against master 6c95d9667; line numbers are of that
+master.
+UNPROFILED but for this: P.0b, P.8 and P.11 have shares from load-test run
+169, and P.14 comes from heap dumps. The rest is reasoned from reading call
+paths and weighting by call frequency. Validate against the in-tree
+ServerPerformanceMonitor counters before optimising.
 
-*** IMPORTANT FINDING ABOUT THIS CHECKOUT ***   [VERIFIED DIRECTLY]
-  Source/ACE.Server/Config.js:51 sets
-
-      "ServerPerformanceMonitorAutoStart": true
-
-  while Config.js.example ships it as false (line 54). So on THIS checkout the
-  performance monitor is running by default, and every finding below about
-  monitor overhead is live rather than hypothetical. If you are not actively
-  reading /serverperformance, setting this back to false is the single cheapest
-  change in this document.
+THE MONITOR is off by default (ACE.Common/GameConfiguration.cs:22;
+Config.js.example:54), but the comment in Config.js.example recommends it for
+servers. P.1, P.2 and P.4 cost something only while it runs. P.3 always does.
 
 CALL-FREQUENCY MODEL (established by reading WorldManager.UpdateWorld)
-  OUTER  ~1000Hz  - the while loop; it only Thread.Sleep(1)s when the
+  OUTER  <=~1000Hz - the while loop; it only Thread.Sleep(1)s when the
                     rate-limited game world did not update. Hosts
                     PlayerManager.Tick, InboundMessageQueue.RunActions,
                     ActionQueue.RunActions, DelayManager.RunActions,
                     NetworkManager.DoSessionWork, ServerPerformanceMonitor.Tick
-  WORLD   30-60Hz  - inside UpdateGameWorld: LandblockManager.Tick,
+                    An upper bound: with Sleep(1) it did 626-705/s on the
+                    load-test VM (perf-network.txt NT.1).
+  WORLD  up to 60Hz - inside UpdateGameWorld: LandblockManager.Tick,
                     HouseManager.Tick
   STARTUP once
-Anything on OUTER runs roughly 20x more often than anything on WORLD. That
+Anything on OUTER runs 10-20x more often than anything on WORLD. That
 distinction drives the ordering below.
 
 SECTION 0 - FINDINGS FROM THE INITIAL SWEEP (folded in)
 ================================================================================
 
 P.0a  THE STRUCTURAL MULTIPLIER - why everything on the outer loop matters
-      WorldManager.cs:389-390
+      WorldManager.cs:401-402
 
           if (!gameWorldUpdated)
               Thread.Sleep(sessionCount == 0 ? 10 : 1);
 
-      The game world updates at 30-60Hz (rate-limited inside UpdateGameWorld),
+      The game world updates at up to 60Hz (rate-limited in UpdateGameWorld),
       but the OUTER loop spins at up to ~1000Hz whenever any player is
       connected. Everything not behind the rate limiter - most importantly
       NetworkManager.DoSessionWork, PlayerManager.Tick,
       InboundMessageQueue.RunActions, ActionQueue.RunActions,
       DelayManager.RunActions and ServerPerformanceMonitor.Tick - therefore
-      runs roughly 1000 times per second.
+      runs up to 1000 times per second.
 
       This multiplier is the reason findings P.1-P.6 in this report are ranked
       as highly as they are, and it is a prerequisite for interpreting the rest
       of the document.
 
 P.0b  Full LINQ sort of every landblock group, every frame
-      LandblockManager.cs:375
+      LandblockManager.cs:386 (324 in TickPhysics)
 
           var partitioner = Partitioner.Create(
               landblockGroups.OrderByDescending(r => r.Count)
@@ -105,7 +102,7 @@ P.0b  Full LINQ sort of every landblock group, every frame
       tick's time needs a load test.
 
 P.0c  Time.GetUnixTime() called once per LANDBLOCK instead of once per tick
-      LandblockManager.cs:388
+      LandblockManager.cs:399 (also 424 and 436)
 
           foreach (var landblock in landblockGroup)
               landblock.TickMultiThreadedWork(Time.GetUnixTime());
@@ -119,30 +116,30 @@ P.0c  Time.GetUnixTime() called once per LANDBLOCK instead of once per tick
       FIX: hoist to a single call per tick and pass the value down.
 
 P.0d  Per-frame Stopwatch allocation inside the parallel body
-      LandblockManager.cs:384 - a `new Stopwatch()` allocated per landblock
+      LandblockManager.cs:395 and 333 - a `new Stopwatch()` per landblock
       group per frame. FIX: make it a LandblockGroup field.
 ================================================================================
 
 
-SECTION A - INSTRUMENTATION OVERHEAD (OUTER, ~1000Hz)
+SECTION A - INSTRUMENTATION OVERHEAD (P.1, P.2, P.4: only while it runs)
 ================================================================================
 
 P.1  Triple redundant Stopwatch per instrumented phase
-     ServerPerformanceMonitor.cs:213-231, driven from WorldManager.cs:359-384
+     ServerPerformanceMonitor.cs:213-231, driven from WorldManager.cs:371-394
+     and NetworkManager.cs:364-380
 
      monitors5m, monitors1h and monitors24h are three separate RateMonitor
      objects, each with its own Stopwatch, all timing the IDENTICAL interval.
-     With 6 Restart/RegisterEventEnd pairs per outer tick that is
-     12 calls x 3 = 36 QueryPerformanceCounter reads plus 18
-     TimeSpan.TotalSeconds conversions per tick - roughly 36,000 QPC reads per
-     second.
+     With 6 Restart/RegisterEventEnd pairs in UpdateWorld and 2 in
+     DoSessionWork that is 16 calls x 3 = 48 QueryPerformanceCounter reads
+     plus 24 TimeSpan.TotalSeconds conversions per outer tick.
 
      FIX: use one Stopwatch, measure once, and feed the same elapsed double
      into all three TimedEventHistory objects. A straight 3x reduction with no
      behavioural change.
 
 P.2  ServerPerformanceMonitor.Tick polls DateTime.UtcNow three times per tick
-     ServerPerformanceMonitor.cs:148-186 (called from WorldManager.cs:384)
+     ServerPerformanceMonitor.cs:148-186 (called from WorldManager.cs:396)
 
      Up to 3,000 UtcNow calls per second purely to ask whether a 5-minute,
      1-hour or 24-hour window has expired.
@@ -151,32 +148,36 @@ P.2  ServerPerformanceMonitor.Tick polls DateTime.UtcNow three times per tick
      method behind a 1Hz RateLimiter.
 
 P.3  Instrumentation call sites are not cheaply disabled
-     WorldObject_Tick.cs:292, 374; Player_Tick.cs; Landblock.cs:439, 454, 474,
-     494, 516, 559
+     Landblock.cs:473-656; WorldObject_Tick.cs:315, 397-398;
+     Player_Tick.cs:298, 325-326, 431, 529-530
 
      Only the INSIDE of AddToCumulativeEvent checks IsRunning. The stopwatch
-     work at the call sites runs unconditionally: 7 Restart+Elapsed pairs per
-     landblock per frame, plus the Landblock Monitor5m/1h
-     Restart/Resume/RegisterEventEnd across all three phases, plus a
-     DateTime.UtcNow per landblock per frame near Landblock.cs:620.
+     work at the call sites runs unconditionally: 8 Restart+Elapsed pairs per
+     landblock per tick (7 on a dormant one), one per object that moves, plus
+     the Landblock Monitor5m/1h Restart/Resume/RegisterEventEnd across all
+     three phases. The same methods read DateTime.UtcNow four times per
+     landblock per tick (Landblock.cs:552, 602, 662, 668).
 
      FIX: hoist `if (ServerPerformanceMonitor.IsRunningCumulative)` to the call
-     sites so a disabled monitor costs zero rather than "cheap".
+     sites in Landblock.cs, so a disabled monitor costs zero rather than
+     "cheap". NOT in WorldObject_Tick.cs and Player_Tick.cs: the same reading
+     drives the slow-update log lines there, and ends a spell projectile whose
+     updates are slow five times (perf-worldobjects.txt P.11).
 
 P.4  Shared lock in AddToCumulativeEvent contended by parallel landblock threads
      ServerPerformanceMonitor.cs:250 - `lock (cumulative5m[i])`
 
-     Callers include WorldObject_Tick.cs:375 and Player_Tick.cs:326, 530 -
-     once per moving object per frame - plus 8 per landblock
-     (Landblock.cs:447-614). Every landblock-group worker thread contends on
-     the same lock object per event type, 30-60 times per second, multiplied by
-     every moving object.
+     Callers include WorldObject_Tick.cs:398 and Player_Tick.cs:326, 530 -
+     once per moving object per tick - plus 8 per landblock
+     (Landblock.cs:481-656). Every landblock-group worker thread contends on
+     the same lock object per event type, up to 60 times per second,
+     multiplied by every moving object.
 
      FIX: Interlocked.Add into a fixed-point long, or [ThreadStatic]
      accumulators summed in RegisterCumulativeEvents.
 
 
-SECTION B - OUTER-LOOP WORK THAT NEED NOT RUN AT 1000Hz
+SECTION B - OUTER-LOOP WORK THAT NEED NOT RUN ON EVERY ITERATION
 ================================================================================
 
 P.5  DelayManager allocates and locks every outer tick even when idle
@@ -214,25 +215,27 @@ P.7  Name lookups linear-scan every player despite an existing name index
      already answers this in O(1), as FindByName (line 522) demonstrates.
 
      Also: FindAllByMonarch (lines 598-599) scans all online plus all offline
-     players; IsAccountAtMaxCharacterSlots (lines 904-905) scans both
-     dictionaries when playerAccounts is already indexed by account.
+     players. IsAccountAtMaxCharacterSlots (lines 904-905) scans both
+     dictionaries, but only for the admin command @bornagain.
 
      Not per-tick - these run on chat, tell, login and admin paths - but each
      call is O(shard size) while holding a lock.
 
-     FIX: route all name lookups through playerNames; index the monarch and
-     account lookups.
+     FIX: route all name lookups through playerNames, which gives the same
+     answers (it is keyed by the name without the "+", and FindByName trims
+     it); index the monarch lookup.
 
 P.8  EmoteManager.GetEmoteSet runs a LINQ chain for every idle creature
      heartbeat
      WorldObjects/Managers/EmoteManager.cs:1521-1554
 
      Reached from Creature_Tick.cs:35 -> HeartBeat() (line 1905) ->
-     ExecuteEmoteSet for every non-awake creature roughly every 5 seconds. It
-     allocates up to 6 chained Where closures/iterators plus an OrderBy sort,
-     and calls GetCurrentMotionState plus RNG - even for the majority of
-     creatures that have no HeartBeat emote set at all. Cost scales with the
-     total number of emote rows on the weenie, not with active content.
+     ExecuteEmoteSet for every non-awake creature roughly every 5 seconds. A
+     creature whose weenie has no emotes at all returns at line 1517. For any
+     other it calls GetCurrentMotionState and the RNG and allocates four
+     chained Where closures/iterators plus an OrderBy sort, even when none of
+     its emote sets is a HeartBeat one. Cost scales with the total number of
+     emote rows on the weenie, not with active content.
 
      FIX: precompute a per-weenie category set or bitmask on the biota and
      early-out when HeartBeat is absent; replace the chain with one hand-rolled
@@ -241,13 +244,14 @@ P.8  EmoteManager.GetEmoteSet runs a LINQ chain for every idle creature
      O.9.
 
 P.9  Quest lookups are linear string scans
-     CharacterExtensions.cs:365; QuestManager.cs:142, 151, 427
+     ACE.Database/Models/Shard/CharacterExtensions.cs:365;
+     QuestManager.cs:142, 151, 427
 
      `FirstOrDefault(q => q.QuestName.Equals(..., OrdinalIgnoreCase))` over the
      whole registry under a ReaderWriterLockSlim. QuestManager has ~15 GetQuest
      call sites, most preceded by GetQuestName (line 495, a Substring
-     allocation). Runs per emote and per interaction, and the registries grow
-     unbounded with kill-task entries.
+     allocation when the name has an "@" comment). Runs per emote and per
+     interaction, and the registries grow unbounded with kill-task entries.
 
      FIX: a name-keyed dictionary.
 
@@ -255,8 +259,9 @@ P.10 PropertyManager getters do three hash lookups where one suffices
      PropertyManager.cs:102-103, 153-154, 203-204
 
      `ContainsKey(key)` followed by two indexer reads (.Item, .Description).
-     Called from per-movement and per-heartbeat code: Player_Tick.cs:92, 192;
-     Landblock.cs:302, 304, 323, 908.
+     Called per movement message (Player_Tick.cs:192), per tick of a player
+     who has a house (Player_Tick.cs:92), and when a landblock spawns its
+     encounters or gets a player's corpse (Landblock.cs:312, 314, 333, 1001).
 
      FIX: a single TryGetValue. (Property<T> is a struct, so there is no heap
      allocation here - that part is fine.)
@@ -266,11 +271,11 @@ SECTION D - PER-FRAME AND STARTUP
 ================================================================================
 
 P.11 Per-frame allocations in the LandblockManager tick methods (WORLD)
-     LandblockManager.cs:307, 322, 338, 384, 400
+     LandblockManager.cs:318, 333, 349, 395, 411
 
-     `new ConcurrentBag<WorldObject>()` every frame (line 307); `new Stopwatch()`
-     INSIDE the parallel body at lines 322 and 384, i.e. per landblock group
-     per frame; `landblockGroups.Sum(...)` LINQ per frame at lines 338 and 400.
+     `new ConcurrentBag<WorldObject>()` every tick (line 318); `new Stopwatch()`
+     INSIDE the parallel body at lines 333 and 395, i.e. per landblock group
+     per tick; `landblockGroups.Sum(...)` LINQ per tick at lines 349 and 411.
 
      FIX: reuse a pooled bag or thread-local lists; make the inner Stopwatch a
      LandblockGroup field; replace Sum with a for loop; and skip the efficiency
@@ -281,16 +286,17 @@ P.11 Per-frame allocations in the LandblockManager tick methods (WORLD)
      allocated bytes. Why the Stopwatch of the lambdas is not there was
      not looked into. What the tick methods do allocate is in P.0b.
 
-P.12 HouseManager startup is O(n^2) over slumlords (STARTUP)
-     HouseManager.cs:174, 107-124, 216, 224
+P.12 HouseManager startup is O(n^2) over owned houses (STARTUP)
+     HouseManager.cs:174, 107-124, 184, 224
 
-     `RentQueue.Any(...)` is a linear scan executed once per slumlord biota
-     inside BuildRentQueue; RemoveRentQueue (line 216) is likewise a
-     RemoveWhere. And QueryMultiHouse (line 224) re-issues
+     `RentQueue.Any(...)` is a linear scan executed once per owned house
+     inside BuildRentQueue. QueryMultiHouse (line 224) re-issues
      GetBiotasByType(SlumLord) - the same query BuildRentQueue just ran at
      line 117.
 
-     Startup-only, but minutes of it on a large shard.
+     Startup-only and NOT MEASURED. The scan compares one uint per entry;
+     House.Load for every owned house (line 184), with its own database
+     queries, probably costs more.
 
      FIX: a HashSet<uint> of house instances; pass the already-fetched list
      into QueryMultiHouse.
@@ -298,8 +304,9 @@ P.12 HouseManager startup is O(n^2) over slumlords (STARTUP)
 P.13 Minor, same family
      WorldObject_Generators.cs:407-411 calls IsEventAvailable, IsEventEnabled
      and IsEventStarted back to back - three dictionary lookups, each preceded
-     by GetEventName (EventManager.cs:171, a Substring allocation), plus a
-     Time.GetUnixTime(), per generator per update. One lookup would do.
+     by GetEventName (EventManager.cs:171, a Substring allocation when the
+     name has an "@" comment) - per update of a generator that has a
+     GeneratorEvent. One lookup would do.
 
 
 SECTION E - LOOKS EXPENSIVE BUT IS ACTUALLY COLD
@@ -312,7 +319,7 @@ E.1  HouseManager.Tick - rate-limited to once per minute (line 48), and then
      structured; the 30-60Hz GetSecondsToWaitBeforeNextEvent check is a single
      QPC read.
 E.2  LandblockManager.ProcessPendingLandblockGroupAdditions - called 3x per
-     world tick, but returns at line 196 before touching the write lock when
+     world tick, but returns at line 208 before touching the write lock when
      nothing is pending. The O(n^2) group merge inside runs only on landblock
      load.
 E.3  PlayerManager.GetAllOnline / GetAllPlayers / BroadcastToChannel* -
@@ -324,7 +331,7 @@ E.4  GuidManager.Alloc (lines 203-255, 77-95) - takes a lock and touches a
 E.5  ServerManager - no tick at all; entirely shutdown-driven.
 E.6  PropertyManager DB resync - a 5-minute System.Timers.Timer on its own
      thread (lines 42-45), off the world thread.
-E.7  ServerPerformanceMonitor.RegisterCumulativeEvents - 13 x 3 struct updates
+E.7  ServerPerformanceMonitor.RegisterCumulativeEvents - 13 x 3 updates
      per world tick; negligible beside P.1.
 E.8  EventManager, DDDManager, RecipeManager - lookup and startup driven, no
      per-tick work.
@@ -332,19 +339,16 @@ E.8  EventManager, DDDManager, RecipeManager - lookup and startup driven, no
 
 SECTION F - SUGGESTED PRIORITY
 ================================================================================
-  0. Set ServerPerformanceMonitorAutoStart back to false in Config.js unless
-     you are actively using it. Costs nothing and removes most of Section A.
-  1. P.1  One Stopwatch instead of three. Straight 3x on the most frequent
-          instrumentation path.
+  1. P.0b The group sort, the partitioner and the boxed enumerator: measured,
+          sized, about 3.4 MB/s under load.
   2. P.3  Guard the instrumentation call sites so a disabled monitor is free.
-  3. P.5, P.6 - stop doing idle work 1,000 times a second.
-  4. P.4  Interlocked or thread-local accumulators instead of a shared lock
-          contended by every landblock worker.
-  5. P.7  Route name lookups through the existing playerNames index.
-  6. P.8  Early-out for creatures with no HeartBeat emote set.
+  3. P.5, P.6 - stop doing idle work on every iteration of the main loop.
+  4. P.7  Route name lookups through the existing playerNames index.
+  5. P.8  Early-out for creatures with no HeartBeat emote set.
+  6. P.1, P.4 - for servers that run the monitor: one Stopwatch instead of
+          three, and no shared lock for the landblock workers.
   7. P.11, P.9, P.10, P.12, P.13 as follow-up.
-  8. P.14 (Section G, measured) is a memory item, ranked apart from the CPU
-     items above. It is the largest single item on a production heap.
+  P.14 (Section G) is a memory item, ranked apart from these.
 
 Measure with the ServerPerformanceMonitor counters
 (DoSessionWork_TickOutbound, UpdateGameWorld_Entire, PlayerManager_Tick) before
@@ -352,128 +356,52 @@ and after - noting the irony that P.1-P.4 are about the cost of those very
 counters.
 
 
-SECTION G - MEASURED ON A LIVE SHARD (2026-11-26)
+SECTION G - THE CHARACTERS IN MEMORY
 ================================================================================
-Source: FrostfACE, a live shard. 12 vCPU, Windows NT 10.0.17763, ~300 players
-online, 32,840 characters created, Server GC with DATAS (3 heaps). Two
-captures of the same build: one after 69h30m of uptime, and one 1h52m after a
-restart. Each had a PerfView heap snapshot (it walks the whole heap, then
-samples with per-type scale factors), 10 minutes of dotnet-counters, a
-1-minute CPU trace and a 30-second allocation-sampling trace.
+P.14 Every character's biota stays in memory for the life of the process,
+     and its spell book from its first login on
+     PlayerManager.cs:52-81, 448; OfflinePlayer.cs:70-90;
+     ShardDatabase.cs:772-829; BiotaConverter.cs:97-102
+     [MEASURED - heap dumps of load tests]
 
-P.14 Every character's full biota stays in memory for the life of the
-     process. On this shard their spellbooks are 40% of the live heap
-     PlayerManager.cs:52-80; ShardDatabase.cs:767-794;
-     BiotaConverter.cs:91-95; OfflinePlayer.cs:19
-     [MEASURED - two production heap snapshots]
+     PlayerManager.Initialize loads the biota of every character that is not
+     deleted, with every child table but the spell book, and keeps it in an
+     OfflinePlayer. A login reads the book (WorldManager.cs:110). A logout
+     wraps the same biota in a new OfflinePlayer, book included, until the
+     next restart. A character's book is a SortedList, 8 B a spell.
 
-     PlayerManager.Initialize calls GetAllPlayerBiotasInParallel (line 54).
-     That loads the full biota, every child table, of every character that
-     is not deleted. Line 58 wraps each one in an OfflinePlayer, which keeps
-     it until shutdown. Logging in builds the Player from that same object
-     (WorldManager.cs:96, 109), and logging out wraps it in a new
-     OfflinePlayer (PlayerManager.cs:448). So each character has exactly one
-     Biota in memory for the whole uptime, whether it is online or not.
+     MEASURED (loadtest-plan.txt C.23, runs 144-149; characters with ~3,700
+     spells): 12.7 kB for an offline character without its book, ~29 kB for a
+     book. For 30,000 characters that makes ~0.4 GB, and ~0.9 GB more if all
+     of them have logged in since the start.
 
-     The spellbook is the expensive part. BiotaConverter.cs:93 stores it as a
-     Dictionary<int, float>, which costs a 16-byte entry plus a 4-byte bucket
-     per spell, about 20 B. A character with 4,000 spells costs ~81 KB.
+     LEFT, not built:
+       (a) Drop the book at the logout. The save queued there reads the same
+           biota, so the book can go only after it, together with setting
+           Biota.SpellBookNotLoaded: a save of a biota with a null book and
+           without that mark DELETES its spell rows (BiotaUpdater.cs:139-164).
+       (b) A smaller book. GetOrAddKnownSpell defaults the probability to 2.0
+           (BiotaExtensions.cs:611), so a sorted int[] plus a small table of
+           other values would be ~16 KB at 3,700 spells. It needs a class of
+           its own. Only for characters: a monster rolls its spells in the
+           order they are held (Monster_Magic.cs:78).
+     The cached EF contexts of online players hold the same spells a second
+     time, as tracked rows: perf-database.txt Q.13.
 
-     MEASURED on FrostfACE:
+THE LIVE SHARD (2026-11-26), which other reports refer to
+     FrostfACE: 12 vCPU, Windows NT 10.0.17763, ~300 players online, 32,840
+     characters created, Server GC with DATAS (3 heaps). Two captures of the
+     same build: 1h52m after a restart and after 69h30m of uptime. Each had a
+     PerfView heap snapshot, 10 minutes of dotnet-counters, a 1-minute CPU
+     trace and a 30-second allocation-sampling trace.
                                               at 1h52m        at 69h30m
        live heap                               6.20 GB         6.09 GB
-       Entry<int, float>[] arrays over 10 KB   1.98 GB         1.98 GB
-         count (one per spellbook)             30,719          30,597
-       int[] bucket arrays over 10 KB          0.51 GB         0.51 GB
-       spellbooks in total                     2.49 GB  40%    2.49 GB  41%
-
-     The average entries array is 64.6 KB, ~4,040 slots, so nearly every
-     character here knows 3,400-4,800 spells. The sampled owner path is
-     Dictionary<int, float> <- Biota <- OfflinePlayer <- PlayerManager's
-     dictionaries. The 69h30m snapshot came without type names; its types
-     were matched to the named 1h52m snapshot by size, count and the sizes
-     along the owner chain.
-
-     It is a fixed cost paid at startup, not a leak. The live heap and the
-     spellbook total are the same at 2 hours and at 69 hours. The cost
-     scales with characters that are not deleted times the spells each one
-     knows, not with players online. How many spells characters know depends
-     on the shard: on one where they know few, the same code costs far less.
-
-     WHAT IT DOES NOT EXPLAIN: these arrays hold no object references, so
-     the GC never traces inside them and young collections do no work for
-     them. On the same process, gen0/gen1 collections came every ~1.8 s,
-     promoted ~5 MB each, and paused 23 ms on average at 1h52m (28.6 ms
-     average, 64 ms max at 69h30m), with a 9.7 GB gen2. The spellbooks'
-     share of those pauses was not measured; from the above, it is probably
-     very small.
-
-     STARTUP (not measured): the load reads every spell row through a
-     change-tracked EF context (ShardDatabase.cs:255, and perf-database.txt
-     Q.2) before converting it, ~120M rows on this shard (30.7K spellbooks
-     x ~4,000). After the restart, Total CPU Time was 1h50m at 1h52m of
-     uptime, against a steady state of 0.57 cores, so ~47 CPU-minutes were
-     spent elsewhere. Gen2 also held 3.3 GB of free space at 1h52m, against
-     ~1.1 GB on average at 69h30m. Both fit a heavy one-off load, but
-     neither was traced.
-
-     TO SIZE IT ON ANOTHER SHARD, run this on the shard database. It does
-     not pause the server:
-         SELECT COUNT(*) AS spells, COUNT(DISTINCT s.object_Id) AS characters
-         FROM biota_properties_spell_book s
-         JOIN `character` c ON c.id = s.object_Id
-         WHERE c.is_Deleted = 0;
-     The in-memory cost is spells x ~20 B.
-
-     FIX OPTIONS (both are PR branches since 2026-12-06, neither merged):
-       (a) A compact spellbook. Biota.PropertiesSpellBook is declared as
-           IDictionary<int, float> (ACE.Entity/Models/Biota.cs:30), and
-           every use in the tree goes through that interface (checked
-           2026-12-02; nothing casts it to Dictionary).
-           BUILT: PR branch spell-book-change (loadtest-plan.txt D.20 e;
-           the dump of load-test run 109 has 221 MB less for 4,488
-           characters): BiotaConverter gives a
-           character (ObjectGuid.IsPlayer) a SortedList<int, float>, 8 B
-           per spell. In a rig a 3,700-spell book keeps 29.7 KB where it
-           kept 81.1 KB, and the spell functions of BiotaExtensions give
-           the same answers. From the numbers above that is ~1.5 GB less
-           on this shard.
-           Only characters get it. A monster rolls its spells in the order
-           they are held (Monster_Magic.cs:78), and a SortedList would
-           change that order. Nothing reads a character's spells in order:
-           the client gets them through a SortedDictionary
-           (GameEventPlayerDescription.cs:327).
-           A lookup takes 26-28 ns where it took 8. A full book that gets
-           one more spell doubles its arrays (59 KB at 3,700 spells).
-           SMALLER STILL (not built): GetOrAddKnownSpell defaults the
-           probability to 2.0 (BiotaExtensions.cs:611), so a sorted int[]
-           plus a small table of other values would be ~16 KB. It needs a
-           class of its own.
-       (b) Do not keep spellbooks for characters that have not logged in.
-           BUILT: PR branch offline-player (loadtest-plan.txt D.20 l). The
-           start reads the characters without their spell rows, and a
-           login reads the book. The three couplings:
-           - Saving a biota whose PropertiesSpellBook is null DELETES all of
-             its spell rows (BiotaUpdater.cs:156-159), and offline biotas
-             with changes are saved hourly (SaveOfflinePlayersWithChanges,
-             line 154). The branch marks a biota read without its book
-             (Biota.SpellBookNotLoaded), and BiotaUpdater leaves its
-             spell rows alone.   [MEASURED: two save rigs]
-           - Login builds the Player from the cached offline biota
-             (WorldManager.cs:109). The branch reads the book there,
-             before DoPlayerEnterWorld runs.   [TESTED: one client]
-           - Nothing reads an offline character's spellbook: the compiler
-             listed every use of OfflinePlayer.Biota.   [VERIFIED]
-           A character that has logged in keeps its book after the logout,
-           until a restart. Dropping it at the logout is not built: the
-           save queued there reads the same biota.
-           On the load-test database (4,488 characters, 16.4 million spell
-           rows) the start's load of the characters takes 9 s where it
-           took 30, and they keep 65 MB where they kept 412.
-
-     The cached EF contexts of online players hold the same spellbooks a
-     second time, as tracked rows: ~0.3 GB more, perf-database.txt Q.13.
-
+         of it spell books                     2.49 GB         2.49 GB
+       free space in gen2                      3.3 GB          ~1.1 GB
+       gen0/gen1 pause, mean                   23 ms           28.6 ms
+     Gen2 was 9.7 GB, and a young collection came every ~1.8 s. The build is
+     older than #4585 and #4586: it kept the book of every character, at 20 B
+     a spell. No live shard has been measured since.
 
 ================================================================================
 END OF REPORT

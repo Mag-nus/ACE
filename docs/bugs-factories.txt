@@ -2,16 +2,19 @@
 ACE.Server/Factories - BUG REPORT
 ================================================================================
 Scope   : Source/ACE.Server/Factories  (116 files, ~69,900 lines)
-          LootGenerationFactory*, PlayerFactory, PlayerFactoryEx, WeenieFactory,
-          Tables/ (chance and loot tables), Entity/ (TreasureDeath,
-          TreasureRoll, ChanceTable)
+          LootGenerationFactory*, PlayerFactory, PlayerFactoryEx,
+          WorldObjectFactory, StarterGearFactory, Tables/ (chance and loot
+          tables), Entity/ (TreasureRoll, ChanceTable, LootSwap)
 Date    : 2026-07-25
 Companion document: perf-factories.txt
 
 VERIFICATION
   RUN IN A TEST (2026-12-14) : F.0a
-  TRACED BUT NOT RE-VERIFIED : all other findings below. Spot-check before
-  fixing.
+  READ AGAIN AGAINST THE CODE (2026-12-24, master 6c95d9667) : every finding.
+    A [LOW] in a title overrides the heading above it. The ratings follow who
+    can reach the code.
+  ASKED OF THE WORLD DATABASE (base v0.8.7, patch v0.9.287) : G.3 on
+    2026-12-14; F.2, F.3, F.7, F.8, F.9, G.1, G.13 and G.14 on 2026-12-24.
 
 FINDING FROM THE INITIAL SWEEP (folded in)
 
@@ -54,9 +57,10 @@ F.0a [LOW] A cantrip level rate of 0 makes the cantrip level roll throw
 
 RNG CONTRACT (verified by the audit)
   ACE.Common/ThreadSafeRandom.Next(int,int) calls random.Value.Next(min, max+1)
-  and is therefore INCLUSIVE OF BOTH BOUNDS. All 20 `Next(0, X.Count ...)` call
-  sites in Factories/ correctly use `- 1`, except PlayerFactoryEx.cs, which
-  uses a plain System.Random (exclusive) and is therefore also correct.
+  and is therefore INCLUSIVE OF BOTH BOUNDS. Of the 20 `Next(0, X.Count ...)`
+  call sites in Factories/, 12 use `- 1`, the 7 in PlayerFactoryEx.cs use a
+  plain System.Random (exclusive), and CloakChance.cs:142 leaves the `- 1` out
+  on purpose (N.13).
   NO off-by-one RNG bugs were found. This was the primary hypothesis going in,
   and it did not hold - worth recording so it is not re-investigated.
 ================================================================================
@@ -64,33 +68,12 @@ RNG CONTRACT (verified by the audit)
 
 SECTION A - HIGH SEVERITY
 ================================================================================
-
-F.1  Every rejected character creation permanently burns a player GUID
-     CharacterHandler.cs:120, 134-145
-
-     GuidManager.NewPlayerGuid() runs before PlayerFactory.Create, and none of
-     the failure paths release it: InvalidCharacterCreateData,
-     ClientServerSkillsMismatch, an invalid attribute or skill spend, and the
-     later NameInUse and DatabaseDown responses all return with the GUID
-     already consumed.
-
-     FAILURE: a modified client can send character-create packets with an
-     out-of-range Heritage or appearance index in a loop. Each one is rejected
-     with a Corrupt response, and each one permanently consumes a player GUID
-     from a finite range.
-
-     FIX: allocate the GUID only after Create succeeds and the name is
-     confirmed available, or return it to GuidManager on every failure path.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: about 15 lines. GuidManager can take back a dynamic GUID
-     (RecycleDynamicGuid) and has nothing for a player GUID: that method, and a
-     call at each failure return after the GUID is taken
-     (CharacterHandler.cs:141, 145, 153, 167).
+None in this section. G.0 (Section G) is the finding to fix first.
 
 SECTION B - MEDIUM SEVERITY
 ================================================================================
 
-F.2  RollInterval returns negative values, inverting the burden bonus
+F.2  [LOW] RollInterval returns negative values, inverting the burden bonus
      Tables/QualityChance.cs:250
 
      When LootQualityMod causes early table entries to be skipped by
@@ -105,13 +88,21 @@ F.2  RollInterval returns negative values, inverting the burden bonus
      MutateBurden (LootGenerationFactory.cs:653) then computes
      burdenMod = 1 - (-0.0625 * 0.75) = 1.047 - so HIGH-QUALITY profiles
      produce items HEAVIER than the base weenie. The `qualityInterval == 0.0f`
-     guard at line 644 does not catch negatives. Occurs on roughly 20% of rolls
-     against such profiles.
+     guard at line 644 does not catch negatives. MutateBurden is the only
+     caller.
 
-     FIX: `prevChance = Math.Max(prevChance, LootQualityMod)` and clamp the
-     result to [0, 1].
+     HOW OFTEN, of the rolls that pass the tier chance: 50% in tier 2 for a
+     LootQualityMod above 0.75, 20% in tier 3 above 0.80, and 40%, 30% and 10%
+     in tiers 4, 5 and 6 above 0.90. Never in tiers 1, 7 and 8.
+     REACH: custom content. No profile of the world database is above 0.40.
 
-F.3  qualityMod acts as a cliff rather than a scale
+     FIX: raise a negative `interval` (line 250) to 0, so that a roll below the
+     level that LootQualityMod selects gives that level's lowest value. Not
+     run. NOT `prevChance = Math.Max(prevChance, LootQualityMod)`, the fix
+     first filed here: rolls below LootQualityMod still come out negative, and
+     it divides by 0 when LootQualityMod equals the level's chance.
+
+F.3  [LOW] qualityMod acts as a cliff rather than a scale
      Entity/ChanceTable.cs:46
 
      `if (rng < total && total >= qualityMod)` skips any entry whose CUMULATIVE
@@ -123,44 +114,52 @@ F.3  qualityMod acts as a cliff rather than a scale
      discontinuous jump from the intended 25%. The same applies at
      EquipmentSetChance.cs:50 (0.66 -> 100% equipment sets) and
      ArmorModVsTypeChance.cs:100.
+     REACH: custom content for these jumps: 41 of the 275 profiles of the world
+     database have a LootQualityMod, none above 0.40. For those 41 the rule only
+     takes away results at the start of a table, up to that cumulative chance.
 
      FIX: scale the weights by qualityMod - as CantripChance.ScaleCantripLevels
      does - instead of thresholding cumulative totals.
 
-F.4  Missing null check on GetSpellLevels aborts the whole corpse's loot
+F.4  [LOW] Two GetSpellLevels calls have no null check
      LootGenerationFactory_Spells.cs:104, 290
 
      SpellLevelProgression.GetSpellLevels returns null for unregistered spells.
      Line 104 does `spellLevels.Count != 8` and line 290
      `cantripLevels.Count != 4` with no null guard - while every sibling call
-     site guards correctly (LootGenerationFactory_Caster.cs:112, _Gem.cs:83,
-     _Spells.cs:371).
+     site guards correctly (LootGenerationFactory_Caster.cs:112, _Gem.cs:84,
+     _Spells.cs:372).
 
-     FAILURE: adding a spell to ArmorSpells or SpellSelectionTable without
-     adding it to a progression list gives a NullReferenceException that aborts
-     the ENTIRE corpse's loot generation, not just that one spell. A content
-     edit therefore silently produces empty corpses.
+     REACH: only a change to the tables. They are lists in the code, and every
+     spell and cantrip that they roll has a complete progression (checked by
+     script 2026-12-24). A spell added to ArmorSpells or SpellSelectionTable
+     without one gives a NullReferenceException, with G.0's consequence.
 
-     FIX: `if (spellLevels == null || spellLevels.Count != 8) { log; continue; }`
+     FIX: `if (spellLevels?.Count != 8) { log; continue; }`, and the same for
+     cantripLevels with 4.
 
-F.5  Inconsistent Tier - 1 bounds checking
-     LootGenerationFactory.cs:784 plus 8 further sites
+F.5  [LOW] Inconsistent Tier - 1 bounds checking
+     LootGenerationFactory.cs:784 plus 24 further sites
 
      UNCLAMPED: coinRanges[profile.Tier - 1]; QualityChance.cs:188;
      LootGenerationFactory_Spells.cs:200; ArmorTypeChance.cs:125;
      SpellLevelChance.cs:92; CantripChance.cs:86, 148; ScrollLevelChance.cs:60;
-     AetheriaChance.cs:58 (Tier - 5).
+     AetheriaChance.cs:58 (Tier - 5); ArmorModVsTypeChance.cs:36, 97;
+     CloakChance.cs:68; PetDeviceChance.cs:70; and under Wcids/ HealKit,
+     Consume, SpellComponent, Lockpick, ManaStone, CoalescedMana, Crossbow, Bow
+     (three files), Atlatl and Caster.
      CLAMPED in the same codebase: LootGenerationFactory.cs:436, 716;
-     WorkmanshipChance.cs:85; GemMaterialChance.cs:94.
+     WorkmanshipChance.cs:85; GemClassChance.cs:71; JewelryWcids.cs:101;
+     GenericWcids.cs:72.
 
-     TreasureDeath.Tier is unvalidated world-DB data.
-
-     FAILURE: an imported treasure_death row with tier = 0 or 9 throws
-     ArgumentOutOfRangeException on every kill using that profile.
+     REACH: TreasureDeath.Tier is unvalidated world-DB data. Tiers 1-8 are
+     safe. An imported treasure_death row with tier = 0 or 9 throws
+     ArgumentOutOfRangeException on most kills that use the profile, with G.0's
+     consequence.
 
      FIX: clamp Tier once at load, or apply Math.Clamp uniformly.
 
-F.6  Index -1 reachable through /lootgen
+F.6  [LOW] Index -1 reachable through /lootgen
      LootGenerationFactory_Aetheria.cs:29
 
      AetheriaChance.Roll_ItemMaxLevel returns 0 when profile.Tier < 5, and then
@@ -169,21 +168,22 @@ F.6  Index -1 reachable through /lootgen
      (LootGenerationFactory.cs:1039-1042) calls MutateAetheria for whatever
      tier the developer command supplies.
 
-     FAILURE: `/lootgen <aetheria wcid>` against a tier 1-4 profile throws
-     ArgumentOutOfRangeException. Same shape at _Clothing.cs:368 for cloaks.
+     FAILURE: `/lootgen <aetheria wcid> <tier 1-4>` throws
+     ArgumentOutOfRangeException. The chat handler catches and logs it, so the
+     developer gets no item and no message.
 
      FIX: return early when ItemMaxLevel <= 0.
 
-F.7  Unvalidated min/max amount from the database
+F.7  [LOW] Unvalidated min/max amount from the database
      LootGenerationFactory.cs:52, 66, 80
 
      `ThreadSafeRandom.Next(profile.ItemMinAmount, profile.ItemMaxAmount)`
-     resolves to Random.Next(min, max+1), which throws when min > max.
+     resolves to Random.Next(min, max+1), which throws when min > max + 1.
 
-     FAILURE: a treasure profile with item_Min_Amount = 2 and
-     item_Max_Amount = 1 throws ArgumentOutOfRangeException - and because all
-     three category blocks share one try/finally with NO catch, the corpse
-     produces ZERO loot rather than skipping the one category.
+     REACH: a treasure_death row such as item_Min_Amount = 3 and
+     item_Max_Amount = 1. It throws ArgumentOutOfRangeException, with G.0's
+     consequence. (2 and 1 does not throw: it gives 2 items.) No row of the
+     world database has a minimum above its maximum.
 
      FIX: `Next(min, Math.Max(min, max))`.
 
@@ -191,25 +191,47 @@ F.7  Unvalidated min/max amount from the database
 SECTION C - LOW SEVERITY
 ================================================================================
 
+F.1  A rejected character creation uses up a player GUID
+     CharacterHandler.cs:120, 134-145
+
+     GuidManager.NewPlayerGuid() runs before PlayerFactory.Create, and no
+     failure path gives the GUID back: Create's refusals (:141, :145), the
+     second name check (:153) and a failed save (:167).
+
+     REACH. The stock client uses one up when it asks for a name in use. A
+     modified client can do it in a loop, but the range holds 268 million
+     player GUIDs (ObjectGuid.cs:21-22), one a request, and the loss is not
+     permanent: at start the allocator resumes after the highest player GUID in
+     the shard database (GuidManager.cs:49-66). So a restart gives back all
+     but those below a character that was created later.
+
+     FIX, if ever: a method that takes a player GUID back, called at those four
+     returns; about 15 lines (sized 2026-12-14, not built). "Allocate it only
+     after Create succeeds" does not work as the code stands: the GUID is an
+     argument of Create (:134).
+
 F.8  Nullable comparison silently skips the legendary-cantrip level requirement
      LootGenerationFactory_Spells.cs:308, 311
      `wo.WieldDifficulty < 180` on an int?: when WieldDifficulty is null the
      comparison is FALSE in C#, so an item with WieldRequirements == Level but
      no difficulty set keeps a legendary cantrip with no level gate.
-     SetWieldLevelReq (_Clothing.cs:299-310) handles the equivalent case
-     explicitly.
-     FIX: `(wo.WieldDifficulty ?? 0) < 180`.
+     SetWieldLevelReq (_Clothing.cs:299-312) compares the same way.
+     REACH: custom content. Twelve weenies of the world database have a Level
+     requirement and no difficulty. All are cloaks, and MutateCloak sets their
+     difficulty itself (_Clothing.cs:345-367) and gives them no cantrips.
+     FIX: `(wo.WieldDifficulty ?? 0) < 180`, in both places.
 
 F.9  Missing `> 0` guard clobbers cloak MaterialType
      LootGenerationFactory_Clothing.cs:396
      `wo.MaterialType = GetMaterialType(wo, profile.Tier)` runs
-     unconditionally, whereas MutateArmor:48, MutateCaster:56,
-     MutateMeleeWeapon:58 and MutateMissileWeapon:55 all guard
-     `if (materialType > 0)`. GetDefaultMaterialType
-     (LootGenerationFactory.cs:481-512) leaves material = MaterialType.Unknown
-     for any WeenieType/ItemType combination its switch does not cover.
-     FAILURE: a cloak weenie missing TsysMutationData has its authored
-     MaterialType overwritten with 0, breaking salvage and appraisal.
+     unconditionally, whereas _Clothing.cs:50 (armor), _Caster.cs:58,
+     _Melee.cs:58 and _Missile.cs:55 all guard `if (materialType > 0)`.
+     GetDefaultMaterialType (LootGenerationFactory.cs:476-515) leaves
+     material = MaterialType.Unknown for any WeenieType/ItemType combination
+     its switch does not cover.
+     REACH: a cloak weenie without usable material data that is neither
+     ItemType Clothing nor Armor; those two have a default. It loses its
+     authored MaterialType. The world database has no such cloak.
 
 F.10 Unbounded retry loop
      LootGenerationFactory_Scroll.cs:21-26
@@ -225,19 +247,12 @@ F.11 Shared non-thread-safe System.Random
      PlayerFactoryEx.cs:22
      `private static readonly Random rand = new Random()` is the only RNG in
      Factories/ not using ThreadSafeRandom's ThreadLocal wrapper. Concurrent
-     RandomizeHeritage calls can interleave into Random's internal state.
+     RandomizeHeritage calls could interleave into Random's internal state.
+     REACH: none found. Nothing on master calls PlayerFactoryEx, and branches
+     `combined` and `AutoCreateChar` call it in a GetCharacters callback, which
+     always runs on the shard database's one worker thread.
      FIX: switch to ThreadSafeRandom - remembering to use Count - 1, since it
      is inclusive.
-
-F.12 RandomizeHeritage does not re-validate TemplateOption
-     PlayerFactoryEx.cs:84-96
-     It overwrites Heritage, Gender and appearance on a CharacterCreateInfo
-     unpacked from the hardcoded Gear Knight blob but leaves TemplateOption
-     alone. PlayerFactory.cs:168 then rejects TemplateOption against the NEW
-     heritage's template list, so for any heritage with fewer templates than
-     Gear Knight, Create275Base throws InvalidOperationException
-     (PlayerFactoryEx.cs:109-110) and the character is not created.
-     FIX: clamp to Templates.Count - 1 after randomising.
 
 
 SECTION D - INVESTIGATED, NOT A BUG
@@ -253,9 +268,9 @@ N.2  TryRollAetheria (LootGenerationFactory.cs:407-415): `Next(0, 1/rate)` with
      a `< 0.02` test correctly yields 2% x rate, saturating at 100% for
      rate >= 50. Correct, just unusually formulated.
 N.3  MutateCloak setting wo.Workmanship (float) rather than ItemWorkmanship
-     (int) - the Workmanship setter (WorldObject_Properties.cs:1592) delegates
+     (int) - the Workmanship setter (WorldObject_Properties.cs:1597) delegates
      to ItemWorkmanship, so they are equivalent.
-N.4  TryMutateGearRating:262 Next(0, 1); OlthoiPlay slag Next(1, slagChance);
+N.4  TryMutateGearRating:263 Next(0, 1); OlthoiPlay slag Next(1, slagChance);
      TryCreateRare Next(1, t1_chance); GetDefaultMaterialType:482 Next(0, 4)
      against 5-element rows - all correct under inclusive semantics.
 N.5  WorkmanshipChance.GetModifier:100 `workmanship.Value / 9.0f` is float
@@ -268,7 +283,7 @@ N.7  QualityChance.RollTierChance:191 - NextInterval subtracts qualityMod,
 N.8  CantripChance.ScaleNumCantrips with cantrip_drop_rate = 0 avoids the known
      Rescale NaN, because `totalChance > 1.0f` is false on that path.
 N.9  EquipmentSetChance.cs:43 guards Tier < 6 while its sole caller
-     (_Clothing.cs:95) guards Tier > 6. Inconsistent, and the inner guard is
+     (_Clothing.cs:96) guards Tier > 6. Inconsistent, and the inner guard is
      dead, but there is no behavioural defect; the file comment ("t7 and t8")
      matches the caller.
 N.10 RollWeaponSpeedMod (_Weapon.cs:27-42): max quality 12 gives 0.675-0.725,
@@ -280,27 +295,41 @@ N.12 LootGenerationFactory_Rare.cs:61-84 sequential cascading rarity checks are
 N.13 CloakChance.cs:142 `Next(0, surgeSpells.Count)` without -1 is intentional:
      the extra value is a reserved "no proc" sentinel, explicitly checked at
      line 145.
+N.14 (was F.12) RandomizeHeritage leaves TemplateOption alone, and
+     PlayerFactory.cs:168 checks it against the new heritage's templates. The
+     hard-coded blob that it changes has TemplateOption 0, which every heritage
+     with a template has.
+N.15 (was G.6) "MutationCache parses numbers with the worker thread's culture,
+     so a German host reads 1.5 as 15". Its TryParse calls do name no culture,
+     but Program.cs:57 sets en-US in Main before any thread starts, and .NET
+     hands the culture on to the threads and tasks that are started from there
+     (it is part of the ExecutionContext; nothing in Source suppresses that).
+     By reading; not run on such a host.
+N.16 (was G.9) GetDefaultMaterialType's Generic + MissileWeapon reads the
+     dinnerware row (LootGenerationFactory.cs:507) on purpose: that is how the
+     dinnerware weenies are typed (G.3). Loot rolls no darts or thrown weapons,
+     and WeenieType.Missile has the missile row (:496-498).
+N.17 (was G.17) ArmorModVsTypeChance.qualityLevels[0] is null, but both entry
+     points return for a tier below 2 (:30, :94), tier 0 included. A tier above
+     8 is F.5.
+N.18 (was G.22) WeaponTypeChance.Roll ignores its tier. The source says that
+     RetailChances comes from retail corpse logs in which the tiers seem to
+     have gone (:47-48); that retail had no two-handed weapons in tier 1 has no
+     evidence. The per-tier tables are unused.
 
 
 SECTION E - SUGGESTED PRIORITY
 ================================================================================
-  1. F.1  GUID burned per rejected character creation. It is the only
-          remotely reachable finding here, and it consumes GUIDs from a finite
-          range on every malformed packet.
-  2. F.4  GetSpellLevels null guard - one content edit silently empties every
-          corpse, which would be very hard to diagnose in the field.
-  3. F.7  min > max amount - one bad DB row zeroes all loot for that profile.
-  4. F.5  Uniform tier clamping - same class, unvalidated DB data reaching an
-          array index.
-  5. F.2, F.3 - the quality-modifier maths. These do not crash; they silently
-          produce wrong loot (heavier items, guaranteed gear ratings), so they
-          will be reported as "loot feels wrong" rather than as bugs.
-  6. F.6, F.8-F.12 as follow-up.
+  1. G.0 (Section G) - a catch of six lines that contains the findings that
+          throw.
+  2. F.5, F.7 - bad rows of a changed world database reaching an index or the
+          RNG.
+  3. F.1-F.4, F.6, F.8-F.11 as follow-up. F.2 and F.3 do not crash, they
+          give wrong loot, and only for profiles that the stock data lacks.
 
 NOTE: F.5 and F.7 share a root cause - treasure_death is world-DB content that
 is trusted without validation. A single validation pass at load, rejecting or
 clamping out-of-range tiers and inverted min/max amounts, would close both.
-
 
 ================================================================================
 ================================================================================
@@ -315,11 +344,12 @@ SECTION G - DEEP PASS: PER-TYPE FACTORIES, MUTATION ENGINE, TREASURE TABLES
 ================================================================================
 
 VERIFICATION FOR THIS SECTION
-  VERIFIED DIRECTLY BY ME : G.0 (the escalation), G.6, G.8
+  READ AGAIN AGAINST THE CODE (2026-12-24) : every finding, as in the header.
   CHECKED AGAINST THE WORLD DATABASE (2026-12-14) : G.3 (now low), and the
     former G.2 (not a bug; see the NOT A BUG list)
   CORROBORATED BY TWO INDEPENDENT PASSES : G.1
-  TRACED BUT NOT RE-VERIFIED : all others.
+  CHECKED BY SCRIPT (2026-12-24), the 95 mutation scripts : no unknown
+    property, no parse error, no empty outcome, every outcome adds up to 1
 
 
 G.0  *** SEVERITY ESCALATION AFFECTING EVERY FINDING IN THIS DOCUMENT ***
@@ -337,7 +367,7 @@ G.0  *** SEVERITY ESCALATION AFFECTING EVERY FINDING IN THIS DOCUMENT ***
 
      The propagation chain, traced end to end:
          LootGenerationFactory.CreateRandomLootObjects   (no catch)
-           -> Creature_Death.GenerateTreasure:654        (unguarded)
+           -> Creature_Death.GenerateTreasure:655        (unguarded)
              -> creature death handling
                -> the landblock tick
                  -> ActionQueue.RunActions, which per bugs-entity-server.txt
@@ -347,14 +377,15 @@ G.0  *** SEVERITY ESCALATION AFFECTING EVERY FINDING IN THIS DOCUMENT ***
      produce an empty corpse, as previously documented. It escapes into the
      landblock tick, and nothing above that catches it either: the corpse is
      made by a queued action (Creature_Death.cs:133-137), and neither the
-     action queues, nor the landblock loops (LandblockManager.cs:391, :424),
+     action queues, nor the landblock loops (LandblockManager.cs:399, :424),
      nor UpdateWorld have a catch. That is bugs-managers.txt M.0a: the
-     process ends. Traced 2026-12-14 by reading; not run.
+     process ends. Traced by reading (again 2026-12-24); not run.
 
-     This re-rates F.0a (CantripChance NaN -> OverflowException), F.4
-     (GetSpellLevels NRE), F.5 (tier index out of range), F.7 (min>max
-     ArgumentOutOfRangeException) and G.1/G.4/G.5 below. They are not
-     "loot is empty" bugs; they are "the server stops" bugs.
+     That is where these lead when something reaches them: F.0a, F.4, F.5, F.7,
+     G.1, G.4, G.5 and G.18. Each needs a wrong row in the world
+     database, a changed table or script, or a cantrip rate of 0. None is known
+     to happen with the stock data, and the load tests' warning logs hold no
+     line from the loot code.
 
      FIX: a catch around the loop body in CreateRandomLootObjects that logs and
      returns the partial loot list. That is a strictly better failure mode than
@@ -370,125 +401,85 @@ G.0  *** SEVERITY ESCALATION AFFECTING EVERY FINDING IN THIS DOCUMENT ***
      scripts (RecipeManager.cs:1490).
 
 
---- G: HIGH SEVERITY ---
+--- G: MEDIUM SEVERITY ---
 
-G.1  [CORROBORATED BY BOTH PASSES] Null mutation filter dereferenced at every
-     lootgen call site - and it is reachable by NORMAL PLAY
-     LootGenerationFactory_Melee.cs:38-47, _Caster.cs:32-53, _Missile.cs:37-44,
-     _Clothing.cs:136-138; engine at Entity/Mutations/MutationCache.cs:73-81
+G.1  [LOW] [CORROBORATED BY BOTH PASSES] Null mutation filter dereferenced at
+     every lootgen call site
+     LootGenerationFactory_Melee.cs:38-47, _Caster.cs:33-54, _Missile.cs:37-44,
+     _Clothing.cs:137-139; engine at Entity/Mutations/MutationCache.cs:73-81
 
      MutationCache.GetMutation() returns NULL when the embedded script resource
-     is missing - it logs and returns null. All five loot call sites then call
-     mutationFilter.TryMutate(...) immediately with no null check.
+     is missing - it logs and returns null. All eight loot call sites then call
+     mutationFilter.TryMutate(...) with no null check.
 
-     REACHABLE WITHOUT ANY BAD DATA: GetDamageScript (_Melee.cs:105)
+     REACH: one of the eight, the damage script of melee weapons. The others
+     use names whose scripts all exist. GetDamageScript (_Melee.cs:103)
      concatenates MeleeWeaponSkill.GetScriptName_Combined(), which returns null
      for any skill outside Heavy/Light/Finesse/TwoHanded
-     (Factories/Enum/MeleeWeaponSkill.cs:48-60). Only 22 of the possible
-     skill x weapon-type combinations ship as scripts - for example
+     (Factories/Enum/MeleeWeaponSkill.cs:48-60), and only 21 skill x
+     weapon-type combinations ship as scripts - for example
      heavy_mace_jitte.txt does not exist, only light_finesse_mace_jitte.txt.
-
-     So any world-DB weenie reachable through WeaponWcids whose WeaponSkill
-     disagrees with the table that mapped its wcid produces a null filter and
-     an NRE - which, per G.0, escapes into the landblock tick.
+     Every combination that the weapon wcid tables mean has its script (checked
+     by script 2026-12-24). So it takes a weenie of the world database whose
+     WeaponSkill disagrees with the table that lists its wcid. The world
+     database has none: all 390 pairs of wcid and weapon type that the tables
+     can roll lead to a script that exists (run 2026-12-24). So only custom
+     content gets there. The exception goes G.0's way.
 
      Note RecipeManager.cs:1490-1496 DOES null-check the same call, and
-     AssignArmorLevel (_Clothing.cs:123) DOES guard the null script name. The
+     AssignArmorLevel (_Clothing.cs:124) DOES guard the null script name. The
      correct pattern exists twice in-tree.
 
-     FIX: null-check the filter at each of the five sites (log and return), and
-     make GetDamageScript fail closed when the skill name is null.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: about 20 lines. Eight GetMutation calls are followed by TryMutate
-     with no check, in four files: _Caster.cs:33-54 three, _Melee.cs:38-47 two,
-     _Missile.cs:37-44 two, _Clothing.cs:137-139 one. One helper with the null
-     check serves them all; GetDamageScript failing closed is the rest.
+     FIX: one helper with the null check (log and return) for the eight sites,
+     and make GetDamageScript fail closed when the skill name is null. About 20
+     lines (sized 2026-12-14, not built).
 
-G.4  Effect.TryMutate NREs when an arithmetic operator returns null
+G.4  [LOW] Effect.TryMutate NREs when an arithmetic operator returns null
      Entity/Mutations/Effect.cs:45-114, EffectArgumentOp.cs:58, 107, 156, 205
-
-     LIVENESS AND INTENT (verified 2026-11-22): this IS reached - MutationCache.cs
-     :388 maps any `/` to AssignDivide, and Entity/Mutations/Recipes/
-     "38000035 - Copper.txt":7 reads `ItemSkillLevelLimit /= 0.7`. The code has
-     therefore computed `* 0.7` (lowering the limit to 70%) for as long as the
-     recipe has existed, with no reports. The script operator and the computed
-     operation disagree, but which one encodes the intended retail Copper
-     behaviour cannot be determined from code. DO NOT flip `*` to `/` blind: it
-     would raise the requirement by 43% on a live tinkering path. Resolve intent
-     first (retail Copper semantics), then fix either the operator in the recipe
-     or the operation in Effect.cs - not both.
 
      The + - * / operators return NULL on unhandled type combinations.
      Effect.cs assigns that null to `result` and then
-     Quality.StoreValue(wo, result) dereferences it. Validate (Effect.cs:119-131)
-     deliberately does NOT check result.IsValid - the check is commented out at
-     lines 121-125.
+     Quality.StoreValue(wo, result) (:114) dereferences it.
 
-     FAILURE: a script line `FooBar += 5` where FooBar is not a known property
-     enum gives GetStatType = Undef -> EffectArgumentType.Invalid ->
-     ResolveValue leaves Type = Invalid -> `result + arg1` logs and returns
-     null -> NRE, on the same escape path as G.0.
+     REACH: a script line `FooBar += 5` where FooBar is not a known property.
+     It gives GetStatType = Undef -> EffectArgumentType.Invalid -> `result +
+     arg1` logs and returns null. No shipped script has one.
 
-     FIX: bail out of TryMutate when any operator result is null, and
-     re-enable the result.IsValid check.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: about 8 lines for the null result and the validity check. The
-     Copper question above is separate.
+     FIX: leave TryMutate when `result` is null after the switch; a few lines,
+     not built. DO NOT re-enable the result.IsValid check that is commented
+     out at :121-125 (it was part of the fix first filed here). A property that
+     the item does not have yet is not valid, so `ImbuedEffect = ...` and
+     `NumTimesTinkered (>= 1 ? add : set) 1` would stop working on an item that
+     was never imbued or tinkered.
 
-G.5  Script parser crashes on truncated scripts AND caches partial parses
-     Entity/Mutations/MutationCache.cs:113-114, 136, 151, 228, 231-232, 34-42
+     RETRACTED: that Copper ("38000035 - Copper.txt") computes `* 0.7`. `/=`
+     maps to Divide (MutationCache.cs:380), not to the AssignDivide of G.8, and
+     Divide divides (Effect.cs:58-60). Copper raises the limit by 1/0.7, the
+     inverse of Silver's `*= 0.7`.
 
-     `outcome.EffectLists.Last()` throws InvalidOperationException when a
-     "Tier chances" block has no "- Chance" line - exactly what a TRUNCATED
-     script produces. Line 228 NREs if an `X = 5` line precedes any
-     "- Chance"; lines 136/151 NRE if "- Chance" precedes any "Tier chances".
+G.5  [LOW] Script parser crashes on truncated scripts AND caches partial
+     parses
+     Entity/Mutations/MutationCache.cs:113, 157, 228, 231, 39-40, 56-57
 
-     WORSE: every other parse error is only LOGGED, and the half-built
-     MutationFilter is STILL CACHED. So a single bad line permanently produces
-     silently wrong items - for example a mis-parsed Damage effect with
-     StatIdx = 0 - with no runtime signal at all.
+     `outcome.EffectLists.Last()` (:113, :231) throws InvalidOperationException
+     when a "Tier chances" block has no "- Chance" line - exactly what a
+     TRUNCATED script produces. Line 228 NREs if an `X = 5` line precedes any
+     "- Chance"; line 157 NREs if "- Chance" precedes any "Tier chances".
 
-     MITIGATION: scripts are 95 .txt files embedded as ASSEMBLY RESOURCES
-     (ReadScript uses GetManifestResourceStream), not loose operator-supplied
-     files. So this is a shipped-content / patch-integrity concern rather than
-     an untrusted-input one - lower risk than it first appears, but the parser
-     is still unguarded.
+     Every other parse error is only LOGGED, and the half-built MutationFilter
+     is STILL CACHED. So a single bad line keeps producing wrong items, with
+     one line in the log when the script is first used.
+
+     REACH: a change to the code. The scripts are 95 .txt files embedded as
+     ASSEMBLY RESOURCES (ReadScript uses GetManifestResourceStream), not loose
+     operator-supplied files, and all 95 parse.
 
      FIX: wrap BuildMutation in try/catch, guard .Last() with Count > 0, and
-     track a hadErrors flag that makes the filter refuse to apply.
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: about 20 lines.
+     track a hadErrors flag that makes the filter refuse to apply. About 20
+     lines (sized 2026-12-14, not built). A test that parses all the scripts
+     would do as much.
 
-G.6  [VERIFIED DIRECTLY] Script number parsing is CULTURE-SENSITIVE on worker
-     threads
-     Entity/Mutations/MutationCache.cs:124, 160, 252, 267, 275 (and 305, 313)
-
-     All script numeric parses use the culture-default float/decimal/double
-     TryParse overloads. I confirmed the ONLY InvariantCulture in the entire
-     Mutations directory is at line 559, for a hex parse.
-
-     Program.cs:59 sets Thread.CurrentThread.CurrentCulture for the MAIN THREAD
-     ONLY. .NET Core does not propagate that to landblock worker threads, and
-     there is no DefaultThreadCurrentCulture anywhere in the tree.
-
-     FAILURE: on a de-DE or fr-FR host, scripts compiled lazily on a worker
-     thread parse `Damage += 1.5` as 15, and `Tier chances: 0.05` as 5 - so the
-     mutation ALWAYS fires. Silent, host-dependent item corruption that would
-     be extremely hard to diagnose from gameplay.
-
-     FIX: CultureInfo.InvariantCulture on every TryParse, and set
-     CultureInfo.DefaultThreadCurrentCulture at startup.
-
-     (Same defect class as bugs-database.txt D.9, where culture-dependent float
-     FORMATTING corrupts SQL export. Worth fixing as one sweep.)
-     SIZED 2026-12-14 on master 11fb77938 (the code is as described), not
-     built: about 22 lines: 21 TryParse calls without a culture in
-     MutationCache.cs, and one line at startup.
-
-
---- G: MEDIUM SEVERITY ---
-
-G.8  [VERIFIED DIRECTLY] AssignDivide is implemented as MULTIPLICATION
+G.8  [LOW] AssignDivide is implemented as MULTIPLICATION
      Entity/Mutations/Effect.cs:108-111
 
          case MutationEffectType.AssignMultiply:
@@ -501,103 +492,99 @@ G.8  [VERIFIED DIRECTLY] AssignDivide is implemented as MULTIPLICATION
      currently uses that form (all `/` uses are `/=`), so it is latent - but it
      is a silent stat-INFLATION landmine for any new or patched script.
 
-G.9  Wrong DefaultMaterial row for thrown weapons
-     LootGenerationFactory.cs:507
-     WeenieType.Generic + ItemType.MissileWeapon reads DefaultMaterial[4],
-     which LootTables.cs:16 labels DINNERWARE (Granite/Ceramic/Porcelain/
-     Alabaster/Marble). Atlatl darts and throwing daggers therefore roll a
-     ceramic material with MaterialTable value mods of 0.0-1.8. Index [1]
-     (Missile: Oak/Teak/Mahogany/Pine/Ebony) is intended.
+G.10 [LOW] Non-magical items keep authored ManaRate inconsistently
+     _Missile.cs:87, _Gem.cs:56, _Jewelry.cs:64 clear ManaRate = null in the
+     non-magical branch. _Melee.cs:83-91, _Caster.cs:82-89 and
+     _Clothing.cs:87-94 do NOT, so such an item keeps the ManaRate of its
+     weenie, if that has one (not checked in the database). It costs no mana:
+     the tick skips an item without ItemCurMana or ItemMaxMana
+     (Player_Tick.cs:635).
 
-G.10 Non-magical items keep authored ManaRate inconsistently
-     _Missile.cs:87, _Gem.cs:55, _Jewelry.cs:64 clear ManaRate = null in the
-     non-magical branch. _Melee.cs:83-91, _Caster.cs:81-88 and _Clothing.cs:87-93
-     do NOT. A non-magical tier-5 sword or breastplate therefore ships with a
-     negative ManaRate and a null ItemMaxMana.
-
-G.11 MutateCaster never calls MutateBurden
-     _Caster.cs:74 has only the comment `// burden?`, while _Melee.cs:76 and
+G.11 [LOW] MutateCaster never calls MutateBurden
+     _Caster.cs:75 has only the comment `// burden?`, while _Melee.cs:76 and
      _Missile.cs:73 both call MutateBurden(wo, profile, true). Casters are the
      only weapon class that never receives the quality-based burden reduction -
-     a legendary-quality orb weighs exactly as much as a tier-1 one.
+     a legendary-quality orb weighs exactly as much as a tier-1 one. What
+     retail did is not known.
 
-G.12 TryCreateRare luck can make rares GUARANTEED
-     _Rare.cs:56, 60, with Corpse.cs:324-325
-     Line 56 clamps `t1_chance = Max(t1_chance - luck, 1)`, and line 60 rolls
-     `ThreadSafeRandom.Next(1, t1_chance) == 1` - which is ALWAYS TRUE when
-     t1_chance == 1 (the RNG is inclusive on both bounds).
-     Corpse.cs computes luck from a hardcoded t1_chance = 2500, while
-     TryCreateRare derives its own from the rare_drop_rate_percent property.
-     FAILURE: a server that LOWERS rare_drop_rate_percent (intending rarer
-     rares) with realTimeRaresAlt enabled gets luck >= t1_chance, and therefore
-     a tier-1 rare on EVERY eligible kill - the exact opposite of the intent.
+G.12 [LOW] The luck of a rare assumes the default rare_drop_rate_percent
+     _Rare.cs:56-61, with Corpse.cs:324-336
+     TryCreateRare computes t1_chance from the property (2500 at the default
+     of 0.04), subtracts luck, clamps at 1 and rolls `Next(1, t1_chance) == 1`,
+     which is always true at 1. Corpse.cs computes luck for the default rate:
+     up to 2500 with rares_real_time_v2 (off by default), 2490 for the second
+     chance of the other system.
+     EFFECT: on a server that RAISES the rate, luck reaches the guarantee too
+     early. At 0.08 it does so halfway to rares_max_days_between, and the
+     second chance is certain from about 0.0402 on (1 in 10 at the default).
+     With a LOWER rate the promised rare on the last day does not come: 0.02
+     leaves 1 in 2500. A guarantee on the last day at the default rate is
+     intended.
+     (First filed the other way round, as a guarantee for a lowered rate.)
+     FIX: derive both from the property's t1_chance.
 
 G.13 Item count from the world DB is unbounded
      LootGenerationFactory.cs:52, 66, 80
      numItems comes from ThreadSafeRandom.Next(profile.ItemMinAmount,
      profile.ItemMaxAmount) with no upper clamp, and each iteration is a full
      weenie instantiation plus mutation.
-     FAILURE: a treasure_death row with ItemMaxAmount = 1000000 (a typo, or
+     REACH: a treasure_death row with ItemMaxAmount = 1000000 (a typo, or
      extra zeros) hangs a landblock worker for minutes and allocates a million
      WorldObjects, most later discarded by container capacity.
      FIX: clamp to a sane maximum with a warning.
 
-G.14 Wielded-treasure stack fields unvalidated - and an int overflow that
-     produces NEGATIVE-VALUE items
-     WorldObject_Equipment.cs:169-178, WorldObject_Properties.cs:3132-3142
-     With a negative StackSizeVariance, minStack exceeds maxStack and
-     Random.Next throws ArgumentOutOfRangeException DURING MONSTER SPAWN.
-     Separately, SetStackSize never clamps to MaxStackSize and computes
-     `Value = StackUnitValue * StackSize` in INT: a stack_size of 1,000,000 on
-     a 5,000-value item overflows to a NEGATIVE Value.
-     A negative-value item is a vendor-sale exploit - see the related
-     unchecked-uint accumulation in bugs-worldobjects.txt W.10.
-     FIX: clamp variance to [0,1], clamp stack to MaxStackSize, compute value
-     in long and saturate.
+G.14 [LOW] Wielded-treasure stack size is unvalidated, and its value can
+     overflow to a NEGATIVE one
+     WorldObject_Equipment.cs:169-181, WorldObject_Properties.cs:3137-3147
+     SetStackSize never clamps to MaxStackSize and computes
+     `Value = StackUnitValue * StackSize` in INT: a stack_size of 500,000 on
+     a 5,000-value item overflows to a negative Value. For what a vendor makes
+     of such a sum see bugs-worldobjects.txt W.10.
+     REACH: a wielded-treasure row of the world database with such a stack. A
+     variance above 1 is harmless (:176 keeps the minimum at 1), and one below 0
+     is ignored (:173).
+     FIX: clamp the stack to MaxStackSize, compute the value in long and
+     saturate.
 
-G.15 Script-driven property writes are unbounded and untyped at the sink
-     Entity/Mutations/EffectArgument.cs:242-275, ToInt at :120
+G.15 [LOW] Script-driven property writes are unbounded and untyped at the sink
+     Entity/Mutations/EffectArgument.cs:242-287, ToInt at :121
      StoreValue writes whatever arrives: `(uint)result.ToInt()` for DataIDs
      turns a negative into ~4.29e9 (an invalid ClothingBase/Icon DID sent to
-     clients); `(int)DoubleVal` casts of an out-of-range or NaN double yield
-     int.MinValue or 0 unchecked; PropertyFloat accepts Infinity/NaN produced
-     by Random(min,max) with min > max, or by repeated multiplies. Nothing
-     clamps Value, EncumbranceVal, ArmorLevel or StackSize.
+     clients), an out-of-range double becomes the largest or smallest int, and
+     nothing clamps Value, EncumbranceVal, ArmorLevel or StackSize.
+     REACH: only the shipped scripts write through it.
      FIX: clamp per-StatType ranges in StoreValue and reject non-finite
      doubles.
 
-G.16 LootSwap can write NULL into a live static loot table
-     Entity/LootSwap.cs:105, Entity/LootParser.cs:88-93, 38, 263
-     Dev-only (/lootswap, AdminCommands.cs:4776), but LootParser.ParseChanceTable
-     returns (name, null) for an unrecognised table type - it only logs - and
+G.16 [LOW] /reload-loot-tables can write NULL into a live static loot table
+     Factories/Entity/LootSwap.cs:105, LootParser.cs:88-93, 38
+     Admin only (AdminCommands.cs:4776). LootParser.ParseChanceTable returns
+     (name, null) for an unrecognised table type - it only logs - and
      UpdateTable does `field.SetValue(null, newTable)` unconditionally, writing
-     null into a static ChanceTable and NRE-ing all subsequent loot generation
-     until restart. Also LootParser.cs:38 `tables.Add` throws on a duplicate
-     table name, and the `line.Length == 2` terminator at :263 silently
-     mis-parses any table not closed by exactly `};`.
+     null into a static ChanceTable and NRE-ing the loot that rolls on it until
+     the next reload. Also LootParser.cs:38 `tables.Add` throws on a duplicate
+     table name, and the `line.Length == 2` terminators silently mis-parse any
+     table not closed by exactly `};`.
+     By reading, the command does less than it promises as well: fields that are
+     lists of tables are skipped (LootSwap.cs:132), and those lists, one table a
+     tier, are what most rolls go through and keep the old tables.
      FIX: `if (newTable == null) continue;`
 
-G.17 ArmorModVsTypeChance.qualityLevels[0] is literally null
-     Tables/ArmorModVsTypeChance.cs:82, guarded only by `Tier < 2` at :94.
-     A TreasureDeath row with Tier = 0 gives index -1; Tier = 1 is currently
-     safe, but the null entry is a landmine if the guard is ever loosened.
-     Same class as the known F.5 tier-bounds set.
-
-G.18 ChanceTable.Roll's fallback throws on a degenerate table
+G.18 [LOW] ChanceTable.Roll's fallback throws on a degenerate table
      Entity/ChanceTable.cs:52
          return this.Last(i => i.chance > 0).result;
      throws InvalidOperationException when the table is empty or all weights
      are zero - which is EXACTLY the fallthrough case the line exists to
      handle. VerifyTable only logs.
+     REACH: no table is like that; F.0a's first fix would have made one.
      FIX: return default(T) or the first entry instead of Last(predicate).
 
-G.19 Gem count inconsistency, and "0 gems of Ruby"
-     _Clothing.cs:59 rolls Next(1, 6) for armor while _Melee:68, _Missile:65,
-     _Caster:67, _Jewelry:43 and _Dinnerware:46 all roll Next(1, 5).
-     Separately, GemCountChance.Roll returns 0 when the gem-code/tier pair has
-     no DB row (GemCountChance.cs:58), yet GemType is still assigned
-     unconditionally on the next line - producing items advertising "0 gems of
-     Ruby".
+G.19 [LOW] Gem count inconsistency
+     _Clothing.cs:60 rolls Next(1, 6) for armor without a GemCode, while
+     _Melee:68, _Missile:65, _Caster:68, _Jewelry:43 and _Dinnerware:46 all roll
+     Next(1, 5). (The other half of this finding, items advertising "0 gems of
+     Ruby", does not happen: GemCountChance.Roll can return 0, but
+     AppraiseInfo.cs:463 only sends the gem text for a count above 0.)
 
 
 --- G: LOW SEVERITY ---
@@ -606,7 +593,7 @@ G.3  Dinnerware assigns MaterialType without the `> 0` guard its siblings
      have
      _Dinnerware.cs:37
          wo.MaterialType = GetMaterialType(wo, profile.Tier);
-     _Melee:59, _Missile:54, _Caster:56, _Jewelry:32 and _Clothing:48 keep
+     _Melee:58, _Missile:55, _Caster:58, _Jewelry:33 and _Clothing:50 keep
      the weenie's own material when GetMaterialType returns Unknown (0); it
      cannot return less, MaterialType is a uint enum. Same shape as F.9.
      IT DOES NOT HAPPEN WITH THE STOCK DATA. CHECKED 2026-12-14 against the
@@ -630,45 +617,42 @@ G.7  SpellSelectionTable.Roll has no bounds check
          return spellSelectionGroup[spellCode - 1].Roll();
      No caller passes a code outside 1-20 (N.6): AssignMagic_Gem passes 1,
      and RollEnchantments passes GetSpellSelectionCode_Dynamic's 0-20 with 0
-     filtered (_Spells.cs:126). The table's documented key is
+     filtered (_Spells.cs:127). The table's documented key is
      `TsysMutationData >> 24` from the world DB, so a caller that used it
      would index with unchecked content.
      NOT TO BE FIXED ON ITS OWN (user, 2026-12-14): 3 lines (range-check and
      return SpellId.Undef, as TreasureProfile_Item.Roll does; RollEnchantments
      already skips Undef), built with a test that day and dropped. A guard
      that no caller needs today.
-G.20 _Magic.cs:183 - TryMutate_ItemSkillLimit assigns
+G.20 _Magic.cs:184 - TryMutate_ItemSkillLimit assigns
      `wo.ItemSkillLevelLimit = wo.ItemSpellcraft + 20` BEFORE the type
-     dispatch, so the error branch at :206 returns false leaving
+     dispatch, so the error branch at :208 returns false leaving
      ItemSkillLevelLimit set with ItemSkillLimit unset. Currently unreachable
      (RollItemSkillLimit gates the same conditions) but it feeds
-     CalculateArcaneLore:244, so any future divergence silently inflates
+     CalculateArcaneLore:245, so any future divergence silently inflates
      arcane lore.
 G.21 Tables/SpellLevelProgression.cs:8418 - AddSpells uses Dictionary.Add, so
      one duplicated SpellId across the 739 lists throws ArgumentException
      inside a STATIC CONSTRUCTOR, giving a TypeInitializationException that is
      cached for the process lifetime and permanently disables loot generation.
-     All 101 currently-used spell ids were verified to resolve with no
-     duplicates, so this is latent today. Use TryAdd.
-G.22 Tables/WeaponTypeChance.cs:107-115 - Roll(int tier) IGNORES its tier
-     argument and always returns RetailChances; T1_T4_Chances, T5_T6_Chances
-     and weaponTiers are dead. Consequence: TwoHandedWeapon at 10% now drops in
-     Tier 1, where retail had none. Deliberate per the comment, but the dead
-     parameter and tables should be removed or the T1 case special-cased.
+     No id is listed twice today (4,644 ids, checked by script 2026-12-24), so
+     this is latent. Use TryAdd.
 G.23 _OlthoiPlay.cs:146 - when totalSlag rounds to 0 after timeScale scaling
      (:143), the method returns null WITHOUT setting
-     player.OlthoiLootTimestamp = currentTime (:152), so a farmed player's
-     decay timer never advances on zero-yield kills.
+     player.OlthoiLootTimestamp = currentTime (:152), so a kill that yields
+     nothing does not restart the player's timer.
 G.24 Entity/Mutations/MutationFilter.cs:16-21 and Mutation.cs:30 - one rng roll
-     is reused for every Mutation in a file, and one roll across all Outcomes,
-     so outcomes are perfectly CORRELATED rather than independent. Benign for
-     shipped scripts (tier chances are all 0/1 and no script has more than one
-     outcome group - verified) but wrong for any future script.
+     is the tier gate of every Mutation in a file, and a second one, drawn per
+     Mutation, serves all its Outcomes, so those are perfectly CORRELATED
+     rather than independent. Benign for the shipped scripts: only
+     covenant_armor and covenant_shield have a tier chance other than 0 and 1,
+     one each, and in the six scripts with a second outcome group that group
+     always applies (checked by script 2026-12-24). Wrong for a future script.
 
 
 --- G: INVESTIGATED, NOT A BUG ---
 ChanceTable zero-chance entries (unreachable - always preceded by a nonzero
-cumulative); CloakChance.Roll_ItemMaxLevel cannot return 0, so _Clothing.cs:368
+cumulative); CloakChance.Roll_ItemMaxLevel cannot return 0, so _Clothing.cs:369
 is safe UNLIKE the known Aetheria case F.6; RollNumEnchantments_* LootQualityMod
 direction (correct - NextInterval subtracts); RollSlag tier probabilities
 (exact); TryMutateGearRating Next(0,1); GemMaterialChance / GemClassChance
@@ -686,7 +670,7 @@ init, and ChanceTable.verified is a benign racy bool; recursion in
 GenerateWieldedTreasureSets always advances curIdx.
 
 (was G.2) "Gems and dinnerware never have their value mutated": wrong.
-_Gem.cs:67 and _Dinnerware.cs:59 do gate MutateValue behind
+_Gem.cs:67 and _Dinnerware.cs:58 do gate MutateValue behind
 `wo.HasMutateFilter(MutateFilter.Value)`, but the filter is found by the
 weenie's MutateFilter data id (PropertyDataId 36), not by its item type.
 CHECKED 2026-12-14 against the world database (base v0.8.7, patch v0.9.287):
@@ -709,30 +693,26 @@ CloakChance, ArmorTypeChance, ArmorModVsTypeChance, GearRatingChance,
 EquipmentSetChance, PetDeviceChance, ScrollLevelChance, AetheriaChance,
 WeaponTypeChance, TreasureItemTypeChances, TreasureProfile_*, HeritageChance,
 SpellSelectionTable).
-NOT covered: Tables/Wcids/* (~20 files) beyond the WeaponWcids entry points,
+NOT covered: Tables/Wcids/* (36 files) beyond the WeaponWcids entry points,
 Tables/Cantrips/* internals, LootStats.cs and test-only paths, and
 Enum/ (42,418 lines of generated wcid declarations - low risk by nature).
 
 
 --- G: SUGGESTED PRIORITY ---
-  1. G.0  Add a catch to CreateRandomLootObjects. Until this is done, every
-          other bug here can end the process. It is also the smallest fix in
+  1. G.0  Add a catch to CreateRandomLootObjects. Until this is done, a bug
+          here that throws ends the process. It is also the smallest fix in
           the document.
-  2. G.1  Null-check the mutation filter at the five call sites. Reachable by
-          normal play, corroborated by two independent passes, and the correct
-          pattern already exists twice in-tree.
-  3. G.6  InvariantCulture on the script parser. Silent, host-dependent item
-          corruption is among the hardest classes of bug to diagnose in the
-          field. Bundle with bugs-database.txt D.9.
-  4. G.14 The int overflow producing negative-value items (vendor exploit).
-  5. G.9, G.10, G.11 - the per-type mutation inconsistencies. All are the
-          same shape: one factory has a guard or a call that its siblings lack.
-          Fix as one sweep and diff the factories against each other. G.3 is
-          the same shape and changes nothing on the stock data.
-  6. G.4, G.5, G.15 - mutation engine robustness.
-  7. G.12, G.13, G.16, G.17, G.18, G.19 - remaining medium items.
-  8. G.7, G.8, G.20-G.24 - latent defects; cheap, and they prevent future
-          regressions rather than fixing current ones.
+  2. G.1  Null-check the mutation filter at the eight call sites. Corroborated
+          by two independent passes, and the correct pattern already exists
+          twice in-tree.
+  3. G.13, G.14 - what a wrong row of the world database can do: a million
+          items, a negative value.
+  4. G.12 - rares come too early on a server that raises the rate.
+  5. G.10, G.11 - the per-type mutation inconsistencies: one factory has a
+          guard or a call that its siblings lack. G.3 is the same shape and
+          changes nothing on the stock data.
+  6. G.4, G.5, G.8, G.15 - mutation engine robustness.
+  7. G.7, G.16, G.18-G.24 - latent or cosmetic.
 
 ================================================================================
 END OF REPORT

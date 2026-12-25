@@ -1,0 +1,23 @@
+2026-12-24, .NET 10.0.16, one run of each build. The build in each heading is ACE.Server; the harness is the same.
+
+== 3b79a5b7d (#4603, before #4604)
+  sound, 16 B                        to 1: made  184.0 B, made and sent   424.0 B,   3180 ns
+  script, 16 B                       to 1: made  184.0 B, made and sent   424.0 B,   3192 ns
+  chat, 60 B (not built that way)    to 1: made  528.0 B, made and sent   808.0 B,   3393 ns
+  sound, 16 B                        to 4: made  184.0 B, made and sent  1144.0 B,  12744 ns
+  script, 16 B                       to 4: made  184.0 B, made and sent  1144.0 B,  12457 ns
+  chat, 60 B (not built that way)    to 4: made  528.0 B, made and sent  1648.0 B,  12717 ns
+== 6c95d9667 (master, #4603 and #4604)
+  sound, 16 B                        to 1: made   88.0 B, made and sent   432.0 B,   3241 ns
+  script, 16 B                       to 1: made   88.0 B, made and sent   432.0 B,   3255 ns
+  chat, 60 B (not built that way)    to 1: made  536.0 B, made and sent   816.0 B,   3575 ns
+  sound, 16 B                        to 4: made   88.0 B, made and sent  1152.0 B,  12689 ns
+  script, 16 B                       to 4: made   88.0 B, made and sent  1152.0 B,  12908 ns
+  chat, 60 B (not built that way)    to 4: made  536.0 B, made and sent  1656.0 B,  12976 ns
+== 6c95d9667 with DataLength and DataBuffer in FragmentCursor.cs:49, 113
+  sound, 16 B                        to 1: made   88.0 B, made and sent   328.0 B,   3194 ns
+  script, 16 B                       to 1: made   88.0 B, made and sent   328.0 B,   3158 ns
+  chat, 60 B (not built that way)    to 1: made  536.0 B, made and sent   816.0 B,   3380 ns
+  sound, 16 B                        to 4: made   88.0 B, made and sent  1048.0 B,  12559 ns
+  script, 16 B                       to 4: made   88.0 B, made and sent  1048.0 B,  12525 ns
+  chat, 60 B (not built that way)    to 4: made  536.0 B, made and sent  1656.0 B,  12810 ns

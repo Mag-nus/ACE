@@ -3,7 +3,8 @@ CPU, ALLOCATION AND GC REDUCTION - CONSOLIDATED EXECUTION PLAN
 ================================================================================
 Cross-cutting. Draws the CPU/allocation/GC items out of all 12 performance
 reports and orders them by (expected win x confidence) / risk.
-Date    : 2026-07-25
+Date    : 2026-07-25. Every item checked against master 6c95d9667 on
+          2026-12-24; numbers skip what was resolved.
 Companion: README.md "Where to reduce GC pressure" (the GC cost model),
            and the 12 per-subsystem perf-*.txt reports (the detail)
 
@@ -25,12 +26,31 @@ THE RELIABILITY SIGNAL - READ THIS FIRST
       (locking, persistence, cache invalidation,
        deletion safety, immutability)
 
-  Every retraction in this doc set came from the second category. That is not a
+  The retractions of that sweep all came from the second category. That is no
   coincidence: local claims are verifiable by reading one method, coupling
   claims require knowing everything that touches a shared invariant.
 
   THE TIERS BELOW ARE ORDERED BY THAT SPLIT, NOT BY RAW CLAIMED WIN.
-  The largest claimed wins are disproportionately in Tier 3.
+
+MEASURED SINCE - START WITH THIS LIST, NOT WITH TIER 1
+  Load tests with 1,000 clients say where the server allocates, and the tiers
+  below were written before them. loadtest-plan.txt C.26 ("THE SAME LIST
+  SIZED", run 169, 134.8 MB/s) has the open work by what it reaches. Its
+  small fixes, most for a line first; estimates from reading the code, not
+  measurements:
+      the LandblockManager tick     3.4 MB/s   perf-managers.txt P.0b
+      ShadowObj                     2.9        perf-physics.txt P.4
+      SelectTargetingTactic         3.4        perf-common.txt K.7
+      the sound and script messages 1.4        perf-network.txt NM.3
+      inventory and equipment scans 4.9        perf-worldobjects.txt O.1, O.7
+      emote lookups                 3.1        perf-worldobjects.txt O.9
+      enchantment lookups           5          perf-worldobjects.txt O.6
+  Of the tiers' items, those that this list confirms are 15 (the heartbeat
+  node) and 25 (the enchantments).
+  Branch server-migration (not merged) moves the server onto the libraries
+  ACE.Physics and ACE.Networking: 17% less CPU and 23% less allocation with
+  1,000 clients (21 December). It replaces the code of items 3, 12, 20, 21, 22
+  and 24: do not spend work on those in the old physics and networking.
 
 
 ================================================================================
@@ -40,69 +60,70 @@ All are single-method or single-file changes with no shared-state invariant.
 Several are already VERIFIED. Collectively they are substantial, and doing them
 first makes later measurement cleaner because they remove noise.
 
- 1. [CONFIG, ZERO CODE RISK] Set ServerPerformanceMonitorAutoStart back to
-    false in Config.js:51 unless you are actively reading /serverperformance.
-    This checkout ships it TRUE while the .example default is false.
-    Removes most of perf-managers.txt Section A outright.
-        -> perf-managers.txt P.0 / P.1-P.4
+ 1. [CONFIG, ZERO CODE RISK] Keep ServerPerformanceMonitorAutoStart at its
+    default, false (Config.js.example:54), unless you are actively reading
+    /serverperformance. Removes most of perf-managers.txt Section A outright.
+        -> perf-managers.txt P.1, P.2, P.4
 
  2. Hoist Time.GetUnixTime() out of the landblock loop.
-    LandblockManager.cs:388, 413, 425 - currently once PER LANDBLOCK rather
+    LandblockManager.cs:399, 424, 436 - currently once PER LANDBLOCK rather
     than once per tick. Also fixes a timestamp-consistency smell (landblocks in
     one tick currently see different "now" values).
         -> perf-common.txt K.1
 
- 3. Single DateTime.UtcNow snapshot in NetworkSession.Update.
-    NetworkSession.cs:225-305 - up to 8 UtcNow reads per session per ~1000Hz
-    tick. At 100 sessions that is ~800k clock reads/sec.
-        -> perf-common.txt K.2, perf-network.txt P.4
-    [MEASURED 2026-11-25: the snapshot alone takes an idle session from 182 to
-     111 ns, because the early return never fires while nextSend is in the
-     past. The dirty-group mask in perf-network.txt NT.1 gets 12 ns; do that
-     instead.]
+ 3. The idle session tick, NetworkSession.Update (NetworkSession.cs:239).
+    A lock for each of the message groups and up to 4 UtcNow reads for each
+    session in every pass. Use the dirty-group mask of perf-network.txt NT.1:
+    it takes an idle session from 182 to 12 ns (measured 2026-11-25). A single
+    UtcNow snapshot alone gets only to 111 ns.
+        -> perf-network.txt NT.1, perf-common.txt K.2
 
  4. One Stopwatch instead of three in ServerPerformanceMonitor.
-    ServerPerformanceMonitor.cs:213-231 - monitors5m/1h/24h each hold their own
-    Stopwatch timing the IDENTICAL interval. 36 QPC reads per outer tick where
-    12 would do. Straight 3x.
+    ServerPerformanceMonitor.cs:213-231 (RateMonitor.cs:7) - monitors5m/1h/24h
+    each hold their own Stopwatch timing the IDENTICAL interval. 48 QPC reads
+    per outer tick where 16 would do, but only while the monitor runs (item 1).
         -> perf-managers.txt P.1
 
  5. Guard the instrumentation CALL SITES, not just the callee.
-    WorldObject_Tick.cs:292, 374; Player_Tick.cs:298, 325, 431, 529;
-    Landblock.cs:439-597. `stopwatch.Elapsed.TotalSeconds` is evaluated at the
-    call site before AddToCumulativeEvent's IsRunning check.
+    Landblock.cs:473-656, 8 sites. `stopwatch.Elapsed.TotalSeconds` is evaluated
+    at the call site before AddToCumulativeEvent's IsRunning check. Not in
+    WorldObject_Tick.cs and Player_Tick.cs: the same reading drives the
+    slow-update log lines there, and ends slow spell projectiles.
         -> perf-managers.txt P.3, perf-common.txt K.3, perf-worldobjects.txt P.11
 
- 6. Right-size the ArrayPool rent.
-    NetworkSession.cs:882 - rents up to 4096 bytes for a packet bounded at 484.
-        -> perf-network.txt P.5
-    [MEASURED 2026-11-25 and 2026-12-12: not a cost. Rent and Return take
-     3.1 ns and 0 B at either size (perf-network.txt G.C).]
-
  7. Replace Enum.Parse with a static lookup table.
-    Player_Combat.cs:176, 547; Monster_Combat.cs:325, 412. Reflection parse plus
-    three string allocations, twice per landed hit.
+    Player_Combat.cs:173, 176, 547; Monster_Combat.cs:325, 409, 412. Reflection
+    parse plus string allocations, once per landed hit and twice for a hit of
+    at least 25% of the health.
         -> perf-worldobjects.txt O.3
 
- 8. t.RunSynchronously() in the serialized DB worker.
+ 8. t.RunSynchronously(); t.Wait(); in the serialized DB worker.
     SerializedShardDatabase.cs:57-58 currently does t.Start(); t.Wait();, which
     schedules onto the ThreadPool and blocks the dedicated thread - two context
-    switches per DB operation.
+    switches per DB operation. Keep the Wait, or a failed task is not logged.
         -> perf-database.txt Q.11
 
  9. Pre-size collections in UnpackableExtensions.
-    All ~20 methods read a count then Add() into a default-capacity collection.
-    One file, broad effect on the landblock-load path. Bundle with the
-    validation fix in bugs-datloader.txt Section E.
+    All 17 methods Add() into a default-capacity collection, although each
+    knows the count. One file, broad effect on the landblock-load path. ONLY
+    together with the count check of bugs-datloader.txt Section E: with an
+    unchecked count one bad number would allocate gigabytes.
         -> perf-datloader.txt P.6
 
 10. IEquatable<ObjectGuid>.
     ACE.Entity/ObjectGuid.cs - only Equals(object) is overridden, so
     EqualityComparer<ObjectGuid>.Default boxes on every comparison. It is the
     key type for Landblock.worldObjects, Container.Inventory, EquippedObjects,
-    DamageHistory.TotalDamage. One line - but it recompiles everything, so land
-    it on its own.
+    DamageHistory.TotalDamage. A few lines. 24 B for each lookup that finds its
+    key (measured), but under ~1 MB/s of ~135 with 1,000 clients.
         -> perf-entity-server.txt E.11, perf-entity-shared.txt E.4
+
+28. Two lines in FragmentCursor (Network/FragmentCursor.cs:49, 113).
+    Read the message's bytes through DataLength and DataBuffer. As they stand,
+    the lines make a MemoryStream for each message that was built before its
+    constructor (sounds and scripts; since #4604). MEASURED: 432 -> 328 B for
+    such a message, 1.4 MB/s with 1,000 clients. Built and timed, no PR.
+        -> perf-network.txt NM.3
 
 
 ================================================================================
@@ -112,11 +133,11 @@ Still local reasoning, but each is an algorithm replacement or a visible
 behaviour change. Each needs its own validation.
 
 11. DerethDateTime.SetDateTimeFromTicks - replace the loop with integer maths.
-    ~626,000 iterations per construction TODAY, growing ~66k/year, called per
-    Day/Night generator per heartbeat ON THE LANDBLOCK TICK THREAD. Plausibly
-    the largest single algorithmic defect in the codebase.
-    Filed as a BUG (bugs-common.txt C.1) because it is an outright defect.
-    Validate against known date conversions before/after.
+    ~656,000 iterations per construction (December 2026), growing ~66k/year:
+    0.36 ms (measured), every 5 seconds for each Day/Night generator ON THE
+    LANDBLOCK TICK THREAD. Under 1% of a core in all, but the generators of a
+    landblock share a tick, and one landblock has 34: ~12 ms in one tick.
+    Filed as a bug (bugs-common.txt C.1). Validate against the loop's results.
 
 12. Precompute per-vertex edge geometry in Polygon.
     Edge, Cross(Plane.Normal, edge) and two length-squares recomputed on every
@@ -131,59 +152,54 @@ behaviour change. Each needs its own validation.
      (Vector3[] vertices) is the larger win; see Q.C.]
 
 13. Batch the biota child-table loads.
-    ShardDatabase.cs:225-262 - up to 26 round-trips PER OBJECT; a 200-item
-    login is ~5,200 round-trips, all serialized behind one thread. Directly
-    user-visible as login latency.
-        -> perf-database.txt Q.1
+    ShardDatabase.cs:225-265 - up to 26 round-trips PER OBJECT; a 200-item
+    login is at most 5,200, in one task that other players' saves wait for (the
+    loads inside it run in parallel). Latency, not CPU: 159-191 ms at the median
+    in the load tests. Fits only biotas that are not cached (unverified).
+        -> perf-database.txt Q.1, Q.2
 
 14. Dictionary instead of FirstOrDefault in SetProperty.
-    Models/Shard/BiotaExtensions.cs:71-200 - every biota save is O(n^2) with
-    ~250 allocations. The correct pattern already exists in the same file at
-    BiotaUpdater.cs:141.
+    Models/Shard/BiotaExtensions.cs:72-191 - every biota save is O(n^2): ~5,000
+    comparisons for a player's ints alone. The correct pattern already exists
+    for the spell book, in Adapter/BiotaUpdater.cs:144.
         -> perf-database.txt Q.7
 
 15. O(1) LinkedListNode removal on the landblock.
-    Landblock.cs:633-786 - removal does LinkedList.Remove(VALUE) on three lists,
-    each an O(n) scan. Spell projectiles and arrows are created and destroyed
-    continuously in combat, so this is O(objects in landblock) per projectile.
+    Landblock.cs:740-751, 873 - removal does LinkedList.Remove(VALUE) on up to
+    four lists, each an O(n) scan. Spell projectiles and arrows are created and
+    destroyed continuously in combat, so this is O(objects in landblock) per
+    projectile. The heartbeat list also makes a new node for every heartbeat
+    (4.8 MB of gen1 in a dump: loadtest-plan.txt D.22).
         -> perf-entity-server.txt E.2
 
 16. Throttle monster position broadcasts.
     Monster_Navigation.cs:255-263 sends unconditionally at 5Hz with no movement
     threshold, while players are throttled to 1s (Player_Tick.cs:515). 5x the
-    packet rate per monster. VISIBLE BEHAVIOUR CHANGE - validate movement
-    smoothness for observers.
+    packet rate per monster. VISIBLE BEHAVIOUR CHANGE - look at monsters in the
+    retail client first.
         -> perf-worldobjects.txt P.5
-
-17. Offset-based network fragments.
-    MessageFragment.cs:91-92 - a full byte[] payload copy PER RECIPIENT
-    (est. ~600k byte[68]/sec at 100 mutually-visible players). Changes the
-    ownership of fragment data, so review the send path carefully.
-        -> perf-network.txt P.2
 
 
 ================================================================================
 TIER 3 - COUPLING-HEAVY: VERIFY THE INVARIANT BEFORE TOUCHING
 ================================================================================
-These contain the LARGEST claimed wins and EVERY retraction in this doc set.
+These contain the largest claimed wins and most retractions of this doc set.
 Do not start any of them without first establishing the invariant they assume.
 Measure before and after - several are large enough to regress if done wrong.
 
-19. ACE.Entity property-read locking (E.1) - THE BIGGEST CLAIMED WIN.
-    Every Biota property read takes a ReaderWriterLockSlim, ~10-15x the cost of
-    the dictionary lookup it guards; ~150-220 acquisitions per player-vs-player
-    melee swing. The [Ephemeral] fast path does not mitigate it (9 of 404
-    PropertyInt members tagged, none of them combat properties).
-    RISK: very large blast radius; every rwLock parameter is public API.
-    APPROACH: keep the extension-method signatures, make reads lock-free over
-    volatile-published dictionaries, lock only writes and the save-path
-    snapshot. Landblock groups are isolated by design, so cross-thread biota
-    access is essentially only the DB save path - VERIFY THAT before relying
-    on it.
+19. ACE.Entity property-read locking (E.1) - NOT WORTH ITS RISK SO FAR.
+    Every Biota property read takes a ReaderWriterLockSlim: 13 ns for the locked
+    read (measured), 3-4x the plain lookup; ~150-220 of them per
+    player-vs-player melee swing. With 1,000 clients all read locks of the
+    process are 0.45% of the CPU samples. No test had players fighting players:
+    measure that before anything else.
+    RISK: very large blast radius; every rwLock parameter is public API, and
+    that only one thread uses a biota is unverified.
+    RETRACTED: "the biggest claimed win", "10-15x the cost".
         -> perf-entity-shared.txt E.1
 
 20. ObjectMaint contention - the obvious fix is RETRACTED.
-    Making rwLock per-instance WOULD DEADLOCK: twelve cross-instance
+    Making rwLock per-instance WOULD DEADLOCK: eleven cross-instance
     `obj.ObjMaint.<Method>()` calls are made WHILE HOLDING the lock, safe today
     only because one static lock with SupportsRecursion is re-entered on the
     same thread. The hot reads take no lock since #4573, and the load test
@@ -192,8 +208,8 @@ Measure before and after - several are large enough to regress if done wrong.
         -> perf-physics.txt F.1 (the retraction and what is left)
 
 21. The CellArray class (bugs-physics.txt Section H).
-    The list-plus-set class removes the O(n^2) index walk; its real resets
-    change which cells an object registers in and are not verified.
+    The list-plus-set class removes the O(n^2) index walk. Real resets of the
+    list were tried on 2026-12-16: they change results and save no time.
 
 22. Skip shadow teardown/rebuild when the cell set is unchanged.
     BUILT AND LOAD-TESTED TWICE: 1.6-1.7% less allocation, no gain in tick
@@ -210,72 +226,57 @@ Measure before and after - several are large enough to regress if done wrong.
 
 25. Caching derived combat values.
     Armor totals/resistances, CreatureSkill.Current, ObjDesc, enchantment
-    top-layer. Each needs a COMPLETE invalidation set, and two attempts at
-    enumerating one have already been wrong:
+    top-layer. Each needs a COMPLETE invalidation set, and the attempts at
+    enumerating one have been wrong:
       - equip-time armour caching misses tinkering-while-worn
-      - the ObjDesc list missed item-level visual changes AND SetupTableId
-        (@morph), which would render the old model to every observer
-    PREFER A VERSION STAMP over an enumerated hook list.
+      - the ObjDesc list missed the visual changes of worn items, and then
+        SetupTableId (the barber)
+    A VERSION STAMP is safer than a list of hooks, but CalculateObjDesc itself
+    writes properties, so a stamp that counts every change would not settle.
         -> perf-worldobjects.txt Q.4, Q.6, O.4, O.6, P.2
-
-27. Quadratic insertion nesting (O.1).
-    Real 3-5x structural multiplier - but it also changes HOW MANY
-    collision-resolution attempts occur, so it can change movement outcomes in
-    tight geometry.
 
 
 ================================================================================
 THE MEASUREMENT PROBLEM - READ BEFORE TIER 2
 ================================================================================
-NONE of this is profiled, and the solution has SEVEN test files across ~330,000
-lines with ZERO benchmark infrastructure (no BenchmarkDotNet, no timing
-harness). That is now the binding constraint, not the accuracy of the analysis.
+The tiers were ordered by reasoning. What exists to check them with:
+  - docs/benchmarks/: harnesses for physics and networking (perf-physics.txt
+    Sections Q-R, perf-network.txt Sections G-H). Appraisal requests are not
+    cold: 5-17 KB and 3-13 us each on the world thread, with no rate limit
+    (perf-network.txt H.I).
+  - Whole-server load tests with up to 1,000 clients, with allocation and CPU
+    traces and heap dumps (loadtest-plan.txt). Everything outside physics and
+    networking has been measured only there, as shares of a trace.
+  - Captures of a live shard, FrostfACE (perf-managers.txt P.14,
+    perf-database.txt Q.13).
 
-[UPDATE 2026-11-25. Physics and networking now have measurements and harnesses:
- docs/benchmarks/, perf-physics.txt Sections Q-R and perf-network.txt Sections
- G-H. They change this plan's order in these places:
-   - The physics tick still calls every creature 60 times a second for a
-     5 Hz update (perf-physics.txt R.1). Not measured on its own.
-   - Appraisal requests are not cold: 5-17 KB and 3-13 us each on the world
-     thread, with no rate limit (perf-network.txt H.I).
- Still unmeasured: everything outside physics and networking, and all
- production rates.]
-
-[GC CONFIGURATION - an untested experiment, not a finding. ACE.Server.csproj
- sets Server GC, concurrent GC, RetainVM and GarbageCollectionAdaptationMode = 1
- (DATAS). DATAS sizes the gen0 budget to the application's live data instead
- of for throughput, which favours memory footprint. Microsoft's guidance is to
- turn it off if throughput drops. This server's garbage is mostly per-tick
- gen0 (README.md, "Where to reduce GC pressure"), so fewer and larger gen0
- collections may cost less in total. To test: run with
- DOTNET_GCDynamicAdaptationMode=0 (or set the csproj property to 0) and
- compare "% time in GC", gen0 count and pause times in dotnet-counters under
- real load, against memory use. Do this before spending effort on reducing
- allocation VOLUME, since it changes what a megabyte of garbage costs.]
+WHAT THE LOAD TESTS SAY ABOUT THE GC (loadtest-plan.txt D.4, D.10, D.22):
+  - Promotion does occur. With 500 clients 13.5 MB/s come out of gen0 and
+    6.5 out of gen1, of about 110 allocated. A pause is made by the survivors
+    (new world objects, list nodes, motion states, target tracking), not by
+    the garbage: a third less allocation left an eighth less to survive.
+  - DATAS runs fewer GC heaps when allocation falls, and each pause gets
+    longer. Total pause time fell until the allocation was halved, and not
+    after (D.8, D.10).
+  - DATAS off was tried on the dungeon load (D.6): 7% more cores, three times
+    the collections, 3.8% of the time paused instead of 2.2%. On the surface it
+    ran out of memory. GC settings come after the code (user), and are judged
+    on the worst pause and the worst tick.
 
 Tier 1 is safe to apply without measurement - the items are individually small,
-locally verifiable, and several are already verified.
-
-Tier 2 and Tier 3 should NOT be attempted blind. Before starting them:
-
-  * dotnet-counters on gen-0/1/2-gc-count and alloc-rate under a populated
-    load. This settles the entire GC ordering in README.md - specifically
-     WHETHER PROMOTION IS ACTUALLY OCCURRING, which is the premise for ranking
-    retention and promotion above raw allocation volume.
+locally verifiable, and several are already verified. Tier 2 and Tier 3 should
+NOT be attempted blind: measure before and after.
 ================================================================================
 SUMMARY
 ================================================================================
-  TIER 1  10 items, local and low-risk. Do these now. They are collectively
-          substantial and they reduce measurement noise.
-  MEASURE Establish the baseline. Without it the Tier 2/3 ordering is a
-          hypothesis.
-  TIER 2   7 items, local reasoning but real algorithm or behaviour changes.
-  TIER 3   7 items, containing the biggest claimed wins AND every retraction.
+  FIRST   The measured list above (loadtest-plan.txt C.26).
+  TIER 1   10 items, local and low-risk.
+  TIER 2   6 items, local reasoning but real algorithm or behaviour changes.
+  TIER 3   6 items: the biggest claims, and most of the retractions.
           Establish the invariant first, every time.
 
-If you do nothing else: Tier 1 items 1, 2, 4 and 5. That is one config flag
-plus three hoists/consolidations, all trivially verifiable, hitting the ~1000Hz
-outer loop and the instrumentation that runs around it.
+Of Tier 1, item 28 is two lines and measured. Items 1, 2, 4 and 5 are as cheap,
+but 1 and 4 matter only while the monitor runs.
 
 ================================================================================
 END OF PLAN

@@ -1,28 +1,26 @@
 ================================================================================
 ACE.Entity (shared domain model) - PERFORMANCE REPORT
 ================================================================================
-Scope   : Source/ACE.Entity  (287 files, ~55,200 lines)
+Scope   : Source/ACE.Entity  (285 files, ~55,700 lines)
           Position, ObjectGuid, LandblockId, Models/ (Biota, Weenie,
-          PropertiesXXX and their extension methods), Adapter/, Enum/
+          PropertiesXXX and their extension methods), Adapter/, Enum/.
+          WorldFrame and WorldPosition (#4606) are structs that ACE.Server
+          does not use yet; nothing to report.
 Date    : 2026-07-25
 Companion document: bugs-entity-shared.txt
 
-UNPROFILED. Static reading plus call-site counting. Timing figures are estimates
-from published .NET microbenchmark ranges - confirm with a profiler before
-acting.
+Static reading plus call-site counting, re-read 2026-12-24 (master 6c95d9667).
+Timing figures are estimates from published .NET microbenchmark ranges unless
+an entry says MEASURED. E.1, E.3 and E.4 have figures from the load tests.
 
-WHY THIS PROJECT MATTERS MOST
+WHY THIS PROJECT MATTERS
   Every other project depends on these types, and they sit in the innermost
-  loops of physics, combat and networking. A cheap-looking helper here is
-  called millions of times per second. Conversely, most of the file count is
-  enum declarations with zero runtime cost.
-
-  THE SINGLE LARGEST PERFORMANCE FINDING IN THE ENTIRE AUDIT IS IN THIS
-  DOCUMENT (E.1).
+  loops of physics, combat and networking. Conversely, most of the file count
+  is enum declarations with zero runtime cost.
 ================================================================================
 
 
-SECTION A - THE CENTREPIECE: A LOCK ON EVERY PROPERTY READ
+SECTION A - A LOCK ON EVERY PROPERTY READ
 ================================================================================
 
 E.1  ReaderWriterLockSlim acquired on EVERY Biota property read
@@ -40,48 +38,55 @@ E.1  ReaderWriterLockSlim acquired on EVERY Biota property read
          finally { rwLock.ExitReadLock(); }
 
      CALL PATH: WorldObject_Properties.cs:43-91 ->
-     Biota.GetProperty(property, BiotaDatabaseLock). This is THE standard read
-     primitive for the entire server - 899 explicit GetProperty( call sites and
-     819 SetProperty( in ACE.Server, plus roughly 333 generated accessors in
-     WorldObject_Properties.cs that all funnel through it.
+     Biota.GetProperty(property, BiotaDatabaseLock). This is the standard read
+     primitive of the server: `GetProperty(` stands 904 times in ACE.Server (333
+     of them in WorldObject_Properties.cs, behind its property accessors) and
+     `SetProperty(` 799 times.
 
-     *** THE EPHEMERAL FAST PATH DOES NOT HELP ***   [VERIFIED DIRECTLY]
-     WorldObject_Properties.cs:71 probes ephemeralPropertyInts before falling
-     through to the lock. I checked the tagging density myself:
+     THE EPHEMERAL CHECK IN FRONT OF IT DOES NOT HELP, AND COSTS LITTLE.
+     Only 9 of the 404 PropertyInt members are [Ephemeral]; ArmorLevel, Damage,
+     WeaponTime, Tolerance and ImbuedEffect - what combat and ticks read - are
+     not. The ephemeral dictionaries stay null until something is put in them,
+     so for most objects the check is one null test. Containers (creatures,
+     players, corpses, chests) always have one for ints (Container.cs:100-104);
+     for them it is one more dictionary lookup.
 
-         [Ephemeral]-tagged PropertyInt members :   9
-         Total PropertyInt members              : 404
+     COST: a lookup under an uncontended read lock takes 13 ns on one thread;
+     four threads on the same lock, 59 ns (MEASURED, docs/benchmarks/
+     landblock-lock, on another dictionary). The lookup alone is roughly 3-5 ns
+     (estimate), so the lock makes a read about 3 to 4 times as expensive.
+     RETRACTED: "40-60 ns, a 10-15x overhead" (an estimate).
 
-     and confirmed that ArmorLevel, Damage, WeaponTime, Tolerance and
-     ImbuedEffect - the properties combat and ticks actually read - carry NO
-     [Ephemeral] attribute. The probe is therefore a WASTED DICTIONARY LOOKUP
-     preceding the lock, not a mitigation.
+     UNDER LOAD it is small. MEASURED on master with 1,000 clients and ~17,500
+     creatures (run 153, 60 s of managed CPU samples): taking read locks is
+     0.45% of the samples, for every ReaderWriterLockSlim of the process and
+     not only this one; waiting for any of them 0.57%; all of
+     DamageEvent.DoCalculateDamage 0.64%. Three more runs of that week give
+     0.46-0.57% for the read locks. RETRACTED: "the single largest finding of
+     the audit".
+       - A share of samples is not a share of time, and the sampling
+         undercounts short calls (loadtest-plan.txt C.12).
+       - No run had players fighting players, the worst case below.
 
-     COST: EnterReadLock/ExitReadLock is roughly 40-60ns uncontended -
-     thread-local recursion tracking, spin, interlocked CAS - against roughly
-     3-5ns for the Dictionary<enum,T> lookup it guards. That is a 10-15x
-     overhead on the server's single most common operation.
+     Supporting evidence that it was felt before: WorldObject_Tick.cs:26 caches
+     HeartbeatInterval into a plain field to stop re-reading it per tick.
 
-     Supporting evidence the team already felt this: WorldObject_Tick.cs:26
-     caches HeartbeatInterval into a plain field specifically to stop
-     re-reading it per tick.
-
-     PER-MELEE-SWING ACQUISITION COUNTS
-     Derived by tracing Entity/DamageEvent.cs:164-369 (DoCalculateDamage) and
+     PER-MELEE-SWING ACQUISITION COUNTS (counted by hand in July; not recounted)
+     Derived by tracing Entity/DamageEvent.cs:165-371 (DoCalculateDamage) and
      summing biota reads in each helper it fans out to: ~10 direct in
      DoCalculateDamage; ~6-11 in GetEffectiveAttackSkill
-     (Player_Combat.cs:223-240); ~6-12 in GetEffectiveDefenseSkill
-     (Creature_Combat.cs:483-505); ~8-10 in GetBaseDamage (:400-433); ~15-20 in
-     the modifier block (:226-238); ~8 in the crit block (:249-288); ~9-15 in
-     the armor block (:290-330, at 3 reads per armor layer via
-     Monster_Melee.cs:493-532); ~12-18 in the resistance block (:331-366).
+     (Player_Combat.cs:223-239); ~6-12 in GetEffectiveDefenseSkill
+     (Creature_Combat.cs:483-502); ~8-10 in GetBaseDamage (:404-435); ~15-20 in
+     the modifier block (:227-244); ~8 in the crit block (:249-290); ~9-15 in
+     the armor block (:292-330, at 3 reads per armor layer via
+     Monster_Melee.cs:493-535); ~12-18 in the resistance block (:332-366).
 
          Player -> monster    ~70-110  read-lock acquisitions per swing
          Player -> PLAYER    ~150-220
          Monster -> player   ~120-180
 
-     Multi-strike weapons (Creature_Melee.cs:66+) multiply this 2-3x per
-     animation.
+     At 13 ns each, 220 are about 3 us a swing. Multi-strike weapons
+     (Creature_Melee.cs:67-92) multiply this 2-3x per animation.
 
      The player-versus-player figure is dominated by TWO PER-EQUIPPED-ITEM
      LOOPS that acquire a lock per item across roughly 25 items:
@@ -90,68 +95,73 @@ E.1  ReaderWriterLockSlim acquired on EVERY Biota property read
                                  GetEffectiveDefenseSkill
        Monster_Melee.cs:418
      Both are also reported from the consuming side in perf-worldobjects.txt
-     O.2 - three audits converged on this pair.
+     O.2.
 
-     FREQUENCY CEILING: the world ticks at 60Hz (WorldManager.cs:314,
-     `new RateLimiter(60, TimeSpan.FromSeconds(1))`), iterating every object in
-     every active landblock (Landblock.cs:409). Monster think and creature
-     physics run at 5Hz (Monster_Tick.cs:10, WorldObject_Tick.cs:209).
+     FREQUENCY CEILING: the world ticks at 60Hz (WorldManager.cs:326). Monster
+     think and creature physics run at 5Hz (Monster_Tick.cs:10,
+     WorldObject_Tick.cs:209).
 
-     FIX: landblock groups tick in Parallel.ForEach (LandblockManager.cs:318,
-     380) but are ISOLATED BY DESIGN - cross-thread biota access is essentially
-     only the DB-save path. So: take the lock on WRITE and on the save-path
-     snapshot only; make reads lock-free over volatile-published dictionaries,
-     or use a Monitor on write with plain reads. Keep the existing
-     extension-method signatures so call sites are untouched.
+     FIX: the comment on BiotaDatabaseLock names it (WorldObject_Database.cs:
+     26-38): take the lock on WRITE and in the save path, and read without it,
+     IF only one thread reads and changes a biota. UNVERIFIED that this holds:
+     landblock groups tick in parallel (LandblockManager.cs:329, 391), and
+     nobody has listed the code that reads another player's biota (allegiance,
+     fellowship, chat, commands). A plain Dictionary read while another thread
+     adds to it can return a wrong answer or throw, so that list comes first.
+     Without it, the two loops above can read each item's ImbuedEffect less
+     often (perf-worldobjects.txt O.2), and Section D removes repeated reads.
 
-     BLAST RADIUS: VERY LARGE - every rwLock parameter is public API. This is
-     the highest-value and highest-risk change in the audit. Measure first.
+     BLAST RADIUS: VERY LARGE - every rwLock parameter is public API. Not worth
+     it on the figures above; measure player-versus-player combat first.
 
 
 SECTION B - STRUCTURAL
 ================================================================================
 
-E.2  WorldObject.Location is a property-dictionary access; writing it takes a
-     write lock and allocates
-     WorldObject_Properties.cs:2458 defines Location as
+E.2  WorldObject.Location is a property-dictionary access
+     WorldObject_Properties.cs:2463 defines Location as
      GetPosition(PositionType.Location).
 
-     Reads become cache-served after the first call (positionCache, line 776)
-     but still cost two dictionary probes - and Location is touched 5-10 TIMES
-     PER OBJECT PER FRAME (WorldObject_Tick.cs:318-329,
-     Monster_Navigation.cs:279-317).
+     Reads are cache-served after the first call (positionCache, lines 773-777)
+     but cost two dictionary probes each, and code that moves an object reads
+     Location 5 to 8 times in a row (WorldObject_Tick.cs:341-352,
+     Monster_Navigation.cs:285-314).
 
-     Writes reach Models/BiotaExtensions.cs:344-360, which takes EnterWriteLock
-     and ALLOCATES a PropertiesPosition (line 352) per movement update.
-     Biota.GetPosition (lines 170-187) likewise allocates a fresh Position
-     inside the read lock.
+     Movement by the physics changes the cached Position in place and takes no
+     lock. Only an assignment to Location does: it reaches
+     Models/BiotaExtensions.cs:344-360, which takes EnterWriteLock and ALLOCATES
+     a PropertiesPosition (line 352). That happens once per position update of
+     a player's client (Player_Tick.cs:510) and at spawn and teleport.
 
-     FIX: hold Location as a direct field on WorldObject, syncing to the biota
-     dictionary only at save time.
-     BLAST RADIUS: moderate-to-large - Location is read everywhere, but the
-     property signature can stay.
+     FIX: read Location once into a local in those two methods. Holding it as a
+     direct field on WorldObject also works, as the save already copies the
+     cached positions into the biota (WorldObject_Database.cs:52-57); not
+     measured, and the property signature can stay.
 
 E.3  GetEnchantmentsTopLayerByStatModType sorts in order to take First()
-     Models/PropertiesEnchantmentRegistryExtensions.cs:165-233
+     Models/PropertiesEnchantmentRegistryExtensions.cs:169-262
 
      Where -> group by SpellCategory ->
      OrderByDescending(PowerLevel).ThenByDescending(Level8AuraSelfSpells.Contains(...))
      .ThenByDescending(setSpells.Contains(...)) -> First() -> ToList().
-     Called from EnchantmentManager.cs:120, 128; there are 69
-     EnchantmentManager.Get*Mod call sites in combat.
+     Called from EnchantmentManager.cs:120, 128; there are 101
+     EnchantmentManager.Get*Mod* call sites. EnchantmentManagerWithCaching
+     keeps most results, so this is the cost of a cache miss.
 
      COST: allocates a Lookup, an OrderedEnumerable chain, three comparers,
      key-selector closures, a buffer and index array per group, and a List -
-     then discards all but one element per group. O(n log n) for an O(n) job,
-     with HashSet.Contains key selectors RE-EVALUATED DURING SORTING.
+     then discards all but one element per group.
+     MEASURED at 1,000 clients: 6.6 MB/s, 4.9% of the allocated bytes
+     (perf-worldobjects.txt O.6, which also sizes the fix and covers the
+     caching layer above it).
 
-     FIX: a single pass with Dictionary<SpellCategory, PropertiesEnchantmentRegistry>
-     keeping the running max via an inlined 3-way comparison. Semantics
-     preserved. BLAST RADIUS: local.
+     FIX: a single pass that keeps the best entry of each category. To return
+     the same list it must keep the categories in the order of their first
+     entry and replace an entry only by a strictly better one, as the sorts are
+     stable. BLAST RADIUS: local.
 
      NOTE: the heartbeat writes StartTime on this registry's entries under a
      READ lock. That is not a bug and stays (bugs-entity-shared.txt I.12).
-     perf-worldobjects.txt O.6 covers the caching layer above it.
 
 
 SECTION C - CHEAP, LOW-RISK WINS
@@ -160,16 +170,17 @@ SECTION C - CHEAP, LOW-RISK WINS
 E.4  ObjectGuid does not implement IEquatable<ObjectGuid>
      ObjectGuid.cs:84-92 overrides only Equals(object). It is the key type for
      the hottest collections in the server: Landblock.worldObjects
-     (Landblock.cs:77, looked up in GetObject at :1049 and :961),
+     (Landblock.cs:77, looked up in GetObject at :1137-1142),
      Container.Inventory (Container.cs:134),
-     Creature_Equipment.EquippedObjects (:29), DamageHistory.TotalDamage (:30),
+     Creature_Equipment.EquippedObjects (:30), DamageHistory.TotalDamage (:30),
      AllegianceManager.Players (:29).
 
      COST: EqualityComparer<ObjectGuid>.Default falls back to
      ObjectEqualityComparer<T>, which calls Equals(object) - boxing the key (24
-     bytes) plus an isinst/unbox per comparison. Recent JITs MAY elide the box
-     after devirtualisation; adding IEquatable removes the dependence on that
-     entirely.
+     bytes) plus an isinst/unbox per comparison. MEASURED on .NET 10: 24 B per
+     successful lookup, the JIT does not elide it (perf-network.txt, Section
+     H). At 1,000 clients the boxes are not among the 30 most allocated types
+     (runs 153 and 169), so they are under ~1 MB/s of ~135.
 
      FIX: `public readonly struct ObjectGuid : IEquatable<ObjectGuid>` with
      `bool Equals(ObjectGuid other) => Full == other.Full;`
@@ -183,19 +194,22 @@ E.5  Position copy constructor allocates a DISCARDED Tuple<bool,bool>
      SetLandblock() + SetLandCell() + `return new Tuple<bool,bool>(...)` THAT
      EVERY CALLER DISCARDS.
 
-     Each `new Position(existing)` costs a Position (48B) plus a Tuple (32B)
-     plus roughly 8 branches of boundary math that is a provable no-op when
-     copying an already-valid position.
+     Each `new Position(existing)` costs a Position plus a Tuple (24 B) plus
+     roughly 8 branches of boundary math that is a no-op when copying an
+     already-valid position. The two constructors with a cell and coordinates go
+     through the same setter.
 
-     These are genuine movement paths: Monster_Navigation.cs:378,
-     Creature_Missile.cs:103, PositionExtensions.cs:53, plus Motion.cs:68 (93
-     `new Motion(` sites, per movement broadcast), SpellProjectileInfo.cs:26,
-     29 per projectile, Creature_Death.cs:442 per corpse item.
+     Copies are made at Creature_Missile.cs:102-103, PositionExtensions.cs:53,
+     Motion.cs:58-85 (only a Motion with a target or a position),
+     SpellProjectileInfo.cs:26 and 29 per projectile, and Creature_Death.cs:442
+     per corpse item. At 1,000 clients neither Tuple is among the 30 most
+     allocated types (runs 153 and 169).
 
-     FIX: assign the eight fields directly in the copy constructor; change
-     SetPosition to `out bool blockUpdate, out bool cellUpdate`.
-     BLAST RADIUS: small - SetPosition's return value has about 4 real
-     consumers.
+     FIX: assign the eight fields directly in the copy constructor. Not a pure
+     no-op: today the copy also moves a position whose coordinates were changed
+     in place into the right cell (GeneratorProfile.cs:374-387), so check the
+     users that copy after such a change; unverified. No caller in ACE uses
+     SetPosition's return value, but it is public (mods).
 
 E.6  Property dictionaries typed as IDictionary<,> block inlining
      Models/Biota.cs:20-28 types the property dictionaries as IDictionary<,>,
@@ -203,13 +217,8 @@ E.6  Property dictionaries typed as IDictionary<,> block inlining
      static devirtualisation of the comparer.
      FIX: change to concrete Dictionary<,> - the Adapter and Database
      converters already construct exactly that.
-     BLAST RADIUS: moderate (IWeenie.cs shares the shape).
-
-E.7  Property dictionaries created with zero capacity
-     BiotaExtensions.cs:201, 220, 239, 258, 277, 296, 315, 334
-     A biota accumulating ~40 ints rehashes at 3, 7, 17 and 37 - four
-     reallocations during spawn. Pre-size to about 16.
-     BLAST RADIUS: none.
+     BLAST RADIUS: moderate (IWeenie.cs shares the shape), and it breaks mods
+     compiled against the interface types.
 
 E.8  LandblockId.GetHashCode returns base.GetHashCode()
      LandblockId.cs:114-117
@@ -225,47 +234,53 @@ E.8  LandblockId.GetHashCode returns base.GetHashCode()
 
 E.9  Enchantment registry is ICollection<T> over a Collection<T> wrapper,
      queried with LINQ
-     PropertiesEnchantmentRegistryExtensions.cs:45-59 (HasEnchantment ->
-     Any(e => e.SpellId == spellId)), :61-80, :104-119.
+     PropertiesEnchantmentRegistryExtensions.cs:30-44, :73-87 (HasEnchantment ->
+     Any(e => e.SpellId == spellId)), :89-108, :110-124.
      Instantiated as `new Collection<...>` (WorldObject.cs:244,
-     BiotaConverter.cs:438), so enumeration passes through a wrapper AND a
+     BiotaConverter.cs:445), so enumeration passes through a wrapper AND a
      boxed List<T>.Enumerator, plus a display-class allocation per call for the
      captured lambda.
-     FIX: store as List<T>, iterate with for. BLAST RADIUS: moderate.
+     FIX: store as List<T>, iterate with for. BLAST RADIUS: moderate; the
+     property's type is public.
 
-E.10 WeenieConverter uses uncapacitied Collection<T> wrappers
-     Adapter/WeenieConverter.cs:60, 88, 96 - two allocations (wrapper plus
-     inner List) plus growth, versus the pre-sized `new List<T>(count)` used
-     correctly at lines 52, 68, 107. Called once per WorldObject creation
-     (WorldObject.cs:108), so hot during respawns and loot generation.
+E.10 WeenieConverter uses an uncapacitied Collection<T> wrapper
+     Adapter/WeenieConverter.cs:60 (the palettes) - two allocations (wrapper
+     plus inner List) plus growth, versus the pre-sized `new List<T>(count)`
+     used at lines 52 and 68. Called once per WorldObject creation
+     (WorldObject.cs:108). Lines 88 and 96 have the same shape but do not run
+     there: that caller shares the weenie's collections.
      NOTE: NO O(n^2) IndexOf patterns exist in the Adapter; conversions are
      clean single-pass copies. BLAST RADIUS: local.
 
 E.11 ObjectGuid is 8 bytes and re-derives Type in its constructor
      ObjectGuid.cs:40-57 - three range comparisons and a stored 4-byte Type
-     field on every construction (126 sites, 69 in Physics/WorldObjects/
-     Entity/Network). Doubles dictionary entry size and copy cost.
-     FIX: drop the field; compute Type as a property. BLAST RADIUS: low.
+     field on every construction (126 sites in ACE.Server, 69 in Physics/
+     WorldObjects/Entity/Network). It does not make a dictionary from
+     ObjectGuid to an object larger: an entry is 24 bytes with a 4-byte key
+     too, because of the alignment.
+     FIX: drop the field; compute Type as a property. BLAST RADIUS: low. Small:
+     not measured.
 
 
 SECTION D - CHEAP WINS IN THE COMBAT FAN-OUT
 ================================================================================
-Single-file, near-zero-risk edits that remove redundant lock acquisitions.
+Single-file, low-risk edits that remove redundant lock acquisitions.
 (These live in ACE.Server but exist only because of E.1, so they belong here.)
 
-D.1  WorldObject_Properties.cs:1505 - VisualClothingPriority reads the
-     property, DISCARDS it, then reads it again.
-D.2  WorldObject_Properties.cs:1562-1592 - Workmanship reads ItemWorkmanship
-     THREE TIMES and performs a SetProperty (write lock plus
-     ChangesDetected = true) FROM INSIDE A GETTER.
+D.1  WorldObject_Properties.cs:1510 - VisualClothingPriority reads the
+     property, DISCARDS it, then reads it again. (It is ephemeral, so once set
+     it takes no lock; when not set, it does.)
+D.2  WorldObject_Properties.cs:1567-1596 - Workmanship reads ItemWorkmanship
+     twice, and on the path that repairs an old wrong value it reads it again
+     and performs a SetProperty (write lock plus ChangesDetected = true) FROM
+     INSIDE A GETTER.
 D.3  WorldObject_Weapon.cs:121-122 - WeaponDefense read three times across two
      lines, on every attack.
 D.4  Monster_Awareness.cs:266, 270 - this.Tolerance re-read twice inside the
      per-creature target-selection loop.
-D.5  PositionPack.cs:43 - a GetProperty(PropertyInt.Placement) lock acquisition
-     PER POSITION BROADCAST, plus a heap-allocated Origin (a class) and four
-     byte[]. GameMessageUpdatePosition.cs:16 already carries the comment
-     `// todo: avoid create intermediate object`.
+D.5  GameMessageUpdatePosition.cs:39 - one locked read of
+     PropertyInt.Placement per position message. (The pack, its Origin and the
+     four arrays are gone, #4602 and #4604.)
 
 
 SECTION E - LOOKS EXPENSIVE BUT IS ACTUALLY COLD
@@ -273,19 +288,19 @@ SECTION E - LOOKS EXPENSIVE BUT IS ACTUALLY COLD
 E.1  EphemeralProperties.cs / SendOnLoginProperties.cs - heavy reflection
      (GetFields, GetCustomAttributes, LINQ, anonymous types), but run once in a
      static initialiser and cached into HashSets. Correctly done.
-E.2  Enum/AttributeExtensions.cs:5-12 - reflection per call, but callers are
-     CharacterOption.cs:189-190 (static init) and PropertyAttribute(2nd).cs:21,
-     whose only ACE.Server caller is Session.cs:309 on disconnect.
-E.3  HasFlag - 459 uses, 377 in physics and combat. JIT-intrinsified since
+E.2  Enum/AttributeExtensions.cs:5-12 - reflection per call, but the callers are
+     CharacterOption.cs:189-190 (static init) and
+     PropertyAttribute(2nd).cs:21, whose GetDescription nothing in ACE calls.
+E.3  HasFlag - 495 uses in ACE.Server, 211 in Physics. JIT-intrinsified since
      .NET Core 2.1; no boxing. NOT a finding.
 E.4  Position.DistanceTo / SquaredDistanceTo / Distance2D / GetOffset - about
-     52 call sites, and physics uses its own ACE.Server/Physics/Common/Position.
+     40 call sites, and physics uses its own ACE.Server/Physics/Common/Position.
      The sqrt-free variants already exist and are used correctly for range
      checks (WorldObject_Networking.cs:1367, 1406).
 E.5  ACEPosition() (PositionExtensions.cs:330) - CORRECTION to an earlier
      assumption: this is EVENT-DRIVEN (deaths, projectiles, magic), not
      per-frame. The Physics<->Entity conversion is NOT a per-frame allocator.
-     The hot sync paths (WorldObject_Tick.cs:325-327,
+     The hot sync paths (WorldObject_Tick.cs:348-350,
      Monster_Navigation.cs:310-312, WorldObject.cs:228-239) already
      deliberately bypass the allocating Pos setter and assign PositionX/Y/Z
      individually.
@@ -293,9 +308,15 @@ E.6  Position.ToString() / ToLOCString() (lines 506-514) - about 70 call sites,
      all admin commands, logging and error paths.
 E.7  Serialize (lines 325-377) - branch-per-field, bounded by network send
      rate.
-E.8  Sphere.cs, Plane.cs, BSPNode.cs, Polygon.cs, SWVertex.cs, Frame.cs - ZERO
-     references from ACE.Server; physics has its own copies. Dead weight, not
-     a cost.
+E.7b (was E.7 of Section C) Property dictionaries created with zero capacity
+     (BiotaExtensions.cs:201, 220, 239, 258, 277, 296, 315, 334) - they are made
+     only for a biota that had no value of that type. One made from a weenie
+     copies the weenie's dictionaries (WeenieConverter.cs:21-34) and one from
+     the database is pre-sized (BiotaConverter.cs:49). Pre-sizing these to 16
+     would add memory to the objects that hold one or two values.
+E.8  Sphere.cs, Plane.cs, BSPNode.cs, Polygon.cs, SWVertex.cs, Frame.cs - no
+     use in ACE.Server but a constructor that takes a Frame (AFrame.cs:37);
+     physics has its own copies. A size, not a cost. Public: mods may use them.
 E.9  LINQExtensions.cs - a hand-rolled allocation-free Sum. Fine.
 E.10 All of Enum/ apart from the two attribute-scanner files - pure
      declarations, zero runtime cost.
@@ -303,27 +324,16 @@ E.10 All of Enum/ apart from the two attribute-scanner files - pure
 
 SECTION F - RECOMMENDED ORDER
 ================================================================================
-  1. MEASURE FIRST. Given how concentrated the cost is in the two
-     equipped-item loops, the right first measurement is a PLAYER-VERSUS-PLAYER
-     MELEE EXCHANGE, not a general landblock trace. That scenario exercises the
-     ~150-220 acquisition path and both Creature_Combat.cs:1295 and
-     Monster_Melee.cs:418 simultaneously, on both sides.
-  2. The five cheap wins in Section D, plus E.4, E.7, E.8 and E.11 -
-     near-zero-risk, mostly one-liners, worth doing regardless of profiling.
-     E.8 also fixes a correctness bug.
-  3. E.3 (enchantment top-layer) - best effort-to-reward ratio after the lock,
-     and entirely local.
-  4. E.1 (the lock) - dwarfs everything else in the audit, but carries the
-     largest blast radius. Do it behind unchanged extension-method signatures
-     so no call site moves.
-  5. E.2 (Location as a field) - the largest structural win on the physics
-     path. Attempt only after E.1 lands.
-
-FINAL NOTE: E.1 is the single largest performance finding in this entire audit -
-plausibly larger than everything in the other eleven perf reports combined,
-because it taxes every property read in the server. It is also the riskiest
-change. That combination is exactly why the measurement step above is listed
-first rather than as an afterthought.
+  1. E.3 (enchantment top-layer): the only finding here with a measured cost
+     of any size, and entirely local. Sized in perf-worldobjects.txt O.6.
+  2. The five cheap wins in Section D, plus E.4 and E.8 - low risk, mostly
+     one-liners. E.8 also fixes a correctness bug.
+  3. E.2 (a local for Location), E.5, E.9 and E.10 as the code is touched.
+  4. E.1 (the lock): measure a PLAYER-VERSUS-PLAYER MELEE EXCHANGE first. It
+     exercises the ~150-220 acquisition path and both Creature_Combat.cs:1295
+     and Monster_Melee.cs:418, on both sides, and no load test had one. On the
+     figures measured so far the change is not worth its risk.
+  5. E.6 and E.11 - public types, small gain.
 
 ================================================================================
 END OF REPORT

@@ -1,7 +1,7 @@
 ================================================================================
 ACE.Server/Command - PERFORMANCE REPORT
 ================================================================================
-Scope   : Source/ACE.Server/Command  (27 files, ~20,400 lines)
+Scope   : Source/ACE.Server/Command  (24 files, ~19,100 lines on master)
 Date    : 2026-07-25
 Companion document: bugs-command.txt
 
@@ -14,10 +14,10 @@ THE HEADLINE
   expensive admin command freezes the tick for every player on the shard.
 
 THE MECHANISM (established by reading the call path)
-  InboundMessageManager.HandleGameAction
-    (Network/Managers/InboundMessageManager.cs:123-138)
+  InboundMessageManager.HandleClientMessage
+    (Network/Managers/InboundMessageManager.cs:89-114)
   queues into NetworkManager.InboundMessageQueue, drained by
-  WorldManager.UpdateWorld(). GameActionTalk.Handle
+  WorldManager.UpdateWorld() (WorldManager.cs:376). GameActionTalk.Handle
     (Network/GameAction/Actions/GameActionTalk.cs:57, 75)
   then calls commandHandler.Handler.Invoke(session, parameters) SYNCHRONOUSLY.
 
@@ -48,8 +48,10 @@ C.1  Content import and export run on the world thread
      COST: seconds to minutes of complete server freeze. Every player is
      disconnected or frozen for the duration.
 
-     FIX: mark these ConsoleInvoke, or dispatch to Task.Run with results
-     marshalled back.
+     FIX: refuse `all` and the *-folders forms from a session, so that they run
+     from the console only. Marking the commands ConsoleInvoke would also take
+     away the in-game import and export of a single file. Task.Run was not
+     checked: the handlers clear caches and write to the session. Not built.
 
      Note this compounds with perf-adapter.txt R.1 - the import path also opens
      one DB context and round-trip PER FILE with no batching, which is what
@@ -61,15 +63,23 @@ C.2  show-allegiances walks every character ever created
      CommandHandlerFlag.None, so it runs on the world thread. It calls
      PlayerManager.GetAllPlayers() - copying the full offline plus online set,
      i.e. every character on the shard - then AllegianceManager.GetAllegiance
-     per player, building allegiance graphs.
+     per player, building allegiance graphs. A character without an allegiance
+     is never remembered as such, so each one costs a blocking database query
+     (AllegianceManager.cs:61) and a pass over every character on the shard
+     (:73 -> PlayerManager.FindAllByMonarch): the work grows with the square of
+     their number.
 
-     On a mature shard that is tens of thousands of iterations mid-tick.
+     On a mature shard, with tens of thousands of characters, the tick stands
+     still for all of that. Admin only.
 
-     Its sibling fix-allegiances (line 4499) does the same work and IS
-     correctly marked ConsoleInvoke - so the correct flag is known and was
-     simply not applied here.
+     Its sibling fix-allegiances (line 4499) does the same work and is marked
+     ConsoleInvoke.
 
-     FIX: add ConsoleInvoke to show-allegiances.
+     FIX: not simply ConsoleInvoke, the fix first filed here. GetAllegiance
+     writes AllegianceManager's plain dictionaries, and from the console thread
+     that races the world thread, as fix-allegiances does today
+     (bugs-managers.txt M.0b). Either that is fixed first, or the command lists
+     the loaded allegiances only. Not built.
 
 C.3  serverstatus / allstats are Advocate-level and block on DB round-trips
      Handlers/AdminStatCommands.cs:29, 46
@@ -98,10 +108,10 @@ SECTION B - CONSOLE-THREAD WORK (bounded blast radius)
 C.4  verify-melee-rares is an N+1 query storm
      Handlers/DeveloperFixCommands.cs:1721
 
-     Two multi-join LINQ-to-EF queries over the whole Biota table (lines 1813,
-     1838, 1865), materialised to dictionaries, and then A FRESH SUB-QUERY PER
-     RARE inside the loop (line 1905 onward, repeated at 2138 and 2313) - one
-     round-trip per row.
+     Three multi-join LINQ-to-EF queries over the whole Biota table (lines
+     1813, 1838, 1865), materialised to dictionaries, and then a fresh sub-query
+     inside the loop (line 1905 onward, repeated at 2138 and 2313) for each rare
+     that has a problem - one round-trip per such row.
 
      `ctx.Database.SetCommandTimeout(TimeSpan.FromMinutes(5))` at line 1809
      tells you the author knew.
@@ -111,17 +121,8 @@ C.4  verify-melee-rares is an N+1 query storm
 
      FIX: project the container and wielder joins into the outer query.
 
-C.5  String concatenation in the rare-scan loop
-     Handlers/DeveloperFixCommands.cs, ~60 sites between lines 1903 and 2478
-
-     `logline += $"..."` executed per problem row. With thousands of rares that
-     is O(n^2) allocation. Everywhere else in the codebase StringBuilder is
-     used correctly (AdminStatCommands.cs).
-
-     FIX: StringBuilder per iteration.
-
 C.6  loadalllandblocks - behaving as documented, no change needed
-     Handlers/DeveloperCommands.cs:483-500
+     Handlers/DeveloperCommands.cs:483-502
      Loads all 65,025 landblocks, but is correctly wrapped in Task.Run, and the
      command description openly states it will crash the server. Recorded so it
      is not "fixed" by mistake.
@@ -138,18 +139,22 @@ N.1  DISPATCH: GetCommandHandler (CommandManager.cs:249) is a single
      command.ToLower() at line 258 allocates one string per invocation, which
      is irrelevant at interactive rates. NOT a finding.
 N.2  STARTUP: Initialize (CommandManager.cs:99) runs exactly once, from
-     Program.cs:340 - one pass over roughly 1,200 types calling GetMethods(),
-     registering 331 commands. Tens of milliseconds, against a startup that
+     Program.cs:291 - one pass over roughly 1,200 types calling GetMethods(),
+     registering 322 commands. Tens of milliseconds, against a startup that
      already loads every player biota from the database. NOT a finding.
-N.3  acecommands / acehelp - LINQ with orderby over 331 entries
+N.3  acecommands / acehelp - LINQ with orderby over 322 entries
      (HelpCommands.cs:107). Trivial.
-N.4  ParseCommand / StuffRawIntoParameters allocate a Regex per call
-     (CommandManager.cs:193) - irrelevant at interactive rates.
-N.5  listplayers, listpositions, contract dumps (DeveloperCommands.cs:455, 709,
-     1281) use += concatenation, but N is in the tens.
-N.6  NO command registers recurring per-tick work. The three ActionChain uses
-     (CharacterCommands.cs:95, DeveloperCommands.cs:3119, PlayerCommands.cs:143)
-     are all one-shot AddDelayForOneTick deferrals.
+N.4  StuffRawIntoParameters allocates a Regex per call (CommandManager.cs:193),
+     only for commands that take their raw text - irrelevant at interactive
+     rates.
+N.5  listplayers, listpositions, contract dumps (DeveloperCommands.cs:459, 709,
+     1288) use += concatenation, but N is in the tens.
+N.6  NO command registers recurring per-tick work. The five ActionChain uses
+     (CharacterCommands.cs:95, DeveloperCommands.cs:3120, PlayerCommands.cs:143,
+     AdminCommands.cs:1404, 1445) are all one-shot delays of a tick to 5 s.
+N.7  (was C.5) `logline += $"..."` in the rare scan (DeveloperFixCommands.cs, 45
+     sites between lines 1903 and 2478) was filed as O(n^2). The string starts
+     anew for every row (:1899, 2132, 2307), so it is linear.
 
 
 SECTION D - CORRECTION TO THIS AUDIT
@@ -187,30 +192,31 @@ E.1  commandHandlers is a plain Dictionary mutated AT RUNTIME by the mod system
      GetCommandHandler. System.Collections.Concurrent is imported at
      CommandManager.cs:2 but never used.
 
-     A mod registering or unregistering a command while a player types one is a
-     concurrent read/write on a non-thread-safe Dictionary - which can corrupt
-     the bucket chain rather than merely throwing. Belongs with the concurrency
-     findings in bugs-command.txt; recorded here because it was found during
-     the performance pass.
+     A mod registering or unregistering a command (at start, after the console
+     thread has begun, or on a hot reload) while somebody types one is a
+     concurrent read/write on a non-thread-safe Dictionary: the reader can miss
+     a command or throw. Corrupting the table would take two writers at once.
+     Belongs with the concurrency findings in bugs-command.txt; recorded here
+     because it was found during the performance pass.
 
 
 SECTION F - SUGGESTED PRIORITY
 ================================================================================
   1. C.1  Move content import/export off the world thread. It is the only
           finding here that can freeze a live shard for minutes.
-  2. C.2  Add ConsoleInvoke to show-allegiances - a one-flag change, and the
-          correct flag is already on its sibling.
+  2. C.2  show-allegiances - after bugs-managers.txt M.0b, or limited to the
+          loaded allegiances.
   3. C.3  Cache the DB counts and raise the access level. Coordinate with
           bugs-command.txt X.4, which flags the same access level as a security
           problem.
   4. E.1  ConcurrentDictionary for commandHandlers (correctness, not
           performance).
-  5. C.4, C.5 - console-thread work. Real, but bounded blast radius.
+  5. C.4  Console-thread work. Real, but bounded blast radius.
 
 HONEST SUMMARY: this subsystem has no per-invocation performance problem worth
 fixing. Its risk is architectural - that arbitrarily expensive handlers execute
 synchronously on the world thread, gated only by a flag that several commands
-simply do not set. The fix is to audit CommandHandlerFlag across all 331
+simply do not set. The fix is to audit CommandHandlerFlag across all 322
 commands rather than to optimise any individual handler.
 
 ================================================================================
